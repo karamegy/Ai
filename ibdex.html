@@ -1,0 +1,1095 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EMA AI OS | النظام السيادي المتكامل والسينما</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        :root {
+            --bg: #0f172a;
+            --card-bg: #1e293b;
+            --text: #f8fafc;
+            --border: #334155;
+            --primary: #3b82f6;
+            --primary-glow: rgba(59, 130, 246, 0.4);
+            --accent: #10b981;
+            --subtext: #94a3b8;
+            --gold: #f59e0b;
+            --admin-red: #ef4444;
+            --royal-purple: #8b5cf6;
+        }
+
+        body.theme-gold { --bg: #1c1917; --card-bg: #292524; --text: #fef3c7; --border: #78350f; --primary: #f59e0b; --primary-glow: rgba(245, 158, 11, 0.4); --subtext: #d6d3d1; }
+        body.theme-emerald { --bg: #064e3b; --card-bg: #022c22; --text: #ecfdf5; --border: #047857; --primary: #10b981; --primary-glow: rgba(16, 185, 129, 0.4); --subtext: #a7f3d0; }
+        body.theme-purple { --bg: #2e1065; --card-bg: #3b0764; --text: #faf5ff; --border: #7e22ce; --primary: #a855f7; --primary-glow: rgba(168, 85, 247, 0.4); --subtext: #e9d5ff; }
+        body.theme-oled { --bg: #000000; --card-bg: #0a0a0a; --text: #ffffff; --border: #262626; --primary: #3b82f6; --primary-glow: rgba(59, 130, 246, 0.3); --subtext: #a3a3a3; }
+
+        * { box-sizing: border-box; transition: all 0.3s ease; }
+
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background-color: var(--bg); color: var(--text);
+            margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh;
+        }
+
+        header {
+            background: var(--card-bg); border-bottom: 1px solid var(--border);
+            padding: 12px 15px; display: flex; justify-content: space-between; align-items: center;
+            position: sticky; top: 0; z-index: 100; box-shadow: 0 4px 15px var(--primary-glow);
+            flex-wrap: wrap; gap: 10px;
+        }
+
+        .logo-area { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.05rem; color: var(--primary); }
+        .logo-icon { width: 35px; height: 35px; background: var(--primary); color: white; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 0.85rem; }
+
+        .header-tools { display: flex; align-items: center; gap: 8px; }
+        .icon-btn { background: var(--bg); border: 1px solid var(--border); color: var(--text); width: 35px; height: 35px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 1rem; position: relative; }
+        .icon-btn:hover { background: var(--primary); color: white; }
+        
+        .notification-badge { position: absolute; top: -5px; right: -5px; background: var(--admin-red); color: white; border-radius: 50%; width: 16px; height: 16px; font-size: 0.65rem; display: flex; align-items: center; justify-content: center; }
+
+        .nav-tabs { display: flex; gap: 4px; background: var(--bg); padding: 4px; border-radius: 10px; border: 1px solid var(--border); flex-wrap: wrap; }
+        .tab-btn { background: none; border: none; padding: 6px 9px; border-radius: 8px; cursor: pointer; font-weight: bold; color: var(--text); font-size: 0.75rem; }
+        .tab-btn.active { background: var(--primary); color: white; box-shadow: 0 0 8px var(--primary-glow); }
+        .tab-btn.admin-tab { background: var(--admin-red); color: white; box-shadow: 0 0 8px rgba(239, 68, 68, 0.4); }
+        .tab-btn.cinema-tab { background: var(--gold); color: #000; box-shadow: 0 0 8px rgba(245, 158, 11, 0.4); }
+
+        .main-content { flex: 1; max-width: 950px; width: 100%; margin: 0 auto; padding: 15px; }
+        .page-section { display: none; }
+        .page-section.active { display: block; }
+
+        .profile-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 20px; overflow: hidden; margin-bottom: 20px; box-shadow: 0 8px 25px rgba(0,0,0,0.3); }
+        .profile-cover { height: 160px; background: linear-gradient(135deg, var(--primary), var(--bg)); position: relative; }
+        .profile-avatar { width: 100px; height: 100px; border-radius: 50%; border: 4px solid var(--card-bg); position: absolute; bottom: -40px; right: 20px; background: #64748b; background-size: cover; background-position: center; box-shadow: 0 0 15px var(--primary-glow); }
+        .profile-details { padding: 50px 20px 20px 20px; }
+
+        .hub-nav { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin: 15px 0; padding-bottom: 8px; flex-wrap: wrap; }
+        .hub-btn { background: var(--bg); border: 1px solid var(--border); color: var(--subtext); cursor: pointer; font-weight: bold; padding: 8px 12px; border-radius: 8px; font-size: 0.8rem; flex: 1; text-align: center; min-width: 80px; }
+        .hub-btn.active { color: white; background: var(--primary); border-color: var(--primary); box-shadow: 0 0 8px var(--primary-glow); }
+
+        .royal-badge-box {
+            background: linear-gradient(135deg, rgba(245, 158, 11, 0.15), rgba(139, 92, 246, 0.15));
+            border: 1px solid var(--gold); border-radius: 12px; padding: 12px; margin-top: 10px;
+        }
+        .royal-badge-tag {
+            padding: 8px 14px; border-radius: 12px; font-size: 0.85rem; font-weight: bold;
+            background: linear-gradient(135deg, var(--gold), #d97706); color: #000;
+            display: inline-flex; align-items: center; gap: 8px; margin: 4px; cursor: pointer;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.3); border: 1px solid #fef3c7;
+        }
+        .royal-badge-tag:hover { transform: scale(1.03); }
+
+        .chat-container { display: flex; flex-direction: column; gap: 12px; min-height: 350px; max-height: 450px; overflow-y: auto; padding: 12px; background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; }
+        .message { padding: 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); line-height: 1.5; font-size: 0.95rem; }
+
+        .btn { background: var(--primary); color: white; border: none; padding: 10px 16px; border-radius: 10px; cursor: pointer; font-weight: bold; font-size: 0.9rem; }
+        .btn:hover { opacity: 0.9; }
+        .btn-gold { background: var(--gold); color: #000; }
+        .btn-accent { background: var(--accent); color: white; }
+        .btn-royal { background: linear-gradient(135deg, var(--royal-purple), var(--gold)); color: white; }
+        
+        .input-box { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); margin-bottom: 10px; font-family: inherit; }
+
+        .media-toolbar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; background: var(--bg); padding: 8px; border-radius: 10px; border: 1px solid var(--border); }
+        .media-tool-btn { background: var(--card-bg); border: 1px solid var(--border); color: var(--text); padding: 6px 10px; border-radius: 6px; font-size: 0.75rem; cursor: pointer; display: flex; align-items: center; gap: 4px; }
+        .media-tool-btn:hover { background: var(--primary); color: white; }
+
+        .attachment-preview-box { background: var(--bg); border: 1px dashed var(--border); padding: 10px; border-radius: 8px; margin-bottom: 10px; display: none; font-size: 0.85rem; }
+
+        .quick-launch-bar {
+            background: var(--card-bg); border-top: 1px solid var(--border); padding: 8px 15px;
+            display: flex; gap: 10px; overflow-x: auto; align-items: center; justify-content: center; flex-wrap: wrap;
+        }
+        .quick-link-chip {
+            background: var(--bg); border: 1px solid var(--border); color: var(--text);
+            padding: 5px 12px; border-radius: 20px; font-size: 0.75rem; text-decoration: none; display: flex; align-items: center; gap: 5px; cursor: pointer;
+        }
+        .quick-link-chip:hover { background: var(--primary); color: white; border-color: var(--primary); }
+
+        footer { background: var(--card-bg); border-top: 1px solid var(--border); text-align: center; padding: 12px; font-size: 0.8rem; color: var(--subtext); }
+        .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+        .card-box { background: var(--bg); border: 1px solid var(--border); padding: 14px; border-radius: 12px; margin-top: 10px; }
+        
+        .feed-item { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+        .post-actions { display: flex; gap: 8px; margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px; flex-wrap: wrap; align-items: center; }
+        .action-btn { background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 5px 10px; border-radius: 6px; font-size: 0.8rem; cursor: pointer; display: flex; align-items: center; gap: 4px; }
+        .action-btn:hover { background: var(--primary); color: white; }
+
+        .user-rank-badge { background: linear-gradient(135deg, var(--royal-purple), var(--primary)); color: white; padding: 2px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: bold; display: inline-block; margin-right: 6px; }
+        
+        .code-editor-textarea {
+            width: 100%; height: 200px; background: #090d16; color: #38bdf8; font-family: monospace;
+            padding: 10px; border-radius: 8px; border: 1px solid var(--border); font-size: 0.85rem; direction: ltr; text-align: left;
+        }
+
+        .project-status-bar { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-top: 8px; }
+        .progress-track { width: 100%; background: var(--bg); height: 8px; border-radius: 4px; overflow: hidden; margin-top: 6px; border: 1px solid var(--border); }
+        .progress-fill { height: 100%; background: var(--primary); }
+        
+        .comments-section { margin-top: 10px; border-top: 1px dashed var(--border); padding-top: 8px; }
+        .comment-item { background: var(--bg); padding: 6px 10px; border-radius: 6px; font-size: 0.8rem; margin-top: 6px; border: 1px solid var(--border); }
+        
+        .filter-bar { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+        .filter-chip { background: var(--card-bg); border: 1px solid var(--border); color: var(--subtext); padding: 5px 10px; border-radius: 8px; font-size: 0.75rem; cursor: pointer; }
+        .filter-chip.active { background: var(--primary); color: white; border-color: var(--primary); }
+
+        /* سينما وقنوات البث الحي */
+        .cinema-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 10px; }
+        .channel-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px; text-align: center; cursor: pointer; }
+        .channel-card:hover { border-color: var(--gold); transform: translateY(-3px); }
+        .channel-icon { font-size: 2rem; margin-bottom: 6px; }
+
+        /* ملفات السحابة */
+        .file-item { background: var(--card-bg); border: 1px solid var(--border); padding: 8px 12px; border-radius: 8px; margin-top: 6px; font-size: 0.85rem; display: flex; justify-content: space-between; align-items: center; }
+
+        /* نافذة الأوامر العائمة (Command Palette) */
+        #commandPaletteModal {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7);
+            display: none; justify-content: center; align-items: flex-start; padding-top: 80px; z-index: 1000; backdrop-filter: blur(4px);
+        }
+        .palette-box { background: var(--card-bg); border: 1px solid var(--primary); width: 90%; max-width: 500px; border-radius: 14px; padding: 15px; box-shadow: 0 10px 30px var(--primary-glow); }
+        .palette-item { padding: 10px; border-radius: 8px; margin-top: 6px; cursor: pointer; background: var(--bg); border: 1px solid var(--border); font-size: 0.9rem; display: flex; justify-content: space-between; align-items: center; }
+        .palette-item:hover { background: var(--primary); color: white; }
+
+        /* مركز الإشعارات المنبثق */
+        #notificationDropdown {
+            position: absolute; top: 55px; left: 15px; width: 300px; background: var(--card-bg); border: 1px solid var(--border);
+            border-radius: 12px; box-shadow: 0 8px 25px rgba(0,0,0,0.4); display: none; z-index: 200; padding: 12px;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="logo-area">
+            <div class="logo-icon">EMA</div>
+            <span>EMA AI OS | النظام السيادي المتكامل</span>
+        </div>
+
+        <div class="header-tools">
+            <!-- زر مركز الإشعارات -->
+            <div style="position: relative;">
+                <button class="icon-btn" onclick="toggleNotifications()" title="الإشعارات السيادية">
+                    🔔 <span class="notification-badge" id="notifCount">5</span>
+                </button>
+                <div id="notificationDropdown">
+                    <h4 style="margin:0 0 8px 0; color:var(--gold); font-size:0.85rem;">📢 التنبيهات السيادية:</h4>
+                    <div id="notifList" style="font-size:0.8rem; display:flex; flex-direction:column; gap:6px;">
+                        <div style="background:var(--bg); padding:6px; border-radius:6px;">📁 تم إطلاق نظام السحابة (EMA Cloud Drive).</div>
+                        <div style="background:var(--bg); padding:6px; border-radius:6px;">🎮 تم إطلاق قسم الألعاب المصغرة بنجاح.</div>
+                        <div style="background:var(--bg); padding:6px; border-radius:6px;">🍿 تم إطلاق قسم السينما والبث الحي بنجاح.</div>
+                        <div style="background:var(--bg); padding:6px; border-radius:6px;">✨ تم تخصيص الرسائل الترحيبية لتتوافق مع اسم EMA.</div>
+                        <div style="background:var(--bg); padding:6px; border-radius:6px;">👑 رصيد النقاط متاح بلا حدود (∞).</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- زر لوحة الأوامر السريعة -->
+            <button class="icon-btn" onclick="toggleCommandPalette()" title="لوحة الأوامر السريعة (Ctrl+K)">⚡</button>
+        </div>
+
+        <div class="nav-tabs">
+            <button class="tab-btn active" onclick="switchTab('chat')">🤖 الذكاء</button>
+            <button class="tab-btn" onclick="switchTab('profile')">👤 البروفايل</button>
+            <button class="tab-btn cinema-tab" onclick="switchTab('cinema')">🍿 السينما والبث</button>
+            <button class="tab-btn" onclick="switchTab('cloud')">📁 السحابة</button>
+            <button class="tab-btn" onclick="switchTab('games')">🎮 الألعاب</button>
+            <button class="tab-btn" onclick="switchTab('analytics')">📊 التحليلات</button>
+            <button class="tab-btn" onclick="switchTab('editor')">💻 الأكواد</button>
+            <button class="tab-btn admin-tab" onclick="switchTab('adminPanel')">👑 الألقاب</button>
+            <button class="tab-btn" onclick="switchTab('shop')">💎 المتجر</button>
+            <button class="tab-btn" onclick="switchTab('forum')">🌐 المجتمع</button>
+        </div>
+    </header>
+
+    <!-- نافذة الأوامر العائمة (Command Palette) -->
+    <div id="commandPaletteModal" onclick="if(event.target === this) toggleCommandPalette();">
+        <div class="palette-box">
+            <h3 style="margin:0 0 10px 0; color: var(--primary);">⚡ لوحة الأوامر السريعة السيادية</h3>
+            <input type="text" id="paletteSearch" class="input-box" placeholder="ابحث عن أمر أو قسم للانتقال..." oninput="filterPalette(this.value)">
+            <div id="paletteItemsContainer" style="max-height: 250px; overflow-y: auto;">
+                <div class="palette-item" onclick="switchTab('chat'); toggleCommandPalette();"><span>🤖 الانتقال إلى محطة الذكاء الاصطناعي</span><span>Ctrl+1</span></div>
+                <div class="palette-item" onclick="switchTab('profile'); toggleCommandPalette();"><span>👤 الانتقال إلى البروفايل السيادي</span><span>Ctrl+2</span></div>
+                <div class="palette-item" onclick="switchTab('cinema'); toggleCommandPalette();"><span>🍿 قسم السينما والقنوات الفضائية</span><span>Ctrl+3</span></div>
+                <div class="palette-item" onclick="switchTab('cloud'); toggleCommandPalette();"><span>📁 إدارة السحابة والملفات</span><span>Ctrl+4</span></div>
+                <div class="palette-item" onclick="switchTab('games'); toggleCommandPalette();"><span>🎮 قسم الألعاب المصغرة</span><span>Ctrl+5</span></div>
+                <div class="palette-item" onclick="switchTab('analytics'); toggleCommandPalette();"><span>📊 عرض تحليلات الأداء المالي</span><span>Ctrl+6</span></div>
+                <div class="palette-item" onclick="switchTab('editor'); toggleCommandPalette();"><span>💻 فتح محرر الأكواد السحابي</span><span>Ctrl+7</span></div>
+                <div class="palette-item" onclick="exportSystemBackup(); toggleCommandPalette();"><span>💾 تصدير نسخة احتياطية للبيانات</span><span>Backup</span></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="main-content">
+
+        <!-- 1. محطة الذكاء الاصطناعي مع المساعد الصوتي -->
+        <div id="chatSection" class="page-section active">
+            <div class="card-box" style="border-color: var(--primary); background: linear-gradient(135deg, rgba(59, 130, 246, 0.08), var(--bg)); margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                <div>
+                    <h2 style="margin:0 0 4px 0; color: var(--primary);">🤖 محطة الذكاء الاصطناعي السيادي (رصيد مفتوح ♾️)</h2>
+                    <p style="color: var(--subtext); font-size: 0.8rem; margin:0;">أهلاً بك يا EMA. الأوامر الكتابية والصوتية مفعلة بالكامل.</p>
+                </div>
+                <button class="btn btn-accent" onclick="startVoiceRecognition()">🎙️ تحدث صوتياً</button>
+            </div>
+
+            <div class="chat-container" id="chatContainer">
+                <div class="message">
+                    <strong>🤖 EMA AI OS Assistant:</strong>
+                    <div>مرحباً بك يا EMA. النظام جاهز لتلقي أوامرك عبر الكتابة أو الصوت. اضغط (Ctrl + K) في أي وقت لتشغيل لوحة الأوامر السريعة.</div>
+                </div>
+            </div>
+            <div style="display:flex; gap:6px; margin-top:10px;">
+                <textarea id="userInput" class="input-box" style="height:45px; margin:0; flex:1;" placeholder="اكتب أمرك هنا..."></textarea>
+                <button class="btn" onclick="processUserMessage()">إرسال 🚀</button>
+            </div>
+        </div>
+
+        <!-- 2. البروفايل السيادي المطور -->
+        <div id="profileSection" class="page-section">
+            <div class="profile-card">
+                <div class="profile-cover">
+                    <div class="profile-avatar" id="avatarDisplay"></div>
+                </div>
+                <div class="profile-details">
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap;">
+                        <div>
+                            <h2 id="profName" style="margin:0;">EMA <span class="user-rank-badge">👑 الرئيس الأعلى</span></h2>
+                            <p style="color:var(--subtext); margin:4px 0;" id="profTitleTag">المهندس الأول وقائد النظام السيادي</p>
+                        </div>
+                        <div style="text-align:left;">
+                            <span style="font-size:0.95rem; color:var(--gold); font-weight:bold;">💎 نقاط EMA: <span id="gemsHub">∞ غير محدود</span></span>
+                            <br>
+                            <span style="font-size:0.8rem; color:var(--admin-red);">المستوى: سيادة أسطورية مطلقة 🌟</span>
+                        </div>
+                    </div>
+
+                    <!-- شبكة الأوسمة التفاعلية -->
+                    <div class="royal-badge-box">
+                        <h4 style="margin:0 0 8px 0; color: var(--gold);">👑 الأوسمة والملحقات الملكية (اضغط للتعرف على القصة):</h4>
+                        <div id="profRoyalBadges"></div>
+                    </div>
+
+                    <div class="hub-nav">
+                        <button class="hub-btn active" onclick="switchHubContent('overview', event)">📌 المهام</button>
+                        <button class="hub-btn" onclick="switchHubContent('projects', event)">🚀 المشاريع</button>
+                        <button class="hub-btn" onclick="switchHubContent('mediaVault', event)">📁 الأرشيف</button>
+                        <button class="hub-btn" onclick="switchHubContent('devTools', event)">🎨 استوديو</button>
+                        <button class="hub-btn" onclick="switchHubContent('docs', event)">📄 الملاحظات</button>
+                    </div>
+
+                    <div id="hubOverview" class="hub-tab">
+                        <div class="card-box">
+                            <h4 style="margin:0 0 8px 0; color:var(--gold);">📋 المهام السيادية:</h4>
+                            <div style="display:flex; gap:6px; margin-bottom:8px;">
+                                <input type="text" id="taskInput" class="input-box" style="margin:0; padding:6px;" placeholder="مهمة جديدة...">
+                                <button class="btn" style="padding:6px 10px;" onclick="addTask()">إضافة</button>
+                            </div>
+                            <ul id="taskList" style="list-style:none; padding:0; margin:0;"></ul>
+                        </div>
+                    </div>
+
+                    <div id="hubProjects" class="hub-tab" style="display:none;">
+                        <div class="card-box">
+                            <h4 style="margin:0 0 8px 0; color:var(--primary);">🚀 متابعة المشاريع الاستراتيجية الحية:</h4>
+                            <div class="project-status-bar">
+                                <div style="display:flex; justify-content:space-between; font-weight:bold; font-size:0.85rem;">
+                                    <span>تطوير منصة EMA AI OS والنظام المتكامل</span>
+                                    <span style="color:var(--accent);">100%</span>
+                                </div>
+                                <div class="progress-track"><div class="progress-fill" style="width: 100%;"></div></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="hubMediaVault" class="hub-tab" style="display:none;">
+                        <div class="card-box">
+                            <h4 style="margin:0 0 8px 0; color:var(--primary);">📁 والأرشيف والمرفقات:</h4>
+                            <div id="profileMediaList"></div>
+                        </div>
+                    </div>
+
+                    <div id="hubDevTools" class="hub-tab" style="display:none;">
+                        <div class="card-box">
+                            <h4 style="margin:0 0 8px 0; color:var(--gold);">🎨 توليد شعار بالـ AI:</h4>
+                            <input type="text" id="logoPrompt" class="input-box" placeholder="صف الشعار...">
+                            <button class="btn btn-gold" style="width:100%;" onclick="generateLogoAi()">توليد 🖌️</button>
+                            <div id="logoOutput" style="margin-top:10px; text-align:center;"></div>
+                        </div>
+                    </div>
+
+                    <div id="hubDocs" class="hub-tab" style="display:none;">
+                        <div class="card-box">
+                            <h4 style="margin:0 0 8px 0; color:var(--primary);">📝 الملاحظات السريعة:</h4>
+                            <textarea id="noteInput" class="input-box" style="height:60px;"></textarea>
+                            <button class="btn btn-gold" style="width:100%;" onclick="saveQuickNote()">حفظ 📌</button>
+                            <div id="notesList" style="margin-top:10px;"></div>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+        <!-- 3. قسم السينما والبث الحي والقنوات الفضائية -->
+        <div id="cinemaSection" class="page-section">
+            <div class="card-box" style="border-color: var(--gold); background: linear-gradient(135deg, rgba(245, 158, 11, 0.08), var(--bg));">
+                <h2 style="margin:0 0 5px 0; color: var(--gold);">🍿 قسم السينما والقنوات التلفزيونية الحية (Nilesat & Global)</h2>
+                <p style="color:var(--subtext); font-size:0.85rem;">اختر القناة أو العرض الترفيهي للمشاهدة المباشرة الفورية.</p>
+            </div>
+
+            <!-- مشغل الفيديو الحي -->
+            <div class="card-box" style="background:#000; padding:8px; text-align:center;">
+                <h4 id="nowPlayingTitle" style="color:var(--gold); margin:5px 0 10px 0; font-size:0.9rem;">📺 اختر قناة أو فيلم للبدء</h4>
+                <div style="position: relative; padding-bottom: 56.25%; height: 0; overflow: hidden; border-radius: 8px;">
+                    <iframe id="cinemaPlayer" src="" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; border:0;" allowfullscreen></iframe>
+                </div>
+            </div>
+
+            <!-- قائمة القنوات والسينما -->
+            <h4 style="margin: 15px 0 8px 0; color: var(--primary);">📡 باقة القنوات الفضائية والسينما المتاحة:</h4>
+            <div class="cinema-grid">
+                <div class="channel-card" onclick="playChannel('أفلام مصرية وعربية', 'https://www.youtube.com/embed/live_stream?channel=UC_x5XG1OV2P6uZZ5FSM9Ttw')">
+                    <div class="channel-icon">🎬</div>
+                    <strong>سينما نايل سات</strong>
+                    <div style="font-size:0.75rem; color:var(--subtext);">أفلام ومسرحيات</div>
+                </div>
+                <div class="channel-card" onclick="playChannel('قناة النيل للأخبار', 'https://www.youtube.com/embed/live_stream?channel=UC_x5XG1OV2P6uZZ5FSM9Ttw')">
+                    <div class="channel-icon">🌍</div>
+                    <strong>النيل للأخبار</strong>
+                    <div style="font-size:0.75rem; color:var(--subtext);">بث حي مباشر</div>
+                </div>
+                <div class="channel-card" onclick="playChannel('باقة الأفلام الوثائقية', 'https://www.youtube.com/embed/live_stream?channel=UC_x5XG1OV2P6uZZ5FSM9Ttw')">
+                    <div class="channel-icon">📽️</div>
+                    <strong>الوثائقية العالمية</strong>
+                    <div style="font-size:0.75rem; color:var(--subtext);">أفلام وتاريخ</div>
+                </div>
+                <div class="channel-card" onclick="playChannel('باقة المسلسلات والدراما', 'https://www.youtube.com/embed/live_stream?channel=UC_x5XG1OV2P6uZZ5FSM9Ttw')">
+                    <div class="channel-icon">🎭</div>
+                    <strong>دراما نايل سات</strong>
+                    <div style="font-size:0.75rem; color:var(--subtext);">مسلسلات حصرية</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 4. نظام إدارة الملفات السحابي (EMA Cloud Drive) -->
+        <div id="cloudSection" class="page-section">
+            <div class="card-box" style="border-color: var(--primary); background: linear-gradient(135deg, rgba(59, 130, 246, 0.08), var(--bg));">
+                <h2 style="margin:0 0 5px 0; color: var(--primary);">📁 EMA Cloud Drive | إدارة وتخزين الملفات</h2>
+                <p style="color:var(--subtext); font-size:0.85rem;">ارفع ملفاتك، صورك ومشاريعك البرمجية للوصول إليها سحابياً.</p>
+            </div>
+
+            <div class="card-box">
+                <input type="file" id="cloudFileUploader" class="input-box" multiple onchange="handleCloudFileUpload(event)">
+                <div style="margin-top:10px;">
+                    <h4 style="margin:0 0 6px 0; color:var(--gold);">📂 الملفات المخزنة محلياً وسحابياً:</h4>
+                    <div id="cloudFileList">
+                        <p style="color:var.subtext; font-size:0.85rem;">لا توجد ملفات مرفوعة حالياً.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 5. قسم الألعاب المصغرة المدمجة (EMA Mini-Games Hub) -->
+        <div id="gamesSection" class="page-section">
+            <div class="card-box" style="border-color: var(--gold); background: linear-gradient(135deg, rgba(245, 158, 11, 0.08), var(--bg));">
+                <h2 style="margin:0 0 5px 0; color: var(--gold);">🎮 EMA Mini-Games Hub | مركز الألعاب الترفيهية</h2>
+                <p style="color:var(--subtext); font-size:0.85rem;">استمتع بلعبة X-O الكلاسيكية الخفيفة لأوقات الاستراحة.</p>
+            </div>
+
+            <div class="card-box" style="text-align:center;">
+                <h4 style="margin-bottom:10px; color:var(--primary);">❌ لعبة X-O السيادية (Tic-Tac-Toe) ⭕</h4>
+                <div id="tictactoeBoard" style="display: grid; grid-template-columns: repeat(3, 70px); gap: 6px; justify-content: center; margin-bottom: 12px;">
+                    <button class="btn" style="height:70px; font-size:28px; background:var(--card-bg); border:1px solid var(--border);" onclick="makeTicTacToeMove(0)"></button>
+                    <button class="btn" style="height:70px; font-size:28px; background:var(--card-bg); border:1px solid var(--border);" onclick="makeTicTacToeMove(1)"></button>
+                    <button class="btn" style="height:70px; font-size:28px; background:var(--card-bg); border:1px solid var(--border);" onclick="makeTicTacToeMove(2)"></button>
+                    <button class="btn" style="height:70px; font-size:28px; background:var(--card-bg); border:1px solid var(--border);" onclick="makeTicTacToeMove(3)"></button>
+                    <button class="btn" style="height:70px; font-size:28px; background:var(--card-bg); border:1px solid var(--border);" onclick="makeTicTacToeMove(4)"></button>
+                    <button class="btn" style="height:70px; font-size:28px; background:var(--card-bg); border:1px solid var(--border);" onclick="makeTicTacToeMove(5)"></button>
+                    <button class="btn" style="height:70px; font-size:28px; background:var(--card-bg); border:1px solid var(--border);" onclick="makeTicTacToeMove(6)"></button>
+                    <button class="btn" style="height:70px; font-size:28px; background:var(--card-bg); border:1px solid var(--border);" onclick="makeTicTacToeMove(7)"></button>
+                    <button class="btn" style="height:70px; font-size:28px; background:var(--card-bg); border:1px solid var(--border);" onclick="makeTicTacToeMove(8)"></button>
+                </div>
+                <p id="tictactoeStatus" style="font-weight:bold; color:var(--gold);">دور اللاعب: X</p>
+                <button class="btn btn-accent" onclick="resetTicTacToe()">إعادة تشغيل اللعبة 🔄</button>
+            </div>
+        </div>
+
+        <!-- 6. لوحة تحليلات البيانات والأداء المالي -->
+        <div id="analyticsSection" class="page-section">
+            <div class="card-box" style="border-color: var(--primary); background: linear-gradient(135deg, rgba(59, 130, 246, 0.08), var(--bg));">
+                <h2 style="margin:0 0 5px 0; color: var(--primary);">📊 لوحة تحليل الأداء والمبيعات السيادية</h2>
+                <p style="color:var(--subtext); font-size:0.85rem;">متابعة تفاعلية لحركة المبيعات والأرباح والمشاريع.</p>
+            </div>
+            <div class="card-box">
+                <canvas id="performanceChart" style="max-height: 250px;"></canvas>
+            </div>
+        </div>
+
+        <!-- 7. محرر الأكواد السحابي المدمج -->
+        <div id="editorSection" class="page-section">
+            <div class="card-box" style="border-color: var(--accent);">
+                <h2 style="margin:0 0 5px 0; color: var(--accent);">💻 محرر الأكواد السحابي (Cloud Acode Editor)</h2>
+                <p style="color:var(--subtext); font-size:0.85rem;">اكتب أو عدل أكواد المشاريع واحفظها فوراً.</p>
+                <textarea id="cloudCodeArea" class="code-editor-textarea" placeholder="<!-- اكتب كود HTML / CSS / JS هنا -->\n<!DOCTYPE html>\n<html>\n<head><title>Project</title></head>\n<body>\n    <h1>مرحباً بك يا EMA</h1>\n</body>\n</html>"></textarea>
+                <div style="display:flex; gap:8px; margin-top:10px;">
+                    <button class="btn btn-accent" onclick="saveCloudCode()">💾 حفظ الكود محلياً</button>
+                    <button class="btn btn-gold" onclick="copyCloudCode()">📋 نسخ الكود</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 8. خزانة الألقاب والأوسمة -->
+        <div id="adminPanelSection" class="page-section">
+            <div class="card-box" style="border-color: var(--gold); background: linear-gradient(135deg, rgba(245, 158, 11, 0.08), var(--bg));">
+                <h2 style="margin:0 0 5px 0; color: var(--gold);">👑 خزانة الألقاب والأوسمة الملكية المتقدمة</h2>
+                <p style="color:var(--subtext); font-size:0.85rem;">إدارة وتخصيص ألقاب الرئيس EMA.</p>
+            </div>
+
+            <div class="grid-2">
+                <div class="card-box">
+                    <h4 style="margin:0 0 10px 0; color: var(--gold);">🎖️ منح وسام أو لقب جديد:</h4>
+                    <select id="royalBadgeType" class="input-box">
+                        <option value="👑 وسام السيادة الملكية الأسطوري">👑 وسام السيادة الملكية الأسطوري</option>
+                        <option value="⚔️ وسام السيف الذهبي الفاخر">⚔️ وسام السيف الذهبي الفاخر</option>
+                        <option value="🌟 لقب حارس العرش التكنولوجي">🌟 لقب حارس العرش التكنولوجي</option>
+                        <option value="💎 لقب المهندس الأول للسيادة">💎 لقب المهندس الأول للسيادة</option>
+                    </select>
+                    <input type="text" id="royalBadgeMessage" class="input-box" placeholder="رسالة التكريم أو القصة...">
+                    <button class="btn btn-royal" style="width:100%;" onclick="grantRoyalBadge()">إضافة الوسام للرئيس 👑</button>
+                </div>
+                <div class="card-box">
+                    <h4 style="margin:0 0 8px 0; color: var(--primary);">📋 الألقاب الحالية:</h4>
+                    <div id="adminRoyalBadgesList"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 9. المتجر وبنك النقاط المفتوح -->
+        <div id="shopSection" class="page-section">
+            <h3>💎 متجر وبنك نقاط EMA AI OS (رصيد غير محدود ♾️)</h3>
+            <div class="grid-2">
+                <div class="card-box">
+                    <h4>⭐ تخصيص الثيمات السيادية (بما فيها ثيم OLED)</h4>
+                    <div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">
+                        <button class="btn btn-gold" onclick="buyTheme('gold')" style="flex:1; min-width:90px;">الذهبي</button>
+                        <button class="btn" style="background:var(--accent); flex:1; min-width:90px;" onclick="buyTheme('emerald')">الزمرد</button>
+                        <button class="btn" style="background:var(--royal-purple); flex:1; min-width:90px;" onclick="buyTheme('purple')">الملكي</button>
+                        <button class="btn" style="background:#000; border:1px solid #3b82f6; flex:1; min-width:90px;" onclick="buyTheme('oled')">OLED داكن</button>
+                    </div>
+                </div>
+                <div class="card-box">
+                    <h4>💾 النسخ الاحتياطي واستعادة البيانات</h4>
+                    <div style="display:flex; gap:6px; margin-top:8px;">
+                        <button class="btn btn-accent" onclick="exportSystemBackup()" style="flex:1;">تصدير البيانات 📤</button>
+                        <button class="btn btn-gold" onclick="document.getElementById('importFile').click()" style="flex:1;">استيراد 📥</button>
+                        <input type="file" id="importFile" style="display:none" onchange="importSystemBackup(event)">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 10. المجتمع والمرفقات المطور -->
+        <div id="forumSection" class="page-section">
+            <h3>🌐 شبكة مجتمع EMA AI OS والمرفقات</h3>
+            
+            <div class="card-box">
+                <textarea id="forumInput" class="input-box" placeholder="شارك تحديثاً جديداً أو فكرة برمجية مع المجتمع..." style="height:60px; margin-bottom:8px;"></textarea>
+                
+                <div style="display:flex; gap:8px; margin-bottom:8px;">
+                    <select id="postCategory" class="input-box" style="margin:0; flex:1;">
+                        <option value="code">💻 برمجة وتقنية</option>
+                        <option value="business">📈 أعمال وتجارة</option>
+                        <option value="personal">👑 تحديث شخصي</option>
+                    </select>
+                </div>
+
+                <div class="media-toolbar">
+                    <button class="media-tool-btn" onclick="openAttachmentPrompt('image')">📷 صورة</button>
+                    <button class="media-tool-btn" onclick="openAttachmentPrompt('video')">🎥 فيديو</button>
+                    <button class="media-tool-btn" onclick="openAttachmentPrompt('location')">📍 لوكيشن</button>
+                    <button class="media-tool-btn" onclick="openAttachmentPrompt('tweet')">🐦 تغريدة</button>
+                </div>
+
+                <div id="attachmentPreview" class="attachment-preview-box"></div>
+                <button class="btn" style="width:100%;" onclick="postToForumWithMedia()">نشر المنشور السيادي 🚀</button>
+            </div>
+
+            <!-- أزرار مرشحات التصنيف الذكية -->
+            <div class="filter-bar" style="margin-top:15px;">
+                <span style="font-size:0.75rem; color:var(--subtext); align-self:center;">تصفية:</span>
+                <button class="filter-chip active" onclick="setFilter('all', event)">الكل</button>
+                <button class="filter-chip" onclick="setFilter('code', event)">💻 البرمجة</button>
+                <button class="filter-chip" onclick="setFilter('business', event)">📈 الأعمال</button>
+                <button class="filter-chip" onclick="setFilter('personal', event)">👑 شخصي</button>
+            </div>
+
+            <div id="forumFeed" style="margin-top:15px;"></div>
+        </div>
+
+    </div>
+
+    <!-- شريط الوصول السريع والاختصارات -->
+    <div class="quick-launch-bar">
+        <span style="font-size:0.75rem; color:var(--subtext); font-weight:bold;">🔗 اختصارات سريعة:</span>
+        <a onclick="switchTab('cinema')" class="quick-link-chip">🍿 السينما والقنوات</a>
+        <a onclick="switchTab('cloud')" class="quick-link-chip">📁 السحابة</a>
+        <a onclick="switchTab('games')" class="quick-link-chip">🎮 الألعاب</a>
+        <a href="https://github.com" target="_blank" class="quick-link-chip">🐙 GitHub</a>
+        <a onclick="switchTab('editor')" class="quick-link-chip">⚡ محرر الأكواد</a>
+    </div>
+
+    <footer>
+        © 2026 جميع حقوق النشر محفوظة لدى <strong>EMA AI OS</strong> | قيادة الرئيس الأعلى EMA (رصيد سيادي غير محدود ♾️).
+    </footer>
+
+<script>
+    let userData = JSON.parse(localStorage.getItem('ema_user')) || {
+        name: "EMA",
+        title: "المهندس الأول وقائد النظام السيادي",
+        gems: "Infinity",
+        theme: "gold",
+        royalBadges: [
+            { title: "👑 وسام السيادة الملكية الأسطوري", message: "هدية خاصة من النظام الأول نظير القيادة الحكيمة." },
+            { title: "💎 لقب المهندس الأول للسيادة", message: "مؤسس وقائد منصة EMA AI OS ومطور تطبيقات الويب." }
+        ],
+        vaultMedia: []
+    };
+
+    let tasks = JSON.parse(localStorage.getItem('ema_tasks')) || [];
+    let quickNotes = JSON.parse(localStorage.getItem('ema_notes')) || [];
+    let cloudFiles = JSON.parse(localStorage.getItem('ema_cloud_files')) || [];
+    let posts = JSON.parse(localStorage.getItem('ema_posts')) || [
+        { id: 101, author: "EMA", rank: "👑 الرئيس الأعلى", category: "code", content: "تم إطلاق قسم السحابة والألعاب وقسم السينما ضمن نظام EMA AI OS بنجاح.", attachment: null, date: "28/07/2026", reactionIndex: 2, comments: [{ author: "النظام الذكي", text: "أداء استثنائي يا سيادة الرئيس!" }] }
+    ];
+    let currentAttachment = null;
+    let currentFilter = 'all';
+
+    // متغيرات لعبة X-O
+    let tictactoeState = ['', '', '', '', '', '', '', '', ''];
+    let tictactoeTurn = 'X';
+    let tictactoeActive = true;
+
+    window.addEventListener('keydown', function(e) {
+        if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+            e.preventDefault();
+            toggleCommandPalette();
+        }
+    });
+
+    function toggleCommandPalette() {
+        const modal = document.getElementById('commandPaletteModal');
+        modal.style.display = modal.style.display === 'flex' ? 'none' : 'flex';
+        if(modal.style.display === 'flex') {
+            document.getElementById('paletteSearch').focus();
+        }
+    }
+
+    function toggleNotifications() {
+        const drop = document.getElementById('notificationDropdown');
+        drop.style.display = drop.style.display === 'block' ? 'none' : 'block';
+    }
+
+    function filterPalette(query) {
+        const q = query.toLowerCase();
+        const items = document.querySelectorAll('.palette-item');
+        items.forEach(item => {
+            const text = item.innerText.toLowerCase();
+            item.style.display = text.includes(q) ? 'flex' : 'none';
+        });
+    }
+
+    function playChannel(title, url) {
+        document.getElementById('nowPlayingTitle').innerText = `📺 جاري عرض: ${title}`;
+        document.getElementById('cinemaPlayer').src = url;
+    }
+
+    // إدارة السحابة والملفات
+    function handleCloudFileUpload(event) {
+        const files = event.target.files;
+        for(let i=0; i<files.length; i++) {
+            cloudFiles.unshift({
+                name: files[i].name,
+                size: (files[i].size / 1024).toFixed(1) + ' KB',
+                date: new Date().toLocaleDateString('ar-EG')
+            });
+        }
+        localStorage.setItem('ema_cloud_files', JSON.stringify(cloudFiles));
+        renderCloudFiles();
+        alert("✅ تمت إضافة الملفات بنجاح إلى السحابة.");
+    }
+
+    function renderCloudFiles() {
+        const container = document.getElementById('cloudFileList');
+        if(cloudFiles.length === 0) {
+            container.innerHTML = `<p style="color:var(--subtext); font-size:0.85rem;">لا توجد ملفات مرفوعة حالياً.</p>`;
+            return;
+        }
+        container.innerHTML = cloudFiles.map((f, idx) => `
+            <div class="file-item">
+                <div>📄 <strong>${f.name}</strong> <span style="color:var(--subtext); font-size:0.75rem;">(${f.size}) - ${f.date}</span></div>
+                <button onclick="cloudFiles.splice(${idx},1);localStorage.setItem('ema_cloud_files',JSON.stringify(cloudFiles));renderCloudFiles();" style="background:crimson; color:white; border:none; border-radius:4px; padding:2px 6px; cursor:pointer;">حذف 🗑️</button>
+            </div>
+        `).join('');
+    }
+
+    // لعبة X-O
+    function makeTicTacToeMove(index) {
+        if(!tictactoeActive || tictactoeState[index] !== '') return;
+        tictactoeState[index] = tictactoeTurn;
+        
+        const buttons = document.querySelectorAll('#tictactoeBoard button');
+        buttons[index].innerText = tictactoeTurn;
+        buttons[index].style.color = tictactoeTurn === 'X' ? '#3b82f6' : '#f59e0b';
+
+        checkTicTacToeWin();
+        if(tictactoeActive) {
+            tictactoeTurn = tictactoeTurn === 'X' ? 'O' : 'X';
+            document.getElementById('tictactoeStatus').innerText = `دور اللاعب: ${tictactoeTurn}`;
+        }
+    }
+
+    function checkTicTacToeWin() {
+        const winPatterns = [
+            [0,1,2], [3,4,5], [6,7,8],
+            [0,3,6], [1,4,7], [2,5,8],
+            [0,4,8], [2,4,6]
+        ];
+        let roundWon = false;
+        for(let pattern of winPatterns) {
+            let [a, b, c] = pattern;
+            if(tictactoeState[a] && tictactoeState[a] === tictactoeState[b] && tictactoeState[a] === tictactoeState[c]) {
+                roundWon = true;
+                break;
+            }
+        }
+        if(roundWon) {
+            document.getElementById('tictactoeStatus').innerText = `🎉 الفائز هو اللاعب: ${tictactoeTurn} 👑`;
+            tictactoeActive = false;
+            return;
+        }
+        if(!tictactoeState.includes('')) {
+            document.getElementById('tictactoeStatus').innerText = `🤝 تعادل!`;
+            tictactoeActive = false;
+        }
+    }
+
+    function resetTicTacToe() {
+        tictactoeState = ['', '', '', '', '', '', '', '', ''];
+        tictactoeTurn = 'X';
+        tictactoeActive = true;
+        document.getElementById('tictactoeStatus').innerText = `دور اللاعب: X`;
+        document.querySelectorAll('#tictactoeBoard button').forEach(b => b.innerText = '');
+    }
+
+    function exportSystemBackup() {
+        const backupData = {
+            user: userData,
+            tasks: tasks,
+            notes: quickNotes,
+            posts: posts,
+            cloudFiles: cloudFiles,
+            code: localStorage.getItem('ema_saved_code') || ''
+        };
+        const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `EMA_AI_OS_Backup_${new Date().toISOString().slice(0,10)}.json`;
+        a.click();
+        alert("✅ تمت عملية تصدير النسخة الاحتياطية بنجاح.");
+    }
+
+    function importSystemBackup(event) {
+        const file = event.target.files[0];
+        if(!file) return;
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            try {
+                const data = JSON.parse(e.target.result);
+                if(data.user) userData = data.user;
+                if(data.tasks) tasks = data.tasks;
+                if(data.notes) quickNotes = data.notes;
+                if(data.posts) posts = data.posts;
+                if(data.cloudFiles) cloudFiles = data.cloudFiles;
+                if(data.code) localStorage.setItem('ema_saved_code', data.code);
+                
+                localStorage.setItem('ema_user', JSON.stringify(userData));
+                localStorage.setItem('ema_tasks', JSON.stringify(tasks));
+                localStorage.setItem('ema_notes', JSON.stringify(quickNotes));
+                localStorage.setItem('ema_posts', JSON.stringify(posts));
+                localStorage.setItem('ema_cloud_files', JSON.stringify(cloudFiles));
+                
+                applyTheme(userData.theme);
+                renderProfile();
+                renderAdminPanel();
+                renderForum();
+                renderTasks();
+                renderCloudFiles();
+                alert("✅ تمت استعادة كافة البيانات السيادية بنجاح تام.");
+            } catch(err) {
+                alert("❌ ملف النسخة الاحتياطية غير صالح.");
+            }
+        };
+        reader.readAsText(file);
+    }
+
+    function saveUser() {
+        localStorage.setItem('ema_user', JSON.stringify(userData));
+        document.getElementById('gemsHub').innerText = "∞ غير محدود";
+    }
+
+    function startVoiceRecognition() {
+        if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+            alert("عذراً، متصفحك لا يدعم التعرف الصوتي.");
+            return;
+        }
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const recognition = new SpeechRecognition();
+        recognition.lang = 'ar-EG';
+        recognition.start();
+
+        recognition.onresult = function(event) {
+            const speechText = event.results[0][0].transcript;
+            document.getElementById('userInput').value = speechText;
+            processUserMessage();
+        };
+    }
+
+    function speakText(text) {
+        if ('speechSynthesis' in window) {
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = 'ar-EG';
+            window.speechSynthesis.speak(utterance);
+        }
+    }
+
+    function saveCloudCode() {
+        const code = document.getElementById('cloudCodeArea').value;
+        localStorage.setItem('ema_saved_code', code);
+        alert("✅ تم حفظ الكود سحابياً ومحلياً بنجاح.");
+    }
+
+    function copyCloudCode() {
+        const area = document.getElementById('cloudCodeArea');
+        area.select();
+        navigator.clipboard.writeText(area.value);
+        alert("📋 تم نسخ الكود بنجاح.");
+    }
+
+    let perfChartInstance = null;
+    function renderAnalyticsChart() {
+        const ctx = document.getElementById('performanceChart').getContext('2d');
+        if(perfChartInstance) perfChartInstance.destroy();
+        perfChartInstance = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: ['السبت', 'الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'],
+                datasets: [{
+                    label: 'معدل الإنتاجية والأداء السيادي (%)',
+                    data: [90, 95, 92, 98, 100, 97, 100],
+                    borderColor: '#3b82f6',
+                    backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                    fill: true,
+                    tension: 0.3
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: { legend: { labels: { color: '#f8fafc' } } },
+                scales: {
+                    y: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } },
+                    x: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } }
+                }
+            }
+        });
+    }
+
+    function openAttachmentPrompt(type) {
+        let val = "";
+        if(type === 'image') val = prompt("أدخل رابط الصورة:", "https://picsum.photos/400/250");
+        else if(type === 'video') val = prompt("أدخل رابط الفيديو:", "https://www.w3schools.com/html/mov_bbb.mp4");
+        else if(type === 'location') val = prompt("أدخل الموقع:", "القاهرة، مصر");
+        else if(type === 'tweet') val = prompt("أدخل نص التغريدة:", "تغريدة سيادية جديدة 🚀");
+
+        if(val) currentAttachment = { type: type, val: val };
+        renderAttachmentPreview();
+    }
+
+    function renderAttachmentPreview() {
+        const box = document.getElementById('attachmentPreview');
+        if(!currentAttachment) { box.style.display = 'none'; box.innerHTML = ''; return; }
+        box.style.display = 'block';
+        box.innerHTML = `<strong>مرفق جاهز (${currentAttachment.type}):</strong> ${currentAttachment.val} <button onclick="currentAttachment=null;renderAttachmentPreview();" style="background:crimson; color:white; border:none; border-radius:4px; margin-right:10px; cursor:pointer;">إلغاء ❌</button>`;
+    }
+
+    function postToForumWithMedia() {
+        const text = document.getElementById('forumInput').value.trim();
+        const category = document.getElementById('postCategory').value;
+        if(!text && !currentAttachment) { alert("أدخل محتوى للنشر!"); return; }
+
+        const newPost = {
+            id: Date.now(),
+            author: userData.name,
+            rank: "👑 الرئيس الأعلى",
+            category: category,
+            content: text || "مشاركة سيادية",
+            attachment: currentAttachment,
+            date: new Date().toLocaleDateString('ar-EG'),
+            reactionIndex: 0,
+            comments: []
+        };
+
+        posts.unshift(newPost);
+        localStorage.setItem('ema_posts', JSON.stringify(posts));
+        if(!userData.vaultMedia) userData.vaultMedia = [];
+        userData.vaultMedia.unshift(newPost);
+        saveUser();
+
+        document.getElementById('forumInput').value = '';
+        currentAttachment = null;
+        renderAttachmentPreview();
+        renderForum();
+        renderProfileMedia();
+        alert("✅ تم النشر في المجتمع والبروفايل بنجاح.");
+    }
+
+    const reactionIcons = ['❤️ حب', '🔥 حماس', '👑 سيادة', '👍 تأييد'];
+    function cycleReaction(postId) {
+        let post = posts.find(p => p.id === postId);
+        if(!post) return;
+        post.reactionIndex = (post.reactionIndex + 1) % reactionIcons.length;
+        localStorage.setItem('ema_posts', JSON.stringify(posts));
+        renderForum();
+    }
+
+    function addCommentToPost(postId) {
+        const commentText = prompt("اكتب تعليقك السيادي:");
+        if(!commentText) return;
+        let post = posts.find(p => p.id === postId);
+        if(!post) return;
+        if(!post.comments) post.comments = [];
+        post.comments.push({ author: userData.name, text: commentText });
+        localStorage.setItem('ema_posts', JSON.stringify(posts));
+        renderForum();
+    }
+
+    function setFilter(filter, event) {
+        currentFilter = filter;
+        document.querySelectorAll('.filter-chip').forEach(c => c.classList.remove('active'));
+        if(event && event.target) event.target.classList.add('active');
+        renderForum();
+    }
+
+    function sharePost(content) {
+        const shareText = `منشور من منصة EMA AI OS للرئيس EMA:\n"${content}"`;
+        if (navigator.share) {
+            navigator.share({ title: 'EMA AI OS', text: shareText }).catch(() => {});
+        } else {
+            prompt("نسخ محتوى المشاركة:", shareText);
+        }
+    }
+
+    function grantRoyalBadge() {
+        const title = document.getElementById('royalBadgeType').value;
+        const msg = document.getElementById('royalBadgeMessage').value.trim() || "لقب رفيع المستوى صادر بقرار رئاسي.";
+        userData.royalBadges.push({ title, message: msg });
+        saveUser();
+        renderAdminPanel();
+        renderProfile();
+        document.getElementById('royalBadgeMessage').value = '';
+        alert("👑 تمت إضافة اللقب بنجاح.");
+    }
+
+    function removeRoyalBadge(index) {
+        userData.royalBadges.splice(index, 1);
+        saveUser();
+        renderAdminPanel();
+        renderProfile();
+    }
+
+    function renderAdminPanel() {
+        document.getElementById('adminRoyalBadgesList').innerHTML = userData.royalBadges.map((b, idx) => `
+            <div style="background:var(--bg); padding:8px; border-radius:6px; margin-top:4px; font-size:0.85rem; border:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
+                <div><strong>${b.title}</strong><br><span style="color:var(--subtext); font-size:0.75rem;">${b.message}</span></div>
+                <button onclick="removeRoyalBadge(${idx})" style="background:crimson; color:white; border:none; border-radius:4px; padding:2px 6px; cursor:pointer;">حذف ❌</button>
+            </div>
+        `).join('');
+    }
+
+    function switchHubContent(tab, event) {
+        document.querySelectorAll('.hub-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.hub-tab').forEach(t => t.style.display = 'none');
+
+        if(tab === 'overview') document.getElementById('hubOverview').style.display = 'block';
+        if(tab === 'projects') document.getElementById('hubProjects').style.display = 'block';
+        if(tab === 'mediaVault') { document.getElementById('hubMediaVault').style.display = 'block'; renderProfileMedia(); }
+        if(tab === 'devTools') document.getElementById('hubDevTools').style.display = 'block';
+        if(tab === 'docs') { document.getElementById('hubDocs').style.display = 'block'; renderNotes(); }
+        
+        if(event && event.target) event.target.classList.add('active');
+    }
+
+    function renderProfileMedia() {
+        const container = document.getElementById('profileMediaList');
+        if(!userData.vaultMedia || userData.vaultMedia.length === 0) {
+            container.innerHTML = `<p style="color:var(--subtext); font-size:0.85rem;">لا توجد مرفقات.</p>`;
+            return;
+        }
+
+        container.innerHTML = userData.vaultMedia.map((m, idx) => `
+            <div class="card-box" style="margin-top:8px; font-size:0.85rem;">
+                <div style="display:flex; justify-content:space-between; color:var(--subtext); font-size:0.75rem;">
+                    <span>📅 ${m.date}</span>
+                    <button onclick="userData.vaultMedia.splice(${idx},1);saveUser();renderProfileMedia();" style="background:crimson; color:white; border:none; border-radius:3px; padding:1px 4px; cursor:pointer;">حذف 🗑️</button>
+                </div>
+                <p style="margin:4px 0;">${m.content}</p>
+            </div>
+        `).join('');
+    }
+
+    function generateLogoAi() {
+        const prompt = document.getElementById('logoPrompt').value || 'royal emblem';
+        const imgUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent('luxurious golden royal vector badge, ' + prompt)}?width=300&height=300&nologo=true`;
+        document.getElementById('logoOutput').innerHTML = `<img src="${imgUrl}" style="max-width:180px; border-radius:12px; border:2px solid var(--gold);" />`;
+    }
+
+    function saveQuickNote() {
+        const txt = document.getElementById('noteInput').value;
+        if(!txt) return;
+        quickNotes.unshift(txt);
+        localStorage.setItem('ema_notes', JSON.stringify(quickNotes));
+        document.getElementById('noteInput').value = '';
+        renderNotes();
+    }
+
+    function renderNotes() {
+        document.getElementById('notesList').innerHTML = quickNotes.map(n => `<div style="background:var(--bg); padding:6px; border-radius:6px; margin-top:4px; font-size:0.85rem;">📌 ${n}</div>`).join('');
+    }
+
+    function processUserMessage() {
+        const input = document.getElementById('userInput');
+        const text = input.value.trim();
+        if(!text) return;
+        appendMessage('user', text);
+        input.value = '';
+        const aiResponse = `تم تنفيذ الأمر السيادي بنجاح برصيد غير محدود (∞): "${text}".`;
+        setTimeout(() => {
+            appendMessage('ai', aiResponse);
+            speakText(aiResponse);
+        }, 400);
+    }
+
+    function appendMessage(sender, htmlContent) {
+        const container = document.getElementById('chatContainer');
+        const div = document.createElement('div');
+        div.className = 'message';
+        div.innerHTML = `<strong>${sender === 'user' ? '👑 EMA' : '🤖 EMA AI OS'}:</strong><div>${htmlContent}</div>`;
+        container.appendChild(div);
+        container.scrollTop = container.scrollHeight;
+    }
+
+    function buyTheme(themeName) {
+        userData.theme = themeName;
+        saveUser();
+        applyTheme(themeName);
+        alert(`✅ تم تفعيل ثيم (${themeName}) بنجاح برصيد الرئيس المفتوح (∞)!`);
+    }
+
+    function applyTheme(theme) {
+        document.body.className = '';
+        if (theme === 'gold') document.body.classList.add('theme-gold');
+        if (theme === 'emerald') document.body.classList.add('theme-emerald');
+        if (theme === 'purple') document.body.classList.add('theme-purple');
+        if (theme === 'oled') document.body.classList.add('theme-oled');
+    }
+
+    function renderTasks() {
+        document.getElementById('taskList').innerHTML = tasks.map((t, idx) => `
+            <li style="display:flex; justify-content:space-between; background:var(--card-bg); padding:6px; border-radius:6px; margin-bottom:4px; font-size:0.85rem;">
+                <span>${t.text}</span>
+                <button onclick="tasks.splice(${idx},1);localStorage.setItem('ema_tasks',JSON.stringify(tasks));renderTasks();" style="background:crimson; color:white; border:none; border-radius:4px;">❌</button>
+            </li>
+        `).join('');
+    }
+
+    function addTask() {
+        const txt = document.getElementById('taskInput').value;
+        if(!txt) return;
+        tasks.push({ text: txt });
+        document.getElementById('taskInput').value = '';
+        localStorage.setItem('ema_tasks', JSON.stringify(tasks));
+        renderTasks();
+    }
+
+    function renderForum() {
+        const filteredPosts = posts.filter(p => currentFilter === 'all' || p.category === currentFilter);
+        
+        document.getElementById('forumFeed').innerHTML = filteredPosts.map(p => `
+            <div class="feed-item">
+                <div style="display:flex; justify-content:space-between; font-size:0.8rem; color:var(--subtext); margin-bottom:6px;">
+                    <div><strong>👑 ${p.author}</strong> <span class="user-rank-badge">${p.rank}</span></div>
+                    <span>${p.date || ''}</span>
+                </div>
+                <p style="margin:4px 0 8px 0; font-size:0.95rem;">${p.content}</p>
+                
+                <div class="comments-section">
+                    <div style="font-size:0.75rem; color:var(--gold); font-weight:bold; margin-bottom:4px;">💬 التعليقات والردود:</div>
+                    ${(p.comments || []).map(c => `<div class="comment-item"><strong>${c.author}:</strong> ${c.text}</div>`).join('')}
+                    <button onclick="addCommentToPost(${p.id})" style="background:none; border:none; color:var(--primary); font-size:0.75rem; cursor:pointer; margin-top:4px; font-weight:bold; padding:0;">+ إضافة تعليق</button>
+                </div>
+
+                <div class="post-actions">
+                    <button class="action-btn" onclick="cycleReaction(${p.id})">${reactionIcons[p.reactionIndex || 0]}</button>
+                    <button class="action-btn" onclick="sharePost('${p.content}')">📤 مشاركة</button>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    function switchTab(tab) {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.page-section').forEach(s => s.classList.remove('active'));
+        
+        if (tab === 'chat') document.getElementById('chatSection').classList.add('active');
+        if (tab === 'profile') { document.getElementById('profileSection').classList.add('active'); renderProfile(); }
+        if (tab === 'cinema') document.getElementById('cinemaSection').classList.add('active');
+        if (tab === 'cloud') { document.getElementById('cloudSection').classList.add('active'); renderCloudFiles(); }
+        if (tab === 'games') document.getElementById('gamesSection').classList.add('active');
+        if (tab === 'analytics') { document.getElementById('analyticsSection').classList.add('active'); renderAnalyticsChart(); }
+        if (tab === 'editor') document.getElementById('editorSection').classList.add('active');
+        if (tab === 'adminPanel') { document.getElementById('adminPanelSection').classList.add('active'); renderAdminPanel(); }
+        if (tab === 'shop') document.getElementById('shopSection').classList.add('active');
+        if (tab === 'forum') { document.getElementById('forumSection').classList.add('active'); renderForum(); }
+    }
+
+    function renderProfile() {
+        document.getElementById('profName').innerHTML = `${userData.name} <span class="user-rank-badge">👑 الرئيس الأعلى</span>`;
+        document.getElementById('profTitleTag').innerText = userData.title;
+        document.getElementById('profRoyalBadges').innerHTML = userData.royalBadges.map(b => `
+            <div class="royal-badge-tag" onclick="alert('تفاصيل الوسام: ${b.title}\\nالقصة: ${b.message}')">
+                <span>${b.title}</span>
+                <span style="font-size:0.7rem; color:#fef3c7; background:rgba(0,0,0,0.3); padding:2px 6px; border-radius:4px;">🔍 عرض القصة</span>
+            </div>
+        `).join('');
+        saveUser();
+        renderTasks();
+    }
+
+    applyTheme(userData.theme);
+    renderProfile();
+    renderAdminPanel();
+    renderForum();
+    renderTasks();
+    renderProfileMedia();
+    renderCloudFiles();
+    
+    if(localStorage.getItem('ema_saved_code')) {
+        document.getElementById('cloudCodeArea').value = localStorage.getItem('ema_saved_code');
+    }
+</script>
+</body>
+</html>
