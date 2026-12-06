@@ -30,7 +30,7 @@ const LEGACY_GAS_URLS = [
   "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
 ];
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
 function resolveValidGasUrl(candidateUrl) {
   const clean = (candidateUrl || "").trim();
@@ -47,7 +47,7 @@ function resolveValidModel(candidateModel) {
     clean === "gemini-3.8-flash" ||
     clean === "gemini-3.8-pro" ||
     clean === "gemini-3.1-pro-preview" ||
-    clean === "gemini-3-flash-preview" ||
+    clean.startsWith("gemini-2.5") ||
     clean.startsWith("gemini-2.0") ||
     clean.startsWith("gemini-1.5")
   ) {
