@@ -30,7 +30,7 @@ const LEGACY_GAS_URLS = [
   "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
 ];
 
-const DEFAULT_MODEL = "gemini-3.8-flash";
+const DEFAULT_MODEL = "gemini-3-flash-preview";
 
 function resolveValidGasUrl(candidateUrl) {
   const clean = (candidateUrl || "").trim();
@@ -42,9 +42,16 @@ function resolveValidGasUrl(candidateUrl) {
 
 function resolveValidModel(candidateModel) {
   const clean = (candidateModel || "").trim();
-  if (!clean) return DEFAULT_MODEL;
-  if (clean.startsWith("gemini-2.0") || clean.startsWith("gemini-1.5")) {
-    return clean.includes("pro") ? "gemini-3.8-pro" : DEFAULT_MODEL;
+  if (
+    !clean ||
+    clean === "gemini-3.8-flash" ||
+    clean.startsWith("gemini-2.0") ||
+    clean.startsWith("gemini-1.5")
+  ) {
+    return clean.includes("pro") ? "gemini-3.1-pro-preview" : DEFAULT_MODEL;
+  }
+  if (clean === "gemini-3.8-pro") {
+    return "gemini-3.1-pro-preview";
   }
   return clean;
 }
@@ -85,8 +92,10 @@ class KaramAiFirebaseManager {
         if (userProfile) userProfile.style.display = "flex";
         if (userName) userName.innerText = user.displayName || user.email.split("@")[0];
 
-        await this.syncUserSettings(user);
-        const chats = await this.loadChatSessions();
+        const [, chats] = await Promise.all([
+          this.syncUserSettings(user),
+          this.loadChatSessions()
+        ]);
 
         window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
           detail: { loggedIn: true, uid: user.uid, chats }
