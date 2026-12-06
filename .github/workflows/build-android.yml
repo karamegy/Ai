@@ -29,10 +29,10 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Install ImageMagick & Android SDK 36
+      - name: Install ImageMagick, XML Tools & Android SDK 36
         run: |
           sudo apt-get update
-          sudo apt-get install -y imagemagick
+          sudo apt-get install -y imagemagick libxml2-utils
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null 2>&1 || true
 
       - name: 1. Setup Web Assets & Capacitor Configuration
@@ -90,13 +90,14 @@ jobs:
         run: |
           export CI=true
 
-          # حفظ أي ملفات مخصصة وضعتها في android/app/src/main قبل إعادة التوليد
+          # حفظ الملفات المخصصة فقط (باستثناء AndroidManifest.xml لتجنب استعادة أي ملف تالف)
           mkdir -p /tmp/custom_android_backup
           if [ -d "android/app/src/main" ]; then
             cp -r android/app/src/main/* /tmp/custom_android_backup/ 2>/dev/null || true
+            rm -f /tmp/custom_android_backup/AndroidManifest.xml
           fi
 
-          # إعادة بناء هيكل الأندرويد النظيف ثم استعادة ملفاتك المخصصة فوقه
+          # إعادة بناء هيكل الأندرويد النظيف
           rm -rf android
           npx cap add android
 
@@ -185,29 +186,31 @@ jobs:
           EOF
           fi
 
-          # تنظيف خاصية package وإضافة صلاحيات الميكروفون والكاميرا والملفات في AndroidManifest.xml
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ]; then
-            sed -i -E 's/package="[^"]*"//g' "$MANIFEST" || true
-            node -e '
-              const fs = require("fs");
-              let xml = fs.readFileSync("android/app/src/main/AndroidManifest.xml", "utf8");
-              const perms = [
-                "android.permission.RECORD_AUDIO",
-                "android.permission.MODIFY_AUDIO_SETTINGS",
-                "android.permission.CAMERA",
-                "android.permission.READ_MEDIA_IMAGES"
-              ];
-              const tags = perms
-                .filter((p) => !xml.includes(p))
-                .map((p) => `    <uses-permission android:name="${p}" />`)
-                .join("\n");
-              if (tags) {
-                xml = xml.replace("<application", `${tags}\n\n    <application`);
-                fs.writeFileSync("android/app/src/main/AndroidManifest.xml", xml);
-              }
-            '
-          fi
+          # إضافة الصلاحيات بشكل آمن في AndroidManifest.xml والتحقق من سلامة XML
+          node -e '
+            const fs = require("fs");
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(manifestPath, "utf8");
+            xml = xml.replace(/(<manifest\b[^>]*?)\s+package="[^"]*"/g, "$1");
+            const perms = [
+              "android.permission.RECORD_AUDIO",
+              "android.permission.MODIFY_AUDIO_SETTINGS",
+              "android.permission.CAMERA",
+              "android.permission.READ_MEDIA_IMAGES"
+            ];
+            const tags = perms
+              .filter((p) => !xml.includes(p))
+              .map((p) => `    <uses-permission android:name="${p}" />`)
+              .join("\n");
+            if (tags) {
+              xml = xml.replace("<application", `${tags}\n\n    <application`);
+            }
+            fs.writeFileSync(manifestPath, xml, "utf8");
+          '
+
+          # التحقق من صحة بناء XML قبل بدء Gradle
+          xmllint --noout android/app/src/main/AndroidManifest.xml
+          echo "✅ تم التحقق من سلامة AndroidManifest.xml بنجاح."
 
           # توليد أيقونات التطبيق بجميع المقاسات من اللوجو الرئيسي
           ICON_SOURCE=""
