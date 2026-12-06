@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (مشابه لـ Gemini)
+ * محرك Karam AI الكامل (متوافق مع Apps Script الحالي بدون تعديله)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -9,11 +9,10 @@ const LEGACY_GAS_URLS = [
   "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
 ];
 
-const DEFAULT_MODEL = "gemini-3.8-flash";
+const DEFAULT_MODEL = "gemini-2.5-flash-lite";
 const FALLBACK_MODELS = [
-  "gemini-3.8-flash-lite",
   "gemini-2.5-flash",
-  "gemini-3.8-flash"
+  "gemini-2.5-pro"
 ];
 
 function resolveValidGasUrl(candidateUrl) {
@@ -26,9 +25,13 @@ function resolveValidGasUrl(candidateUrl) {
 
 function resolveValidModel(candidateModel) {
   const clean = (candidateModel || "").trim();
-  if (!clean) return DEFAULT_MODEL;
-  if (clean.startsWith("gemini-2.0") || clean.startsWith("gemini-1.5")) {
-    return clean.includes("pro") ? "gemini-3.8-pro" : DEFAULT_MODEL;
+  if (
+    !clean ||
+    clean.includes("3.8") ||
+    clean.startsWith("gemini-2.0") ||
+    clean.startsWith("gemini-1.5")
+  ) {
+    return clean.includes("pro") ? "gemini-2.5-pro" : DEFAULT_MODEL;
   }
   return clean;
 }
@@ -39,6 +42,9 @@ function isRetryableModelError(message) {
     msg.includes("high demand") ||
     msg.includes("overloaded") ||
     msg.includes("unavailable") ||
+    msg.includes("not found") ||
+    msg.includes("publisher model") ||
+    msg.includes("404") ||
     msg.includes("503") ||
     msg.includes("429") ||
     msg.includes("quota") ||
@@ -211,7 +217,7 @@ class KaramAiAssistant {
   // ================= الاتصال بالخادم مع التبديل التلقائي =================
   async requestModelCompletion(targetModel, systemInstruction, apiContents) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 22000);
+    const timeoutId = setTimeout(() => controller.abort(), 45000);
 
     try {
       const response = await fetch(this.gasUrl, {
@@ -249,7 +255,7 @@ class KaramAiAssistant {
       return replyText;
     } catch (err) {
       if (err.name === "AbortError") {
-        throw new Error("انتهت مهلة انتظار الخادم بسبب الضغط المؤقت.");
+        throw new Error("انتهت مهلة انتظار الخادم بسبب بطء الشبكة.");
       }
       throw err;
     } finally {
@@ -316,7 +322,6 @@ class KaramAiAssistant {
       currentParts.push({ text: displayUserText });
     }
 
-    // إرسال آخر 6 رسائل فقط لتسريع الاستجابة على شبكة الهاتف
     const apiContents = session.messages.slice(-6).map((m) => ({
       role: m.role,
       parts: [{ text: m.text }]
@@ -743,15 +748,21 @@ class KaramAiAssistant {
     const ensureSelectModel = (sel) => {
       if (!sel) return;
       Array.from(sel.options).forEach((opt) => {
-        if (opt.value.startsWith("gemini-2.0") || opt.value.startsWith("gemini-1.5")) {
-          opt.value = opt.value.includes("pro") ? "gemini-3.8-pro" : DEFAULT_MODEL;
-          opt.textContent = opt.value === "gemini-3.8-pro" ? "3.8 Pro" : "3.8 Flash";
+        if (
+          opt.value.includes("3.8") ||
+          opt.value.startsWith("gemini-2.0") ||
+          opt.value.startsWith("gemini-1.5")
+        ) {
+          opt.value = opt.value.includes("pro") ? "gemini-2.5-pro" : DEFAULT_MODEL;
+          opt.textContent =
+            opt.value === "gemini-2.5-pro" ? "2.5 Pro" : "2.5 Flash Lite";
         }
       });
 
       const extraModels = [
-        { value: "gemini-3.8-flash-lite", label: "3.8 Flash Lite (سريع)" },
-        { value: "gemini-2.5-flash", label: "2.5 Flash" }
+        { value: "gemini-2.5-flash-lite", label: "2.5 Flash Lite (سريع)" },
+        { value: "gemini-2.5-flash", label: "2.5 Flash" },
+        { value: "gemini-2.5-pro", label: "2.5 Pro" }
       ];
       extraModels.forEach((item) => {
         if (!Array.from(sel.options).some((opt) => opt.value === item.value)) {
