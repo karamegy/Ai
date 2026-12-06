@@ -1,4 +1,4 @@
-const CACHE_NAME = "karam-ai-gemini-v2";
+const CACHE_NAME = "karam-ai-gemini-v3";
 const ASSETS = [
   "./",
   "./index.html",
@@ -10,7 +10,17 @@ const ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).catch(() => {})
+    caches.open(CACHE_NAME).then(async (cache) => {
+      await Promise.all(
+        ASSETS.map((asset) =>
+          fetch(new Request(asset, { cache: "reload" }))
+            .then((res) => {
+              if (res && res.ok) return cache.put(asset, res);
+            })
+            .catch(() => {})
+        )
+      );
+    })
   );
   self.skipWaiting();
 });
