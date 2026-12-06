@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (متوافق مع Apps Script الحالي بدون تعديله)
+ * محرك Karam AI الكامل (مشابه لـ Gemini)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -9,11 +9,7 @@ const LEGACY_GAS_URLS = [
   "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
 ];
 
-const DEFAULT_MODEL = "gemini-2.5-flash-lite";
-const FALLBACK_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.5-pro"
-];
+const DEFAULT_MODEL = "gemini-3.8-flash";
 
 function resolveValidGasUrl(candidateUrl) {
   const clean = (candidateUrl || "").trim();
@@ -25,32 +21,11 @@ function resolveValidGasUrl(candidateUrl) {
 
 function resolveValidModel(candidateModel) {
   const clean = (candidateModel || "").trim();
-  if (
-    !clean ||
-    clean.includes("3.8") ||
-    clean.startsWith("gemini-2.0") ||
-    clean.startsWith("gemini-1.5")
-  ) {
-    return clean.includes("pro") ? "gemini-2.5-pro" : DEFAULT_MODEL;
+  if (!clean) return DEFAULT_MODEL;
+  if (clean.startsWith("gemini-2.0") || clean.startsWith("gemini-1.5")) {
+    return clean.includes("pro") ? "gemini-3.8-pro" : DEFAULT_MODEL;
   }
   return clean;
-}
-
-function isRetryableModelError(message) {
-  const msg = String(message || "").toLowerCase();
-  return (
-    msg.includes("high demand") ||
-    msg.includes("overloaded") ||
-    msg.includes("unavailable") ||
-    msg.includes("not found") ||
-    msg.includes("publisher model") ||
-    msg.includes("404") ||
-    msg.includes("503") ||
-    msg.includes("429") ||
-    msg.includes("quota") ||
-    msg.includes("resource_exhausted") ||
-    msg.includes("try again later")
-  );
 }
 
 class KaramAiAssistant {
@@ -84,7 +59,7 @@ class KaramAiAssistant {
 
     this.sessions = this.loadLocalChats();
     this.activeSessionId = null;
-    this.pendingAttachment = null;
+    this.pendingAttachment = null; // { type: 'image' | 'text', name, mimeType, data }
     this.isBusy = false;
 
     // الصوت العربي (TTS & STT)
@@ -214,55 +189,6 @@ class KaramAiAssistant {
     });
   }
 
-  // ================= الاتصال بالخادم مع التبديل التلقائي =================
-  async requestModelCompletion(targetModel, systemInstruction, apiContents) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 45000);
-
-    try {
-      const response = await fetch(this.gasUrl, {
-        method: "POST",
-        redirect: "follow",
-        signal: controller.signal,
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({
-          model: targetModel,
-          systemInstruction,
-          contents: apiContents
-        })
-      });
-
-      const data = await response.json();
-
-      if (!response.ok || data.error) {
-        const errMsg =
-          typeof data.error === "string"
-            ? data.error
-            : data.error?.message || `خطأ في الخادم (${response.status})`;
-        throw new Error(errMsg);
-      }
-
-      const replyText =
-        data?.candidates?.[0]?.content?.parts
-          ?.map((p) => p.text || "")
-          .join("")
-          .trim() || "";
-
-      if (!replyText) {
-        throw new Error("لم يتم استلام رد من النموذج.");
-      }
-
-      return replyText;
-    } catch (err) {
-      if (err.name === "AbortError") {
-        throw new Error("انتهت مهلة انتظار الخادم بسبب بطء الشبكة.");
-      }
-      throw err;
-    } finally {
-      clearTimeout(timeoutId);
-    }
-  }
-
   // ================= إرسال الرسائل إلى Gemini =================
   async sendMessage(rawText) {
     const text = (rawText || "").trim();
@@ -287,6 +213,7 @@ class KaramAiAssistant {
 
     document.getElementById("welcome-screen").style.display = "none";
 
+    // إنشاء جلسة جديدة إذا لم تكن هناك جلسة نشطة
     let session = this.getActiveSession();
     if (!session) {
       session = {
@@ -305,6 +232,7 @@ class KaramAiAssistant {
     const displayUserText = text || `تحليل الملف المرفق: ${currentAttachment.name}`;
     this.renderMessageBubble("user", displayUserText, currentAttachment?.name);
 
+    // تجهيز أجزاء الرسالة الحالية لـ Gemini API
     const currentParts = [];
     if (currentAttachment?.type === "image") {
       currentParts.push({
@@ -322,7 +250,8 @@ class KaramAiAssistant {
       currentParts.push({ text: displayUserText });
     }
 
-    const apiContents = session.messages.slice(-6).map((m) => ({
+    // بناء سجل المحادثة للإرسال
+    const apiContents = session.messages.slice(-10).map((m) => ({
       role: m.role,
       parts: [{ text: m.text }]
     }));
@@ -340,36 +269,36 @@ class KaramAiAssistant {
     const typingNode = this.renderTypingIndicator();
 
     try {
-      const primaryModel = resolveValidModel(this.model);
-      const sysInstruction =
-        this.systemPrompt.trim() ||
-        "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية بوضوح وتنظيم واحترافية.";
+      const activeModel = resolveValidModel(this.model);
+      const response = await fetch(this.gasUrl, {
+        method: "POST",
+        redirect: "follow",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          model: activeModel,
+          systemInstruction:
+            this.systemPrompt.trim() ||
+            "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية بوضوح وتنظيم واحترافية.",
+          contents: apiContents
+        })
+      });
 
-      const candidateModels = [
-        primaryModel,
-        ...FALLBACK_MODELS.filter((m) => m !== primaryModel)
-      ];
-
-      let replyText = "";
-      let lastError = null;
-
-      for (const candidate of candidateModels) {
-        try {
-          replyText = await this.requestModelCompletion(candidate, sysInstruction, apiContents);
-          break;
-        } catch (err) {
-          lastError = err;
-          if (!isRetryableModelError(err.message) && !err.message.includes("مهلة")) {
-            throw err;
-          }
-        }
-      }
-
-      if (!replyText) {
-        throw lastError || new Error("تعذر الاتصال بالنماذج المتاحة حالياً.");
-      }
-
+      const data = await response.json();
       typingNode?.remove();
+
+      if (!response.ok || data.error) {
+        const errMsg =
+          typeof data.error === "string"
+            ? data.error
+            : data.error?.message || `خطأ في الخادم (${response.status})`;
+        throw new Error(errMsg);
+      }
+
+      const replyText =
+        data?.candidates?.[0]?.content?.parts
+          ?.map((p) => p.text || "")
+          .join("")
+          .trim() || "لم يتم استلام رد من النموذج.";
 
       session.messages.push({ role: "model", text: replyText });
       session.updatedAtLocal = new Date().toISOString();
@@ -419,11 +348,13 @@ class KaramAiAssistant {
 
       const avatar = document.createElement("div");
       avatar.className = "model-avatar";
+      avatar.innerHTML = '<i class="fa-solid fa-sparkles"></i>';
 
       const body = document.createElement("div");
       body.className = "model-content-body";
       body.innerHTML = this.formatRichText(text);
 
+      // أزرار نسخ الكود
       body.querySelectorAll(".copy-code-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
           const codeText = btn.closest(".code-block-wrapper")?.querySelector("code")?.innerText || "";
@@ -481,7 +412,7 @@ class KaramAiAssistant {
     row.className = "msg-row model";
     row.innerHTML = `
       <div class="model-msg-container">
-        <div class="model-avatar"></div>
+        <div class="model-avatar"><i class="fa-solid fa-sparkles"></i></div>
         <div class="typing-dots"><span></span><span></span><span></span></div>
       </div>
     `;
@@ -748,35 +679,19 @@ class KaramAiAssistant {
     const ensureSelectModel = (sel) => {
       if (!sel) return;
       Array.from(sel.options).forEach((opt) => {
-        if (
-          opt.value.includes("3.8") ||
-          opt.value.startsWith("gemini-2.0") ||
-          opt.value.startsWith("gemini-1.5")
-        ) {
-          opt.value = opt.value.includes("pro") ? "gemini-2.5-pro" : DEFAULT_MODEL;
-          opt.textContent =
-            opt.value === "gemini-2.5-pro" ? "2.5 Pro" : "2.5 Flash Lite";
+        if (opt.value.startsWith("gemini-2.0") || opt.value.startsWith("gemini-1.5")) {
+          opt.value = opt.value.includes("pro") ? "gemini-3.8-pro" : DEFAULT_MODEL;
+          opt.textContent = opt.value === "gemini-3.8-pro" ? "3.8 Pro" : "3.8 Flash";
         }
       });
-
-      const extraModels = [
-        { value: "gemini-2.5-flash-lite", label: "2.5 Flash Lite (سريع)" },
-        { value: "gemini-2.5-flash", label: "2.5 Flash" },
-        { value: "gemini-2.5-pro", label: "2.5 Pro" }
-      ];
-      extraModels.forEach((item) => {
-        if (!Array.from(sel.options).some((opt) => opt.value === item.value)) {
-          const opt = document.createElement("option");
-          opt.value = item.value;
-          opt.textContent = sel.id === "header-model-select" ? item.label : item.value;
-          sel.appendChild(opt);
-        }
-      });
-
-      if (!Array.from(sel.options).some((opt) => opt.value === this.model)) {
+      const exists = Array.from(sel.options).some((opt) => opt.value === this.model);
+      if (!exists) {
         const opt = document.createElement("option");
         opt.value = this.model;
-        opt.textContent = this.model;
+        opt.textContent = this.model
+          .replace("gemini-", "")
+          .replace("-flash", " Flash")
+          .replace("-pro", " Pro");
         sel.prepend(opt);
       }
       sel.value = this.model;
@@ -875,7 +790,7 @@ class KaramAiAssistant {
           voiceRate: this.voiceRate
         });
         btn.disabled = false;
-        btn.innerText = "حفظ الإعدادات";
+        btn.innerText = "حفظ ومزامنة الإعدادات";
       }
 
       modal?.classList.remove("open");
@@ -920,6 +835,7 @@ class KaramAiAssistant {
       this.sendMessage(val);
     });
 
+    // أحداث المزامنة من Firebase
     window.addEventListener("karamAiSettingsUpdated", (e) => {
       this.applySettings(e.detail?.aiSettings);
     });
