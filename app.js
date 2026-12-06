@@ -23,8 +23,6 @@ import {
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
-const ADMIN_EMAIL = "haretg@gmail.com";
-
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
   "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec",
@@ -76,39 +74,18 @@ class KaramAiFirebaseManager {
   constructor() {
     this.currentUser = null;
     this.userProfileData = null;
-    this.updateAdminVisibility(null);
+    this.isSigningIn = false;
     this.initAuthObserver();
     this.bindAuthButtons();
   }
 
-  isAdminUser(user = this.currentUser) {
-    return Boolean(user?.email && user.email.trim().toLowerCase() === ADMIN_EMAIL);
-  }
-
-  updateAdminVisibility(user) {
-    const isAdmin = this.isAdminUser(user);
-    const sidebarSettingsBtn = document.getElementById("open-settings-btn");
-    const headerSettingsBtn = document.getElementById("header-settings-btn");
-    const settingsModal = document.getElementById("settings-modal");
-
-    if (sidebarSettingsBtn) {
-      sidebarSettingsBtn.style.display = isAdmin ? "flex" : "none";
-    }
-    if (headerSettingsBtn) {
-      headerSettingsBtn.style.display = isAdmin ? "flex" : "none";
-    }
-    if (!isAdmin && settingsModal) {
-      settingsModal.classList.remove("open");
-    }
-  }
-
   initAuthObserver() {
-    getRedirectResult(auth).catch((err) => console.error("Redirect Auth Error:", err));
+    getRedirectResult(auth).catch((err) => {
+      console.warn("Redirect Auth Info:", err?.code || err?.message);
+    });
 
     onAuthStateChanged(auth, async (user) => {
       this.currentUser = user;
-      this.updateAdminVisibility(user);
-
       const loginBtn = document.getElementById("login-google-btn");
       const userProfile = document.getElementById("user-profile");
       const userName = document.getElementById("user-name");
@@ -116,23 +93,30 @@ class KaramAiFirebaseManager {
       if (user) {
         if (loginBtn) loginBtn.style.display = "none";
         if (userProfile) userProfile.style.display = "flex";
-        if (userName) userName.innerText = user.displayName || user.email.split("@")[0];
+        if (userName) userName.innerText = user.displayName || user.email?.split("@")[0] || "مستخدم";
 
-        const [, chats] = await Promise.all([
-          this.syncUserSettings(user),
-          this.loadChatSessions()
-        ]);
+        try {
+          const [, chats] = await Promise.all([
+            this.syncUserSettings(user),
+            this.loadChatSessions()
+          ]);
 
-        window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
-          detail: { loggedIn: true, isAdmin: this.isAdminUser(user), uid: user.uid, chats }
-        }));
+          window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
+            detail: { loggedIn: true, uid: user.uid, chats }
+          }));
+        } catch (syncErr) {
+          console.warn("Post-login sync warning:", syncErr?.message);
+          window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
+            detail: { loggedIn: true, uid: user.uid, chats: [] }
+          }));
+        }
       } else {
         this.userProfileData = null;
         if (loginBtn) loginBtn.style.display = "flex";
         if (userProfile) userProfile.style.display = "none";
 
         window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
-          detail: { loggedIn: false, isAdmin: false, chats: [] }
+          detail: { loggedIn: false, chats: [] }
         }));
       }
     });
@@ -143,47 +127,93 @@ class KaramAiFirebaseManager {
     document.getElementById("logout-btn")?.addEventListener("click", () => this.logoutUser());
   }
 
+  notifyAuthError(message) {
+    if (window.KaramAI?.renderErrorBubble) {
+      document.getElementById("sidebar")?.classList.remove("open");
+      window.KaramAI.renderErrorBubble(message);
+    } else {
+      console.error(message);
+    }
+  }
+
   async loginWithGoogle() {
+    if (this.isSigningIn) return;
+    this.isSigningIn = true;
+
+    const loginBtn = document.getElementById("login-google-btn");
+    const originalHtml = loginBtn ? loginBtn.innerHTML : "";
+    if (loginBtn) {
+      loginBtn.disabled = true;
+      loginBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>جاري تسجيل الدخول...</span>';
+    }
+
     const isCapacitorNative =
       typeof window.Capacitor !== "undefined" &&
-      window.Capacitor.isNativePlatform &&
+      typeof window.Capacitor.isNativePlatform === "function" &&
       window.Capacitor.isNativePlatform();
 
     try {
+      // 1. محاولة تسجيل الدخول الأصلي عبر Capacitor إذا كان متوفراً
       if (isCapacitorNative && window.Capacitor.Plugins?.FirebaseAuthentication) {
-        const result = await window.Capacitor.Plugins.FirebaseAuthentication.signInWithGoogle();
-        const idToken = result?.credential?.idToken;
-        if (!idToken) throw new Error("لم يتم استلام رمز التحقق من جوجل.");
-        const credential = GoogleAuthProvider.credential(idToken);
-        await signInWithCredential(auth, credential);
-        return;
+        try {
+          const result = await window.Capacitor.Plugins.FirebaseAuthentication.signInWithGoogle();
+          const idToken = result?.credential?.idToken || result?.idToken;
+          if (idToken) {
+            const credential = GoogleAuthProvider.credential(idToken);
+            await signInWithCredential(auth, credential);
+            return;
+          }
+        } catch (nativeErr) {
+          console.warn("Native Google Auth fallback:", nativeErr?.message);
+        }
       }
 
+      // 2. تسجيل الدخول عبر الويب مع التبديل التلقائي بين Popup و Redirect
       const provider = new GoogleAuthProvider();
       provider.addScope("email");
       provider.addScope("profile");
+      provider.setCustomParameters({ prompt: "select_account" });
+
+      if (isCapacitorNative) {
+        await signInWithRedirect(auth, provider);
+        return;
+      }
 
       try {
         await signInWithPopup(auth, provider);
       } catch (popupErr) {
+        const code = popupErr?.code || "";
+        if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+          return;
+        }
         if (
-          popupErr.code === "auth/popup-blocked" ||
-          popupErr.code === "auth/operation-not-supported-in-this-environment"
+          code === "auth/popup-blocked" ||
+          code === "auth/operation-not-supported-in-this-environment" ||
+          code === "auth/internal-error"
         ) {
           await signInWithRedirect(auth, provider);
-        } else {
-          throw popupErr;
+          return;
         }
+        throw popupErr;
       }
     } catch (error) {
-      alert("تعذر تسجيل الدخول: " + (error.message || error));
+      const code = error?.code || "";
+      if (code !== "auth/popup-closed-by-user" && code !== "auth/cancelled-popup-request") {
+        this.notifyAuthError("تعذر إتمام تسجيل الدخول بحساب جوجل، يمكنك متابعة المحادثة بشكل طبيعي أو إعادة المحاولة.");
+      }
+    } finally {
+      this.isSigningIn = false;
+      if (loginBtn) {
+        loginBtn.disabled = false;
+        loginBtn.innerHTML = originalHtml;
+      }
     }
   }
 
   async logoutUser() {
     try {
       if (window.Capacitor?.isNativePlatform?.() && window.Capacitor.Plugins?.FirebaseAuthentication) {
-        await window.Capacitor.Plugins.FirebaseAuthentication.signOut();
+        await window.Capacitor.Plugins.FirebaseAuthentication.signOut().catch(() => {});
       }
       await signOut(auth);
     } catch (error) {
@@ -199,11 +229,11 @@ class KaramAiFirebaseManager {
 
       if (!snap.exists()) {
         const newProfile = {
-          fullName: user.displayName || user.email.split("@")[0],
-          email: user.email,
+          fullName: user.displayName || user.email?.split("@")[0] || "مستخدم",
+          email: user.email || "",
           createdAt: serverTimestamp()
         };
-        await setDoc(userRef, newProfile);
+        await setDoc(userRef, newProfile).catch(() => {});
         this.userProfileData = newProfile;
       } else {
         this.userProfileData = snap.data();
@@ -323,7 +353,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.KaramFirebase = {
     isLoggedIn: () => Boolean(manager.currentUser),
-    isAdmin: () => manager.isAdminUser(),
     getAiSettings: () => manager.userProfileData?.aiSettings || null,
     saveAiSettings: (s) => manager.saveAiSettings(s),
     saveChatSession: (c) => manager.saveChatSession(c),
