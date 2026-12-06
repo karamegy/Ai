@@ -17,6 +17,7 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
+  --app-height: 100dvh;
   --font-sans: 'IBM Plex Sans Arabic', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -33,12 +34,27 @@ html, body {
   background-color: var(--bg-main);
   color: var(--text-primary);
   height: 100vh;
-  height: 100dvh;
+  height: var(--app-height, 100dvh);
   width: 100%;
   max-width: 100vw;
   overflow: hidden;
-  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
   -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  padding-top: var(--safe-top);
+}
+
+button, select, input, textarea {
+  touch-action: manipulation;
+}
+
+.hidden-control {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 
 /* شريط تمرير دقيق */
@@ -72,10 +88,14 @@ html, body {
 /* ================= القائمة الجانبية ================= */
 .sidebar {
   width: 272px;
+  max-width: 84vw;
   background-color: var(--bg-sidebar);
   display: flex;
   flex-direction: column;
-  padding: calc(14px + var(--safe-top)) calc(12px + var(--safe-right)) calc(14px + var(--safe-bottom)) 12px;
+  padding-top: calc(14px + var(--safe-top));
+  padding-bottom: calc(18px + var(--safe-bottom));
+  padding-left: calc(12px + var(--safe-left));
+  padding-right: calc(12px + var(--safe-right));
   gap: 14px;
   border-left: 1px solid var(--border-subtle);
   transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
@@ -93,7 +113,6 @@ html, body {
 
 .new-chat-btn {
   flex: 1;
-  min-width: 0;
   background-color: var(--bg-surface);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
@@ -126,10 +145,10 @@ html, body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  -webkit-overflow-scrolling: touch;
 }
 
 .section-label {
@@ -189,11 +208,10 @@ html, body {
   border: none;
   color: var(--text-muted);
   cursor: pointer;
-  padding: 5px 6px;
-  font-size: 0.78rem;
+  padding: 4px 5px;
+  font-size: 0.76rem;
   border-radius: 6px;
-  opacity: 0.75;
-  flex-shrink: 0;
+  opacity: 0.7;
   transition: opacity 0.15s, color 0.15s, background 0.15s;
 }
 
@@ -205,7 +223,8 @@ html, body {
 
 .sidebar-footer {
   border-top: 1px solid var(--border-subtle);
-  padding-top: 10px;
+  padding-top: 12px;
+  padding-bottom: 6px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -239,21 +258,26 @@ html, body {
   background-color: var(--bg-surface);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
-  padding: 10px 14px;
-  border-radius: 10px;
+  padding: 11px 14px;
+  border-radius: 11px;
   font-weight: 600;
-  font-size: 0.84rem;
+  font-size: 0.85rem;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  transition: background 0.16s, border-color 0.16s;
+  transition: background 0.16s, border-color 0.16s, opacity 0.16s;
 }
 
-.btn-google-login:hover {
+.btn-google-login:hover:not(:disabled) {
   background-color: var(--bg-hover);
   border-color: rgba(255, 255, 255, 0.22);
+}
+
+.btn-google-login:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 .user-profile-card {
@@ -262,9 +286,8 @@ html, body {
   justify-content: space-between;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  padding: 7px 10px;
+  padding: 8px 10px;
   border-radius: 12px;
-  gap: 6px;
 }
 
 .user-info {
@@ -272,7 +295,6 @@ html, body {
   align-items: center;
   gap: 9px;
   overflow: hidden;
-  min-width: 0;
 }
 
 .user-avatar {
@@ -292,7 +314,6 @@ html, body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  min-width: 0;
 }
 
 .user-name {
@@ -318,7 +339,6 @@ html, body {
   border-radius: 50%;
   background: #34d399;
   display: inline-block;
-  flex-shrink: 0;
 }
 
 /* ================= الواجهة الرئيسية ================= */
@@ -327,25 +347,23 @@ html, body {
   display: flex;
   flex-direction: column;
   height: 100%;
-  width: 100%;
   background-color: var(--bg-main);
   overflow: hidden;
   min-width: 0;
 }
 
 .chat-header {
-  min-height: calc(56px + var(--safe-top));
-  padding: var(--safe-top) max(14px, var(--safe-right)) 0 max(14px, var(--safe-left));
+  height: 56px;
+  padding-left: calc(14px + var(--safe-left));
+  padding-right: calc(14px + var(--safe-right));
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   border-bottom: 1px solid var(--border-subtle);
-  background: rgba(14, 15, 18, 0.9);
+  background: rgba(14, 15, 18, 0.92);
   backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   flex-shrink: 0;
-  z-index: 20;
 }
 
 .header-left {
@@ -353,7 +371,6 @@ html, body {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  flex: 1;
 }
 
 .brand-title-group {
@@ -384,14 +401,14 @@ html, body {
   background: var(--bg-surface);
   color: var(--text-secondary);
   border: 1px solid var(--border-strong);
-  padding: 5px 10px 5px 24px;
+  padding: 4px 10px 4px 24px;
   border-radius: 8px;
   font-family: var(--font-mono);
   font-size: 0.74rem;
   font-weight: 500;
   outline: none;
   cursor: pointer;
-  max-width: 132px;
+  max-width: 130px;
   text-overflow: ellipsis;
   transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
@@ -420,8 +437,8 @@ html, body {
   background: transparent;
   border: none;
   color: var(--text-secondary);
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 10px;
   cursor: pointer;
   display: flex;
@@ -456,8 +473,10 @@ html, body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  overflow-x: hidden;
-  padding: 16px max(16px, var(--safe-right)) 24px max(16px, var(--safe-left));
+  padding-top: 16px;
+  padding-bottom: 24px;
+  padding-left: calc(14px + var(--safe-left));
+  padding-right: calc(14px + var(--safe-right));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -481,7 +500,7 @@ html, body {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-strong);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  margin-bottom: 12px;
+  margin-bottom: 14px;
   background-repeat: no-repeat;
   background-position: center;
   background-size: 20px 20px;
@@ -549,7 +568,6 @@ html, body {
   color: var(--accent);
   font-size: 0.88rem;
   opacity: 0.9;
-  flex-shrink: 0;
 }
 
 .suggestion-card .card-desc {
@@ -572,7 +590,6 @@ html, body {
   flex-direction: column;
   gap: 6px;
   width: 100%;
-  min-width: 0;
   animation: msgAppear 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -591,7 +608,7 @@ html, body {
   color: var(--text-primary);
   padding: 11px 16px;
   border-radius: 16px 16px 4px 16px;
-  max-width: 85%;
+  max-width: 86%;
   font-size: 0.95rem;
   line-height: 1.65;
   white-space: pre-wrap;
@@ -621,13 +638,10 @@ html, body {
 
 .model-msg-container {
   display: flex;
-  gap: 10px;
+  gap: 11px;
   align-items: flex-start;
-  width: 100%;
-  min-width: 0;
 }
 
-/* شعار هندسي ثابت يغني عن أيقونة fa-sparkles غير المتاحة في النسخة المجانية */
 .model-avatar {
   width: 28px;
   height: 28px;
@@ -709,7 +723,7 @@ html, body {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 6px;
+  padding: 3px 7px;
   border-radius: 5px;
   transition: color 0.15s, background 0.15s;
 }
@@ -735,8 +749,8 @@ html, body {
 
 .model-msg-actions {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   margin-top: 10px;
 }
@@ -769,8 +783,6 @@ html, body {
   border-radius: 12px;
   font-size: 0.86rem;
   line-height: 1.5;
-  overflow-wrap: anywhere;
-  word-break: break-word;
 }
 
 /* مؤشر الكتابة */
@@ -798,7 +810,10 @@ html, body {
 
 /* ================= شريط الإدخال السفلي ================= */
 .input-area {
-  padding: 8px max(12px, var(--safe-right)) calc(12px + var(--safe-bottom)) max(12px, var(--safe-left));
+  padding-top: 8px;
+  padding-bottom: calc(14px + var(--safe-bottom));
+  padding-left: calc(12px + var(--safe-left));
+  padding-right: calc(12px + var(--safe-right));
   background: var(--bg-main);
   display: flex;
   justify-content: center;
@@ -811,12 +826,10 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  min-width: 0;
 }
 
 .attachment-preview {
   align-self: flex-start;
-  max-width: 100%;
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   padding: 5px 11px;
@@ -826,6 +839,7 @@ html, body {
   display: flex;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
 }
 
 .attachment-preview span {
@@ -839,8 +853,7 @@ html, body {
   border: none;
   color: var(--text-secondary);
   cursor: pointer;
-  padding: 3px;
-  flex-shrink: 0;
+  padding: 2px;
 }
 
 .prompt-box {
@@ -866,10 +879,10 @@ html, body {
   background: transparent;
   border: none;
   color: var(--text-primary);
-  font-size: 0.95rem;
+  font-size: 16px;
   line-height: 1.5;
   max-height: 140px;
-  padding: 7px 6px;
+  padding: 6px 6px;
   resize: none;
   outline: none;
 }
@@ -879,8 +892,8 @@ html, body {
 }
 
 .prompt-icon-btn {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 10px;
   border: none;
   background: transparent;
@@ -912,8 +925,8 @@ html, body {
 }
 
 .send-btn {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 11px;
   border: none;
   background: var(--accent);
@@ -944,8 +957,7 @@ html, body {
   text-align: center;
   font-size: 0.69rem;
   color: var(--text-muted);
-  line-height: 1.35;
-  padding: 0 4px;
+  line-height: 1.4;
 }
 
 /* ================= نافذة الإعدادات ================= */
@@ -954,17 +966,15 @@ html, body {
   inset: 0;
   background: rgba(5, 6, 8, 0.76);
   backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
   z-index: 100;
   display: none;
   align-items: center;
   justify-content: center;
-  padding: 14px;
-  padding-bottom: max(14px, var(--safe-bottom));
+  padding: calc(16px + var(--safe-top)) 16px calc(20px + var(--safe-bottom));
 }
 
 .modal-overlay.open {
-  display: flex;
+  display: none !important;
 }
 
 .modal-card {
@@ -1002,7 +1012,6 @@ html, body {
   gap: 14px;
   max-height: 70dvh;
   overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
 }
 
 .form-group {
@@ -1025,7 +1034,7 @@ html, body {
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   padding: 9px 12px;
-  font-size: 0.88rem;
+  font-size: 16px;
   outline: none;
   transition: border-color 0.15s;
 }
@@ -1034,12 +1043,6 @@ html, body {
 .form-group select:focus,
 .form-group textarea:focus {
   border-color: var(--accent);
-}
-
-.form-group input[type="url"],
-.form-group select {
-  font-family: var(--font-mono);
-  font-size: 0.82rem;
 }
 
 .settings-divider {
@@ -1058,7 +1061,6 @@ html, body {
   cursor: pointer;
 }
 
-/* مفتاح تبديل حديث بدل مربع الاختيار التقليدي */
 .switch-input {
   appearance: none;
   -webkit-appearance: none;
@@ -1124,15 +1126,7 @@ html, body {
   transition: opacity 0.15s, transform 0.1s;
 }
 
-.btn-save-primary:hover {
-  opacity: 0.92;
-}
-
-.btn-save-primary:active {
-  transform: scale(0.99);
-}
-
-/* ================= التوافق مع جميع الهواتف ================= */
+/* ================= استجابة الهواتف بجميع مقاساتها ================= */
 @media (max-width: 768px) {
   .mobile-only {
     display: flex;
@@ -1143,12 +1137,11 @@ html, body {
     right: 0;
     top: 0;
     bottom: 0;
-    height: 100dvh;
-    width: min(285px, 84vw);
-    padding-top: max(18px, calc(14px + var(--safe-top)));
-    padding-bottom: max(24px, calc(16px + var(--safe-bottom)));
+    height: 100%;
+    padding-top: max(28px, calc(16px + var(--safe-top)));
+    padding-bottom: max(28px, calc(20px + var(--safe-bottom)));
     transform: translateX(100%);
-    box-shadow: -8px 0 32px rgba(0, 0, 0, 0.78);
+    box-shadow: -8px 0 32px rgba(0, 0, 0, 0.75);
   }
 
   .sidebar.open {
@@ -1159,33 +1152,13 @@ html, body {
     display: none;
   }
 
-  .sidebar-backdrop.open,
   .sidebar.open + .sidebar-backdrop,
   .app-container:has(.sidebar.open) .sidebar-backdrop {
     display: block;
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.58);
+    background: rgba(0, 0, 0, 0.55);
     z-index: 55;
-  }
-
-  .input-area {
-    padding-bottom: max(16px, calc(12px + var(--safe-bottom)));
-  }
-
-  /* منع التكبير التلقائي في iOS عند التركيز على الحقول */
-  .prompt-box textarea,
-  .form-group input,
-  .form-group select,
-  .form-group textarea {
-    font-size: 16px;
-  }
-
-  .icon-btn,
-  .prompt-icon-btn,
-  .send-btn {
-    width: 40px;
-    height: 40px;
   }
 
   .welcome-greeting h1 {
@@ -1198,37 +1171,17 @@ html, body {
 
   .suggestion-grid {
     grid-template-columns: 1fr;
-    gap: 8px;
-  }
-
-  .suggestion-card {
-    padding: 12px 14px;
   }
 
   .msg-bubble-user {
     max-width: 90%;
-    font-size: 0.94rem;
-  }
-
-  .model-content-body {
-    font-size: 0.94rem;
   }
 }
 
-/* الشاشات الصغيرة جداً (320px - 380px) */
 @media (max-width: 380px) {
   .chat-header {
     padding-left: 8px;
     padding-right: 8px;
-    gap: 4px;
-  }
-
-  .header-left {
-    gap: 4px;
-  }
-
-  .brand-title-group {
-    gap: 5px;
   }
 
   .app-title {
@@ -1236,59 +1189,15 @@ html, body {
   }
 
   .model-pill-select {
-    font-size: 0.68rem;
+    max-width: 102px;
+    font-size: 0.7rem;
     padding: 4px 8px 4px 20px;
-    max-width: 104px;
   }
 
-  .icon-btn {
-    width: 36px;
-    height: 36px;
-    font-size: 0.9rem;
-  }
-
-  .prompt-box {
-    padding: 5px 6px;
-    gap: 2px;
-  }
-
+  .icon-btn,
   .prompt-icon-btn,
   .send-btn {
-    width: 36px;
-    height: 36px;
-  }
-
-  .footer-note {
-    font-size: 0.64rem;
-  }
-}
-
-/* الوضع الأفقي على الهواتف */
-@media (max-height: 500px) and (orientation: landscape) {
-  .welcome-screen {
-    gap: 12px;
-    padding: 6px 2px;
-  }
-
-  .brand-mark-lg {
-    display: none;
-  }
-
-  .welcome-greeting h1 {
-    font-size: 1.2rem;
-    margin-bottom: 2px;
-  }
-
-  .suggestion-grid {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 6px;
-  }
-
-  .suggestion-card {
-    padding: 8px 10px;
-  }
-
-  .footer-note {
-    display: none;
+    width: 34px;
+    height: 34px;
   }
 }
