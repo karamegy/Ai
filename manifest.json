@@ -1,7 +1,7 @@
 {
-  "name": "Karam AI - نظام الذكاء الاصطناعي والرادار",
+  "name": "Karam AI",
   "short_name": "Karam AI",
-  "description": "منصة كرم للذكاء الاصطناعي والتحليل الصوتي ورصد الحركة",
+  "description": "مساعد الذكاء الاصطناعي الذكي باللغة العربية",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
@@ -12,21 +12,9 @@
   "lang": "ar",
   "icons": [
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%23131314'/%3E%3Ccircle cx='256' cy='256' r='160' fill='none' stroke='%2338bdf8' stroke-width='24' stroke-opacity='0.35'/%3E%3Ccircle cx='256' cy='256' r='96' fill='none' stroke='%2338bdf8' stroke-width='24' stroke-opacity='0.7'/%3E%3Ccircle cx='256' cy='256' r='36' fill='%2338bdf8'/%3E%3C/svg%3E",
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%23131314'/%3E%3Cpath d='M256 96l36 124 124 36-124 36-36 124-36-124-124-36 124-36z' fill='%23a8c7fa'/%3E%3C/svg%3E",
       "sizes": "192x192 512x512 any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
-    },
-    {
-      "src": "./icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "./icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
       "purpose": "any maskable"
     }
   ]
