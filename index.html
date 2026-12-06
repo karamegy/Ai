@@ -83,6 +83,10 @@
         </div>
 
         <div class="header-actions">
+          <button id="header-live-btn" class="live-header-pill" type="button" title="محادثة Live بالصوت والكاميرا">
+            <i class="fa-solid fa-wave-square"></i>
+            <span>Live</span>
+          </button>
           <button id="voice-toggle-btn" class="icon-btn active-accent" type="button" title="النطق الصوتي">
             <i class="fa-solid fa-volume-high"></i>
           </button>
@@ -95,7 +99,7 @@
           <div class="welcome-greeting">
             <div class="brand-mark-lg" aria-hidden="true"></div>
             <h1>مرحباً، كرم</h1>
-            <p>اختر نقطة بداية أو اكتب ما تعمل عليه الآن.</p>
+            <p>اختر نقطة بداية، شارك صورة أو كاميرا، أو ابدأ محادثة صوتية حية.</p>
           </div>
 
           <div class="suggestion-grid">
@@ -115,20 +119,20 @@
               <span class="card-desc">بناء الدوال البرمجية وتحسين الأداء</span>
             </button>
 
-            <button type="button" class="suggestion-card" data-prompt="استخرج أهم النقاط والبيانات العملية من الملف أو النص المرفق.">
+            <button type="button" class="suggestion-card" data-prompt="استخرج أهم النقاط والبيانات العملية من الملف أو الصورة المرفقة.">
               <div class="card-head">
                 <span class="card-title">تحليل المستندات والصور</span>
                 <i class="fa-solid fa-file-lines"></i>
               </div>
-              <span class="card-desc">قراءة الملفات المرفقة واستخلاص النتائج</span>
+              <span class="card-desc">قراءة الصور والملفات واستخلاص النتائج</span>
             </button>
 
-            <button type="button" class="suggestion-card" data-prompt="صِغ لي رسالة عمل رسمية ومباشرة باللغة العربية بدون حشو.">
+            <button type="button" class="suggestion-card" id="welcome-live-card">
               <div class="card-head">
-                <span class="card-title">صياغة المراسلات</span>
-                <i class="fa-solid fa-pen-nib"></i>
+                <span class="card-title">محادثة Live بالكاميرا</span>
+                <i class="fa-solid fa-video"></i>
               </div>
-              <span class="card-desc">كتابة رسائل احترافية واضحة ومختصرة</span>
+              <span class="card-desc">تحدث صوتياً وشارك الكاميرا مباشرة مع النموذج</span>
             </button>
           </div>
         </div>
@@ -139,24 +143,49 @@
       <!-- شريط الإدخال -->
       <footer class="input-area">
         <div class="input-wrapper-center">
+          <!-- معاينة المرفق قبل الإرسال -->
           <div id="attachment-preview" class="attachment-preview" style="display: none;">
-            <i class="fa-solid fa-paperclip"></i>
+            <img id="attachment-thumb" class="attachment-thumb" src="" alt="معاينة" style="display: none;">
+            <i id="attachment-icon" class="fa-solid fa-paperclip"></i>
             <span id="attachment-name">ملف مرفق</span>
             <button type="button" id="remove-attachment-btn" title="إزالة المرفق">
               <i class="fa-solid fa-xmark"></i>
             </button>
           </div>
 
-          <form id="chat-form" class="prompt-box">
-            <button type="button" id="attach-btn" class="prompt-icon-btn" title="إرفاق صورة أو ملف">
-              <i class="fa-solid fa-paperclip"></i>
+          <!-- قائمة خيارات الإرفاق المنبثقة -->
+          <div id="attach-popover" class="attach-popover" style="display: none;">
+            <button type="button" id="open-camera-btn" class="attach-option-btn">
+              <span class="attach-opt-icon cam"><i class="fa-solid fa-camera"></i></span>
+              <span>الكاميرا</span>
             </button>
-            <input type="file" id="file-input" accept="image/*,.txt,.csv,.json,.js,.html,.css,.md,.py" style="display: none;">
+            <button type="button" id="open-gallery-btn" class="attach-option-btn">
+              <span class="attach-opt-icon img"><i class="fa-regular fa-image"></i></span>
+              <span>الصور</span>
+            </button>
+            <button type="button" id="open-file-btn" class="attach-option-btn">
+              <span class="attach-opt-icon doc"><i class="fa-solid fa-paperclip"></i></span>
+              <span>الملفات</span>
+            </button>
+          </div>
+
+          <form id="chat-form" class="prompt-box">
+            <button type="button" id="attach-menu-btn" class="prompt-icon-btn" title="إضافة صورة أو كاميرا أو ملف">
+              <i class="fa-solid fa-plus"></i>
+            </button>
+
+            <input type="file" id="camera-input" accept="image/*" capture="environment" style="display: none;">
+            <input type="file" id="image-input" accept="image/*" style="display: none;">
+            <input type="file" id="file-input" accept=".txt,.csv,.json,.js,.html,.css,.md,.py,.xml,.log" style="display: none;">
 
             <textarea id="prompt-input" rows="1" dir="auto" placeholder="اكتب رسالتك هنا..."></textarea>
 
             <button type="button" id="mic-btn" class="prompt-icon-btn" title="إدخال صوتي">
               <i class="fa-solid fa-microphone"></i>
+            </button>
+
+            <button type="button" id="live-mode-btn" class="prompt-icon-btn live-trigger-btn" title="وضع Karam Live">
+              <i class="fa-solid fa-wave-square"></i>
             </button>
 
             <button type="submit" id="send-btn" class="send-btn" title="إرسال">
@@ -167,6 +196,79 @@
         </div>
       </footer>
     </main>
+  </div>
+
+  <!-- ================= واجهة Karam Live (صوت وكاميرا حية) ================= -->
+  <div id="live-overlay" class="live-overlay" style="display: none;">
+    <header class="live-topbar">
+      <div class="live-badge">
+        <span class="live-dot"></span>
+        <span>Karam Live</span>
+      </div>
+      <div class="live-top-controls">
+        <button type="button" id="live-captions-btn" class="live-top-btn active" title="إظهار/إخفاء النص">
+          <i class="fa-regular fa-closed-captioning"></i>
+        </button>
+        <button type="button" id="live-mute-btn" class="live-top-btn" title="كتم صوت المساعد">
+          <i class="fa-solid fa-volume-high"></i>
+        </button>
+      </div>
+    </header>
+
+    <div class="live-center-stage">
+      <!-- الكاميرا الحية -->
+      <div id="live-camera-stage" class="live-camera-stage" style="display: none;">
+        <video id="live-video" autoplay playsinline muted></video>
+        <div class="live-cam-hud">
+          <span class="live-cam-tag"><i class="fa-solid fa-eye"></i> الكاميرا مُشاركة مع النموذج</span>
+          <button type="button" id="live-flip-cam-btn" class="live-flip-btn" title="تبديل الكاميرا">
+            <i class="fa-solid fa-camera-rotate"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- المؤشر الموجي الصوتي -->
+      <div id="live-orb-stage" class="live-orb-stage">
+        <div id="live-orb" class="live-orb listening">
+          <div class="orb-ring"></div>
+          <div class="orb-core"></div>
+        </div>
+      </div>
+
+      <div id="live-status-text" class="live-status-text">تحدث الآن، أنا أستمع إليك...</div>
+
+      <!-- الترجمة الفورية للحوار -->
+      <div id="live-caption-box" class="live-caption-box">
+        <div id="live-user-transcript" class="live-transcript user"></div>
+        <div id="live-model-transcript" class="live-transcript model"></div>
+      </div>
+    </div>
+
+    <footer class="live-bottom-bar">
+      <button type="button" id="live-close-btn" class="live-ctrl-btn danger" title="إنهاء المحادثة الحية">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+
+      <button type="button" id="live-mic-btn" class="live-ctrl-btn active" title="الميكروفون">
+        <i class="fa-solid fa-microphone"></i>
+      </button>
+
+      <button type="button" id="live-action-pill" class="live-action-pill" title="إرسال فوري أو مقاطعة">
+        <span id="live-action-label">تحدث الآن</span>
+      </button>
+
+      <button type="button" id="live-cam-btn" class="live-ctrl-btn" title="مشاركة الكاميرا مع النموذج">
+        <i class="fa-solid fa-video"></i>
+      </button>
+    </footer>
+  </div>
+
+  <!-- عارض تكبير الصور -->
+  <div id="image-lightbox" class="image-lightbox" style="display: none;">
+    <button type="button" id="lightbox-close" class="lightbox-close" title="إغلاق">
+      <i class="fa-solid fa-xmark"></i>
+    </button>
+    <img id="lightbox-img" src="" alt="عرض الصورة">
   </div>
 
   <!-- نافذة الإعدادات مخفية عن المستخدمين -->
