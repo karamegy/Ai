@@ -1,6 +1,13 @@
-// workspace-bridge.js — ربط مباشر بتطبيقات جوجل (Calendar / Docs / Sheets) بدون تعديل Apps Script
+// workspace-bridge.js — جسر الربط المباشر الكامل مع خدمات Google Workspace (Calendar / Docs / Sheets / Drive)
 window.KaramWorkspace = (() => {
   const TOKEN_KEY = "karam_google_workspace_token";
+
+  const REQUIRED_SCOPES = [
+    "https://www.googleapis.com/auth/calendar.events",
+    "https://www.googleapis.com/auth/drive.file",
+    "https://www.googleapis.com/auth/documents",
+    "https://www.googleapis.com/auth/spreadsheets"
+  ];
 
   function setToken(token) {
     if (token) {
@@ -20,11 +27,26 @@ window.KaramWorkspace = (() => {
     return Boolean(getToken());
   }
 
-  async function ensureToken() {
-    let token = getToken();
+  function getRequiredScopes() {
+    return [...REQUIRED_SCOPES];
+  }
+
+  async function ensureToken(forceRefresh = false) {
+    let token = forceRefresh ? "" : getToken();
+
     if (!token && window.KaramFirebase?.refreshWorkspaceToken) {
       token = await window.KaramFirebase.refreshWorkspaceToken();
     }
+
+    if (!token && window.KaramFirebase?.connectWorkspace) {
+      token = await window.KaramFirebase.connectWorkspace();
+    }
+
+    if (!token && window.KaramFirebase?.signInWithGoogle) {
+      await window.KaramFirebase.signInWithGoogle();
+      token = getToken();
+    }
+
     if (!token) {
       throw new Error("يرجى الضغط على (المزامنة بحساب جوجل) أولاً لمنح صلاحية الربط.");
     }
@@ -32,7 +54,7 @@ window.KaramWorkspace = (() => {
   }
 
   async function googleFetch(url, method = "POST", body = null, retry = true) {
-    const token = await ensureToken();
+    const token = await ensureToken(false);
 
     const res = await fetch(url, {
       method,
@@ -43,23 +65,33 @@ window.KaramWorkspace = (() => {
       body: body ? JSON.stringify(body) : null
     });
 
-    // إذا انتهت صلاحية التوكن (بعد ساعة) نجدده تلقائياً ونعيد المحاولة مرة واحدة
-    if (res.status === 401 && retry && window.KaramFirebase?.refreshWorkspaceToken) {
-      clearToken();
-      const newToken = await window.KaramFirebase.refreshWorkspaceToken();
-      if (newToken) {
-        return googleFetch(url, method, body, false);
+    // تجديد التوكن تلقائياً عند انتهاء صلاحيته أو نقص الصلاحيات وإعادة المحاولة مرة واحدة
+    if ((res.status === 401 || res.status === 403) && retry) {
+      const errPreview = await res.clone().json().catch(() => ({}));
+      const rawMsg = errPreview?.error?.message || "";
+      const isApiDisabled = /has not been used in project|it is disabled/i.test(rawMsg);
+
+      if (!isApiDisabled) {
+        clearToken();
+        const refreshed = await ensureToken(true).catch(() => "");
+        if (refreshed) {
+          return googleFetch(url, method, body, false);
+        }
       }
     }
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.error?.message || "تعذر تنفيذ العملية في خدمات جوجل");
+      const apiMsg = data.error?.message || "";
+      if (/has not been used in project|it is disabled/i.test(apiMsg)) {
+        throw new Error("الواجهة مفعّلة حديثاً وتحتاج دقيقة واحدة لتعميم التفعيل في خوادم جوجل، أعد المحاولة بعد قليل.");
+      }
+      throw new Error(apiMsg || "تعذر تنفيذ العملية في خدمات جوجل.");
     }
     return data;
   }
 
-  // 1. إضافة موعد في تقويم جوجل (Google Calendar)
+  // ================= 1. تقويم جوجل (Google Calendar) =================
   async function createCalendarEvent({ title, startTime, endTime, description = "" }) {
     const start = new Date(startTime);
     if (isNaN(start.getTime())) {
@@ -83,12 +115,12 @@ window.KaramWorkspace = (() => {
     return {
       status: "success",
       service: "Google Calendar",
+      eventId: event.id,
       message: `تم تسجيل الموعد "${event.summary}" في تقويم جوجل بنجاح.`,
       url: event.htmlLink
     };
   }
 
-  // 2. عرض المواعيد القادمة من تقويم جوجل
   async function listUpcomingEvents(maxResults = 5) {
     const now = new Date().toISOString();
     const data = await googleFetch(
@@ -97,6 +129,7 @@ window.KaramWorkspace = (() => {
     );
 
     const events = (data.items || []).map((ev) => ({
+      id: ev.id || "",
       title: ev.summary || "بدون عنوان",
       start: ev.start?.dateTime || ev.start?.date || "",
       link: ev.htmlLink || ""
@@ -109,7 +142,22 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  // 3. إنشاء مستند جديد في مستندات جوجل (Google Docs)
+  async function deleteCalendarEvent(eventId) {
+    if (!eventId) {
+      throw new Error("يرجى تحديد معرّف الموعد المطلوب حذفه.");
+    }
+    await googleFetch(
+      `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
+      "DELETE"
+    );
+    return {
+      status: "success",
+      service: "Google Calendar",
+      message: "تم حذف الموعد من تقويم جوجل بنجاح."
+    };
+  }
+
+  // ================= 2. مستندات جوجل (Google Docs) =================
   async function createGoogleDoc({ title, content = "" }) {
     const doc = await googleFetch("https://docs.googleapis.com/v1/documents", "POST", {
       title: title || "مستند Karam AI"
@@ -120,7 +168,7 @@ window.KaramWorkspace = (() => {
         `https://docs.googleapis.com/v1/documents/${doc.documentId}:batchUpdate`,
         "POST",
         {
-          requests: [{ insertText: { location: { index: 1 }, text: content } }]
+          requests: [{ insertText: { location: { index: 1 }, text: String(content) } }]
         }
       );
     }
@@ -134,15 +182,43 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  // 4. إنشاء جدول بيانات جديد في جوجل (Google Sheets)
+  async function appendToGoogleDoc({ documentId, text }) {
+    if (!documentId || !text) {
+      throw new Error("يرجى تحديد معرّف المستند والنص المراد إضافته.");
+    }
+    await googleFetch(
+      `https://docs.googleapis.com/v1/documents/${encodeURIComponent(documentId)}:batchUpdate`,
+      "POST",
+      {
+        requests: [
+          {
+            insertText: {
+              endOfSegmentLocation: { segmentId: "" },
+              text: `\n${String(text)}`
+            }
+          }
+        ]
+      }
+    );
+
+    return {
+      status: "success",
+      service: "Google Docs",
+      documentId,
+      message: "تمت إضافة المحتوى إلى المستند بنجاح.",
+      url: `https://docs.google.com/document/d/${documentId}/edit`
+    };
+  }
+
+  // ================= 3. جداول بيانات جوجل (Google Sheets) =================
   async function createGoogleSheet({ title, headers = [], rows = [] }) {
     const sheet = await googleFetch("https://sheets.googleapis.com/v4/spreadsheets", "POST", {
       properties: { title: title || "جدول Karam AI" }
     });
 
     const values = [];
-    if (headers.length) values.push(headers);
-    if (rows.length) values.push(...rows);
+    if (Array.isArray(headers) && headers.length) values.push(headers);
+    if (Array.isArray(rows) && rows.length) values.push(...rows);
 
     if (values.length) {
       await googleFetch(
@@ -161,10 +237,12 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  // 5. إضافة صف بيانات في جدول موجود (Google Sheets)
   async function appendSheetRow({ spreadsheetId, rowValues }) {
+    if (!spreadsheetId || !Array.isArray(rowValues)) {
+      throw new Error("يرجى تحديد معرّف الجدول وقيم الصف.");
+    }
     await googleFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/A1:append?valueInputOption=USER_ENTERED`,
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/A1:append?valueInputOption=USER_ENTERED`,
       "POST",
       { values: [rowValues] }
     );
@@ -176,15 +254,51 @@ window.KaramWorkspace = (() => {
     };
   }
 
+  async function readSheetRows({ spreadsheetId, range = "A1:Z100" }) {
+    if (!spreadsheetId) {
+      throw new Error("يرجى تحديد معرّف الجدول.");
+    }
+    const data = await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}`,
+      "GET"
+    );
+    return {
+      status: "success",
+      service: "Google Sheets",
+      values: data.values || []
+    };
+  }
+
+  // ================= 4. ملفات جوجل درايف (Google Drive) =================
+  async function listDriveFiles({ query = "", pageSize = 10 } = {}) {
+    const qParts = ["trashed = false"];
+    if (query) {
+      const safeQ = String(query).replace(/'/g, "\\'");
+      qParts.push(`name contains '${safeQ}'`);
+    }
+    const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(qParts.join(" and "))}&pageSize=${Math.min(Number(pageSize) || 10, 50)}&fields=files(id,name,mimeType,webViewLink,modifiedTime)&orderBy=modifiedTime desc`;
+    const data = await googleFetch(url, "GET");
+    return {
+      status: "success",
+      service: "Google Drive",
+      files: data.files || []
+    };
+  }
+
   return {
     setToken,
     getToken,
     clearToken,
     isConnected,
+    getRequiredScopes,
     createCalendarEvent,
     listUpcomingEvents,
+    deleteCalendarEvent,
     createGoogleDoc,
+    appendToGoogleDoc,
     createGoogleSheet,
-    appendSheetRow
+    appendSheetRow,
+    readSheetRows,
+    listDriveFiles
   };
 })();
