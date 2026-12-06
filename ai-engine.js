@@ -2,8 +2,19 @@
  * ai-engine.js
  * محرك Karam AI الكامل (مشابه لـ Gemini)
  */
-const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec";
-const PREVIOUS_GAS_URL = "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec";
+const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec";
+const LEGACY_GAS_URLS = [
+  "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec",
+  "https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec"
+];
+
+function resolveValidGasUrl(candidateUrl) {
+  const clean = (candidateUrl || "").trim();
+  if (clean && clean.includes("/exec") && !LEGACY_GAS_URLS.includes(clean)) {
+    return clean;
+  }
+  return DEFAULT_GAS_URL;
+}
 
 class KaramAiAssistant {
   constructor() {
@@ -18,11 +29,9 @@ class KaramAiAssistant {
     };
 
     const savedUrl = (localStorage.getItem(this.keys.gasUrl) || "").trim();
-    if (savedUrl && savedUrl.includes("/exec") && savedUrl !== PREVIOUS_GAS_URL) {
-      this.gasUrl = savedUrl;
-    } else {
-      this.gasUrl = DEFAULT_GAS_URL;
-      localStorage.setItem(this.keys.gasUrl, DEFAULT_GAS_URL);
+    this.gasUrl = resolveValidGasUrl(savedUrl);
+    if (this.gasUrl !== savedUrl) {
+      localStorage.setItem(this.keys.gasUrl, this.gasUrl);
     }
 
     this.model = localStorage.getItem(this.keys.model) || "gemini-2.0-flash";
@@ -611,8 +620,8 @@ class KaramAiAssistant {
   // ================= الإعدادات والأحداث =================
   applySettings(s) {
     if (!s) return;
-    if (typeof s.gasUrl === "string" && s.gasUrl.trim().includes("/exec") && s.gasUrl.trim() !== PREVIOUS_GAS_URL) {
-      this.gasUrl = s.gasUrl.trim();
+    if (typeof s.gasUrl === "string" && s.gasUrl.trim().includes("/exec")) {
+      this.gasUrl = resolveValidGasUrl(s.gasUrl);
       localStorage.setItem(this.keys.gasUrl, this.gasUrl);
     }
     if (s.model) {
@@ -713,7 +722,7 @@ class KaramAiAssistant {
     document.getElementById("save-settings-btn")?.addEventListener("click", async () => {
       const btn = document.getElementById("save-settings-btn");
       const enteredUrl = (document.getElementById("gas-url-input")?.value || "").trim();
-      this.gasUrl = enteredUrl || DEFAULT_GAS_URL;
+      this.gasUrl = resolveValidGasUrl(enteredUrl);
       this.model = document.getElementById("settings-model-select")?.value || "gemini-2.0-flash";
       this.systemPrompt = (document.getElementById("system-prompt-input")?.value || "").trim();
       this.voiceEnabled = Boolean(document.getElementById("voice-enabled-chk")?.checked);
