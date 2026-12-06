@@ -66,7 +66,7 @@ class KaramAiAssistant {
 
     this.sessions = this.loadLocalChats();
     this.activeSessionId = null;
-    this.pendingAttachment = null; // { type: 'image' | 'text', name, mimeType, data }
+    this.pendingAttachment = null;
     this.isBusy = false;
 
     // الصوت العربي (TTS & STT)
@@ -81,6 +81,7 @@ class KaramAiAssistant {
   }
 
   init() {
+    this.initMobileViewportFix();
     this.initSpeechSynthesis();
     this.initSpeechRecognition();
     this.bindEvents();
@@ -93,18 +94,17 @@ class KaramAiAssistant {
     }
   }
 
-  // ================= التحكم في القائمة الجانبية =================
-  closeSidebar() {
-    document.getElementById("sidebar")?.classList.remove("open");
-    document.getElementById("sidebar-backdrop")?.classList.remove("open");
-  }
-
-  toggleSidebar() {
-    const sidebar = document.getElementById("sidebar");
-    const backdrop = document.getElementById("sidebar-backdrop");
-    if (!sidebar) return;
-    const isOpen = sidebar.classList.toggle("open");
-    backdrop?.classList.toggle("open", isOpen);
+  // ضبط ارتفاع الشاشة ديناميكياً على كافة الهواتف عند فتح لوحة المفاتيح
+  initMobileViewportFix() {
+    const updateHeight = () => {
+      const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      if (vh > 0) {
+        document.documentElement.style.setProperty("--app-height", `${vh}px`);
+      }
+    };
+    updateHeight();
+    window.addEventListener("resize", updateHeight);
+    window.visualViewport?.addEventListener("resize", updateHeight);
   }
 
   // ================= إدارة الجلسات =================
@@ -133,7 +133,7 @@ class KaramAiAssistant {
     document.getElementById("chat-messages").innerHTML = "";
     document.getElementById("welcome-screen").style.display = "flex";
     this.renderSidebarHistory();
-    this.closeSidebar();
+    document.getElementById("sidebar")?.classList.remove("open");
   }
 
   openChatSession(sessionId) {
@@ -152,7 +152,7 @@ class KaramAiAssistant {
 
     this.renderSidebarHistory();
     this.scrollToBottom();
-    this.closeSidebar();
+    document.getElementById("sidebar")?.classList.remove("open");
   }
 
   async deleteChatSession(sessionId) {
@@ -215,21 +215,7 @@ class KaramAiAssistant {
     const text = (rawText || "").trim();
     if (!text && !this.pendingAttachment) return;
 
-    if (!this.gasUrl) {
-      if (window.KaramFirebase?.isAdmin?.()) {
-        document.getElementById("settings-modal")?.classList.add("open");
-      }
-      this.renderErrorBubble("يرجى إدخال رابط Google Apps Script في الإعدادات أولاً.");
-      return;
-    }
-
-    if (!this.gasUrl.includes("/exec")) {
-      if (window.KaramFirebase?.isAdmin?.()) {
-        document.getElementById("settings-modal")?.classList.add("open");
-      }
-      this.renderErrorBubble("الرابط المدخل غير صحيح. يجب استخدام رابط النشر الذي ينتهي بـ /exec وليس رابط /edit.");
-      return;
-    }
+    this.gasUrl = resolveValidGasUrl(this.gasUrl);
 
     if (this.isBusy) return;
     this.isBusy = true;
@@ -238,7 +224,6 @@ class KaramAiAssistant {
 
     document.getElementById("welcome-screen").style.display = "none";
 
-    // إنشاء جلسة جديدة إذا لم تكن هناك جلسة نشطة
     let session = this.getActiveSession();
     if (!session) {
       session = {
@@ -257,7 +242,6 @@ class KaramAiAssistant {
     const displayUserText = text || `تحليل الملف المرفق: ${currentAttachment.name}`;
     this.renderMessageBubble("user", displayUserText, currentAttachment?.name);
 
-    // تجهيز أجزاء الرسالة الحالية لـ Gemini API
     const currentParts = [];
     if (currentAttachment?.type === "image") {
       currentParts.push({
@@ -275,7 +259,6 @@ class KaramAiAssistant {
       currentParts.push({ text: displayUserText });
     }
 
-    // بناء سجل المحادثة للإرسال (آخر 6 رسائل لتسريع الاستجابة)
     const apiContents = session.messages.slice(-6).map((m) => ({
       role: m.role,
       parts: [{ text: m.text }]
@@ -293,7 +276,6 @@ class KaramAiAssistant {
 
     const typingNode = this.renderTypingIndicator();
 
-    // مهلة 25 ثانية لمنع التعليق اللانهائي على النقاط الثلاث
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 25000);
 
@@ -322,7 +304,7 @@ class KaramAiAssistant {
       try {
         data = JSON.parse(rawResponseText);
       } catch (_) {
-        throw new Error("استجابة غير صالحة من الخادم، تأكد من صلاحيات النشر.");
+        throw new Error("استجابة غير صالحة من الخادم، تأكد من الاتصال وأعد المحاولة.");
       }
 
       if (!response.ok || data.error) {
@@ -398,7 +380,6 @@ class KaramAiAssistant {
       body.className = "model-content-body";
       body.innerHTML = this.formatRichText(text);
 
-      // أزرار نسخ الكود
       body.querySelectorAll(".copy-code-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
           const codeText = btn.closest(".code-block-wrapper")?.querySelector("code")?.innerText || "";
@@ -467,6 +448,9 @@ class KaramAiAssistant {
 
   renderErrorBubble(msg) {
     const container = document.getElementById("chat-messages");
+    if (!container) return;
+    const welcome = document.getElementById("welcome-screen");
+    if (welcome) welcome.style.display = "none";
     const div = document.createElement("div");
     div.className = "msg-error";
     div.textContent = msg;
@@ -718,7 +702,7 @@ class KaramAiAssistant {
     const autoSendChk = document.getElementById("voice-autosend-chk");
     const rateSel = document.getElementById("voice-rate-select");
 
-    if (gasEl) gasEl.value = this.gasUrl;
+    if (gasEl) gasEl.value = "";
 
     const ensureSelectModel = (sel) => {
       if (!sel) return;
@@ -779,30 +763,12 @@ class KaramAiAssistant {
   }
 
   bindEvents() {
-    const modal = document.getElementById("settings-modal");
+    const sidebar = document.getElementById("sidebar");
     const input = document.getElementById("prompt-input");
 
-    document.getElementById("toggle-sidebar")?.addEventListener("click", () => this.toggleSidebar());
-    document.getElementById("toggle-sidebar-close")?.addEventListener("click", () => this.closeSidebar());
+    document.getElementById("toggle-sidebar")?.addEventListener("click", () => sidebar?.classList.toggle("open"));
+    document.getElementById("toggle-sidebar-close")?.addEventListener("click", () => sidebar?.classList.remove("open"));
     document.getElementById("new-chat-btn")?.addEventListener("click", () => this.startNewChat());
-
-    window.addEventListener("resize", () => {
-      if (window.innerWidth > 768) this.closeSidebar();
-    });
-
-    document.getElementById("open-settings-btn")?.addEventListener("click", () => {
-      if (!window.KaramFirebase?.isAdmin?.()) return;
-      this.closeSidebar();
-      modal?.classList.add("open");
-    });
-    document.getElementById("header-settings-btn")?.addEventListener("click", () => {
-      if (!window.KaramFirebase?.isAdmin?.()) return;
-      modal?.classList.add("open");
-    });
-    document.getElementById("close-settings-btn")?.addEventListener("click", () => modal?.classList.remove("open"));
-    modal?.addEventListener("click", (e) => {
-      if (e.target === modal) modal.classList.remove("open");
-    });
 
     document.getElementById("header-model-select")?.addEventListener("change", (e) => {
       this.model = resolveValidModel(e.target.value);
@@ -815,44 +781,6 @@ class KaramAiAssistant {
       localStorage.setItem(this.keys.voiceEnabled, String(this.voiceEnabled));
       this.updateVoiceButtonIcon();
       if (!this.voiceEnabled) this.stopSpeaking();
-    });
-
-    document.getElementById("save-settings-btn")?.addEventListener("click", async () => {
-      if (!window.KaramFirebase?.isAdmin?.()) return;
-      const btn = document.getElementById("save-settings-btn");
-      const enteredUrl = (document.getElementById("gas-url-input")?.value || "").trim();
-      this.gasUrl = resolveValidGasUrl(enteredUrl);
-      this.model = resolveValidModel(document.getElementById("settings-model-select")?.value);
-      this.systemPrompt = (document.getElementById("system-prompt-input")?.value || "").trim();
-      this.voiceEnabled = Boolean(document.getElementById("voice-enabled-chk")?.checked);
-      this.voiceAutoSend = Boolean(document.getElementById("voice-autosend-chk")?.checked);
-      this.voiceRate = parseFloat(document.getElementById("voice-rate-select")?.value || "1.0") || 1.0;
-
-      localStorage.setItem(this.keys.gasUrl, this.gasUrl);
-      localStorage.setItem(this.keys.model, this.model);
-      localStorage.setItem(this.keys.systemPrompt, this.systemPrompt);
-      localStorage.setItem(this.keys.voiceEnabled, String(this.voiceEnabled));
-      localStorage.setItem(this.keys.voiceAutoSend, String(this.voiceAutoSend));
-      localStorage.setItem(this.keys.voiceRate, String(this.voiceRate));
-
-      this.syncSettingsToInputs();
-
-      if (window.KaramFirebase?.isLoggedIn?.()) {
-        btn.disabled = true;
-        btn.innerText = "جاري الحفظ...";
-        await window.KaramFirebase.saveAiSettings({
-          gasUrl: this.gasUrl,
-          model: this.model,
-          systemPrompt: this.systemPrompt,
-          voiceEnabled: this.voiceEnabled,
-          voiceAutoSend: this.voiceAutoSend,
-          voiceRate: this.voiceRate
-        });
-        btn.disabled = false;
-        btn.innerText = "حفظ ومزامنة الإعدادات";
-      }
-
-      modal?.classList.remove("open");
     });
 
     document.querySelectorAll(".suggestion-card").forEach((card) => {
