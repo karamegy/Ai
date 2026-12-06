@@ -281,6 +281,16 @@ class KaramAiAssistant {
 
     try {
       const activeModel = resolveValidModel(this.model);
+
+      // دمج الملف التعريفي الأساسي مع أي تعليمات إضافية من الإعدادات أو السحابة
+      const baseProfile = (window.KARAM_AI_PROFILE || "").trim();
+      const customPrompt = (this.systemPrompt || "").trim();
+      const finalSystemInstruction =
+        [baseProfile, customPrompt]
+          .filter(Boolean)
+          .join("\n\n---\nتعليمات إضافية مخصصة:\n") ||
+        "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية بوضوح وتنظيم واحترافية.";
+
       const response = await fetch(this.gasUrl, {
         method: "POST",
         redirect: "follow",
@@ -289,9 +299,7 @@ class KaramAiAssistant {
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({
           model: activeModel,
-          systemInstruction:
-            this.systemPrompt.trim() ||
-            "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية بوضوح وتنظيم واحترافية.",
+          systemInstruction: finalSystemInstruction,
           contents: apiContents
         })
       });
