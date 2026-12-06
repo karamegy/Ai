@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (مشابه لـ Gemini)
+ * محرك Karam AI الكامل (مستقر ومحصّن للهواتف والويب)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -9,7 +9,7 @@ const LEGACY_GAS_URLS = [
   "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
 ];
 
-const DEFAULT_MODEL = "gemini-3-flash-preview";
+const DEFAULT_MODEL = "gemini-2.5-flash";
 
 function resolveValidGasUrl(candidateUrl) {
   const clean = (candidateUrl || "").trim();
@@ -24,13 +24,13 @@ function resolveValidModel(candidateModel) {
   if (
     !clean ||
     clean === "gemini-3.8-flash" ||
+    clean === "gemini-3.8-pro" ||
+    clean === "gemini-3.1-pro-preview" ||
+    clean === "gemini-3-flash-preview" ||
     clean.startsWith("gemini-2.0") ||
     clean.startsWith("gemini-1.5")
   ) {
-    return clean.includes("pro") ? "gemini-3.1-pro-preview" : DEFAULT_MODEL;
-  }
-  if (clean === "gemini-3.8-pro") {
-    return "gemini-3.1-pro-preview";
+    return DEFAULT_MODEL;
   }
   return clean;
 }
@@ -66,7 +66,7 @@ class KaramAiAssistant {
 
     this.sessions = this.loadLocalChats();
     this.activeSessionId = null;
-    this.pendingAttachment = null; // { type: 'image' | 'text', name, mimeType, data }
+    this.pendingAttachment = null;
     this.isBusy = false;
 
     // الصوت العربي (TTS & STT)
@@ -81,6 +81,7 @@ class KaramAiAssistant {
   }
 
   init() {
+    this.initMobileViewportFix();
     this.initSpeechSynthesis();
     this.initSpeechRecognition();
     this.bindEvents();
@@ -93,10 +94,23 @@ class KaramAiAssistant {
     }
   }
 
+  initMobileViewportFix() {
+    const updateHeight = () => {
+      const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      if (vh > 0) {
+        document.documentElement.style.setProperty("--app-height", `${vh}px`);
+      }
+    };
+    updateHeight();
+    window.addEventListener("resize", updateHeight);
+    window.visualViewport?.addEventListener("resize", updateHeight);
+  }
+
   // ================= إدارة الجلسات =================
   loadLocalChats() {
     try {
-      return JSON.parse(localStorage.getItem(this.keys.localChats) || "[]");
+      const parsed = JSON.parse(localStorage.getItem(this.keys.localChats) || "[]");
+      return Array.isArray(parsed) ? parsed : [];
     } catch (_) {
       return [];
     }
@@ -116,8 +130,10 @@ class KaramAiAssistant {
     this.stopSpeaking();
     this.activeSessionId = null;
     this.clearAttachment();
-    document.getElementById("chat-messages").innerHTML = "";
-    document.getElementById("welcome-screen").style.display = "flex";
+    const chatBox = document.getElementById("chat-messages");
+    const welcome = document.getElementById("welcome-screen");
+    if (chatBox) chatBox.innerHTML = "";
+    if (welcome) welcome.style.display = "flex";
     this.renderSidebarHistory();
     document.getElementById("sidebar")?.classList.remove("open");
   }
@@ -128,13 +144,16 @@ class KaramAiAssistant {
 
     this.stopSpeaking();
     this.activeSessionId = session.id;
-    document.getElementById("welcome-screen").style.display = "none";
+    const welcome = document.getElementById("welcome-screen");
+    if (welcome) welcome.style.display = "none";
 
     const container = document.getElementById("chat-messages");
-    container.innerHTML = "";
-    (session.messages || []).forEach((msg) => {
-      this.renderMessageBubble(msg.role, msg.text, msg.attachmentName);
-    });
+    if (container) {
+      container.innerHTML = "";
+      (session.messages || []).forEach((msg) => {
+        this.renderMessageBubble(msg.role, msg.text, msg.attachmentName);
+      });
+    }
 
     this.renderSidebarHistory();
     this.scrollToBottom();
@@ -214,73 +233,86 @@ class KaramAiAssistant {
     }
 
     if (this.isBusy) return;
-    this.isBusy = true;
-    this.setBusyState(true);
-    this.stopSpeaking();
 
-    document.getElementById("welcome-screen").style.display = "none";
-
-    // إنشاء جلسة جديدة إذا لم تكن هناك جلسة نشطة
-    let session = this.getActiveSession();
-    if (!session) {
-      session = {
-        id: "chat_" + Date.now(),
-        title: (text || this.pendingAttachment?.name || "محادثة جديدة").slice(0, 42),
-        messages: [],
-        updatedAtLocal: new Date().toISOString()
-      };
-      this.sessions.unshift(session);
-      this.activeSessionId = session.id;
-    }
-
-    const currentAttachment = this.pendingAttachment;
-    this.clearAttachment();
-
-    const displayUserText = text || `تحليل الملف المرفق: ${currentAttachment.name}`;
-    this.renderMessageBubble("user", displayUserText, currentAttachment?.name);
-
-    // تجهيز أجزاء الرسالة الحالية لـ Gemini API
-    const currentParts = [];
-    if (currentAttachment?.type === "image") {
-      currentParts.push({
-        inlineData: {
-          mimeType: currentAttachment.mimeType,
-          data: currentAttachment.data
-        }
-      });
-    } else if (currentAttachment?.type === "text") {
-      currentParts.push({
-        text: `[محتوى الملف المرفق: ${currentAttachment.name}]\n${currentAttachment.data}`
-      });
-    }
-    if (displayUserText) {
-      currentParts.push({ text: displayUserText });
-    }
-
-    // بناء سجل المحادثة للإرسال (آخر 6 رسائل لتسريع الاستجابة)
-    const apiContents = session.messages.slice(-6).map((m) => ({
-      role: m.role,
-      parts: [{ text: m.text }]
-    }));
-    apiContents.push({ role: "user", parts: currentParts });
-
-    session.messages.push({
-      role: "user",
-      text: displayUserText,
-      attachmentName: currentAttachment?.name || ""
-    });
-    session.updatedAtLocal = new Date().toISOString();
-    this.saveLocalChats();
-    this.renderSidebarHistory();
-
-    const typingNode = this.renderTypingIndicator();
-
-    // مهلة 25 ثانية لمنع التعليق اللانهائي على النقاط الثلاث
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 25000);
+    let typingNode = null;
+    let timeoutId = null;
 
     try {
+      this.isBusy = true;
+      this.setBusyState(true);
+      this.stopSpeaking();
+
+      const welcome = document.getElementById("welcome-screen");
+      if (welcome) welcome.style.display = "none";
+
+      let session = this.getActiveSession();
+      if (!session) {
+        session = {
+          id: "chat_" + Date.now(),
+          title: (text || this.pendingAttachment?.name || "محادثة جديدة").slice(0, 42),
+          messages: [],
+          updatedAtLocal: new Date().toISOString()
+        };
+        this.sessions.unshift(session);
+        this.activeSessionId = session.id;
+      }
+
+      if (!Array.isArray(session.messages)) {
+        session.messages = [];
+      }
+
+      const currentAttachment = this.pendingAttachment;
+      this.clearAttachment();
+
+      const displayUserText = text || `تحليل الملف المرفق: ${currentAttachment?.name || "ملف"}`;
+      this.renderMessageBubble("user", displayUserText, currentAttachment?.name);
+
+      const currentParts = [];
+      if (currentAttachment?.type === "image") {
+        currentParts.push({
+          inlineData: {
+            mimeType: currentAttachment.mimeType,
+            data: currentAttachment.data
+          }
+        });
+      } else if (currentAttachment?.type === "text") {
+        currentParts.push({
+          text: `[محتوى الملف المرفق: ${currentAttachment.name}]\n${currentAttachment.data}`
+        });
+      }
+      if (displayUserText) {
+        currentParts.push({ text: displayUserText });
+      }
+
+      const apiContents = session.messages.slice(-6).map((m) => ({
+        role: m.role,
+        parts: [{ text: m.text }]
+      }));
+      apiContents.push({ role: "user", parts: currentParts });
+
+      session.messages.push({
+        role: "user",
+        text: displayUserText,
+        attachmentName: currentAttachment?.name || ""
+      });
+      session.updatedAtLocal = new Date().toISOString();
+      this.saveLocalChats();
+      this.renderSidebarHistory();
+
+      typingNode = this.renderTypingIndicator();
+
+      const controller = new AbortController();
+      timeoutId = setTimeout(() => controller.abort(), 55000);
+
       const activeModel = resolveValidModel(this.model);
+      const baseProfile = (window.KARAM_AI_PROFILE || "").trim();
+      const customPrompt = (this.systemPrompt || "").trim();
+      const finalSystemInstruction =
+        [baseProfile, customPrompt]
+          .filter(Boolean)
+          .join("\n\n---\nتعليمات إضافية مخصصة:\n") ||
+        "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية بوضوح وتنظيم واحترافية.";
+
       const response = await fetch(this.gasUrl, {
         method: "POST",
         redirect: "follow",
@@ -289,16 +321,17 @@ class KaramAiAssistant {
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({
           model: activeModel,
-          systemInstruction:
-            this.systemPrompt.trim() ||
-            "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية بوضوح وتنظيم واحترافية.",
+          systemInstruction: finalSystemInstruction,
           contents: apiContents
         })
       });
 
       clearTimeout(timeoutId);
+      timeoutId = null;
+
       const rawResponseText = await response.text();
       typingNode?.remove();
+      typingNode = null;
 
       let data;
       try {
@@ -332,12 +365,14 @@ class KaramAiAssistant {
         window.KaramFirebase.saveChatSession(session).catch(() => {});
       }
     } catch (err) {
-      clearTimeout(timeoutId);
+      if (timeoutId) clearTimeout(timeoutId);
       typingNode?.remove();
-      const reason =
-        err.name === "AbortError"
-          ? "انتهت مهلة الاتصال (25 ثانية)، تأكد من سرعة الإنترنت وأعد المحاولة."
-          : err.message;
+      let reason = err?.message || "حدث خطأ غير متوقع.";
+      if (err?.name === "AbortError") {
+        reason = "انتهت مهلة الاتصال (55 ثانية)، تأكد من سرعة الإنترنت وأعد المحاولة.";
+      } else if (reason === "Failed to fetch") {
+        reason = "تعذر الاتصال بالخادم، تحقق من اتصال الإنترنت وأعد المحاولة.";
+      }
       this.renderErrorBubble(`تعذر الحصول على رد: ${reason}`);
     } finally {
       this.isBusy = false;
@@ -380,7 +415,6 @@ class KaramAiAssistant {
       body.className = "model-content-body";
       body.innerHTML = this.formatRichText(text);
 
-      // أزرار نسخ الكود
       body.querySelectorAll(".copy-code-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
           const codeText = btn.closest(".code-block-wrapper")?.querySelector("code")?.innerText || "";
@@ -434,6 +468,7 @@ class KaramAiAssistant {
 
   renderTypingIndicator() {
     const container = document.getElementById("chat-messages");
+    if (!container) return null;
     const row = document.createElement("div");
     row.className = "msg-row model";
     row.innerHTML = `
@@ -449,6 +484,9 @@ class KaramAiAssistant {
 
   renderErrorBubble(msg) {
     const container = document.getElementById("chat-messages");
+    if (!container) return;
+    const welcome = document.getElementById("welcome-screen");
+    if (welcome) welcome.style.display = "none";
     const div = document.createElement("div");
     div.className = "msg-error";
     div.textContent = msg;
@@ -457,7 +495,7 @@ class KaramAiAssistant {
   }
 
   escapeHtml(str) {
-    return str
+    return String(str || "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;");
@@ -496,21 +534,53 @@ class KaramAiAssistant {
     if (area) area.scrollTop = area.scrollHeight;
   }
 
-  // ================= المرفقات (صور + ملفات نصية) =================
+  // ================= المرفقات (صور مع ضغط تلقائي + ملفات نصية) =================
   handleFileSelected(file) {
     if (!file) return;
     const reader = new FileReader();
 
     if (file.type.startsWith("image/")) {
       reader.onload = () => {
-        const base64 = String(reader.result || "").split(",")[1] || "";
-        this.pendingAttachment = {
-          type: "image",
-          name: file.name,
-          mimeType: file.type,
-          data: base64
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 1280;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            if (width > height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+          const base64 = dataUrl.split(",")[1] || "";
+
+          this.pendingAttachment = {
+            type: "image",
+            name: file.name,
+            mimeType: "image/jpeg",
+            data: base64
+          };
+          this.showAttachmentPreview(file.name);
         };
-        this.showAttachmentPreview(file.name);
+        img.onerror = () => {
+          const base64 = String(reader.result || "").split(",")[1] || "";
+          this.pendingAttachment = {
+            type: "image",
+            name: file.name,
+            mimeType: file.type,
+            data: base64
+          };
+          this.showAttachmentPreview(file.name);
+        };
+        img.src = String(reader.result || "");
       };
       reader.readAsDataURL(file);
     } else {
@@ -575,17 +645,29 @@ class KaramAiAssistant {
     const chunks = clean.match(/[^.،؟!\n]{1,150}(?:[.،؟!\n]|$)/g) || [clean];
     this.isSpeaking = true;
 
-    chunks.forEach((part, idx) => {
-      const u = new SpeechSynthesisUtterance(part.trim());
-      u.lang = this.arabicVoice?.lang || "ar-EG";
-      if (this.arabicVoice) u.voice = this.arabicVoice;
-      u.rate = this.voiceRate;
-      if (idx === chunks.length - 1) {
-        u.onend = () => { this.isSpeaking = false; };
-        u.onerror = () => { this.isSpeaking = false; };
-      }
-      window.speechSynthesis.speak(u);
-    });
+    setTimeout(() => {
+      if (!this.isSpeaking) return;
+      let idx = 0;
+      const speakNext = () => {
+        if (!this.isSpeaking || idx >= chunks.length) {
+          this.isSpeaking = false;
+          return;
+        }
+        const u = new SpeechSynthesisUtterance(chunks[idx].trim());
+        u.lang = this.arabicVoice?.lang || "ar-EG";
+        if (this.arabicVoice) u.voice = this.arabicVoice;
+        u.rate = this.voiceRate;
+        u.onend = () => {
+          idx++;
+          speakNext();
+        };
+        u.onerror = () => {
+          this.isSpeaking = false;
+        };
+        window.speechSynthesis.speak(u);
+      };
+      speakNext();
+    }, 60);
   }
 
   stopSpeaking() {
@@ -708,12 +790,13 @@ class KaramAiAssistant {
         if (
           opt.value === "gemini-3.8-flash" ||
           opt.value === "gemini-3.8-pro" ||
+          opt.value === "gemini-3.1-pro-preview" ||
+          opt.value === "gemini-3-flash-preview" ||
           opt.value.startsWith("gemini-2.0") ||
           opt.value.startsWith("gemini-1.5")
         ) {
-          const isPro = opt.value.includes("pro");
-          opt.value = isPro ? "gemini-3.1-pro-preview" : DEFAULT_MODEL;
-          opt.textContent = isPro ? "3.1 Pro" : "3 Flash";
+          opt.value = DEFAULT_MODEL;
+          opt.textContent = "2.5 Flash";
         }
       });
       const exists = Array.from(sel.options).some((opt) => opt.value === this.model);
@@ -723,8 +806,8 @@ class KaramAiAssistant {
         opt.textContent = this.model
           .replace("gemini-", "")
           .replace("-preview", "")
-          .replace("-flash", " Flash")
-          .replace("-pro", " Pro");
+          .replace("-flash-lite", " Lite")
+          .replace("-flash", " Flash");
         sel.prepend(opt);
       }
       sel.value = this.model;
@@ -823,7 +906,7 @@ class KaramAiAssistant {
           voiceRate: this.voiceRate
         });
         btn.disabled = false;
-        btn.innerText = "حفظ ومزامنة الإعدادات";
+        btn.innerText = "حفظ الإعدادات";
       }
 
       modal?.classList.remove("open");
