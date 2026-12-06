@@ -30,7 +30,7 @@ const LEGACY_GAS_URLS = [
   "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
 ];
 
-const DEFAULT_MODEL = "gemini-3-flash-preview";
+const DEFAULT_MODEL = "gemini-2.5-flash";
 
 function resolveValidGasUrl(candidateUrl) {
   const clean = (candidateUrl || "").trim();
@@ -45,13 +45,13 @@ function resolveValidModel(candidateModel) {
   if (
     !clean ||
     clean === "gemini-3.8-flash" ||
+    clean === "gemini-3.8-pro" ||
+    clean === "gemini-3.1-pro-preview" ||
+    clean === "gemini-3-flash-preview" ||
     clean.startsWith("gemini-2.0") ||
     clean.startsWith("gemini-1.5")
   ) {
-    return clean.includes("pro") ? "gemini-3.1-pro-preview" : DEFAULT_MODEL;
-  }
-  if (clean === "gemini-3.8-pro") {
-    return "gemini-3.1-pro-preview";
+    return DEFAULT_MODEL;
   }
   return clean;
 }
@@ -74,12 +74,15 @@ class KaramAiFirebaseManager {
   constructor() {
     this.currentUser = null;
     this.userProfileData = null;
+    this.isSigningIn = false;
     this.initAuthObserver();
     this.bindAuthButtons();
   }
 
   initAuthObserver() {
-    getRedirectResult(auth).catch((err) => console.error("Redirect Auth Error:", err));
+    getRedirectResult(auth).catch((err) => {
+      console.warn("Redirect Auth Info:", err?.code || err?.message);
+    });
 
     onAuthStateChanged(auth, async (user) => {
       this.currentUser = user;
@@ -90,16 +93,23 @@ class KaramAiFirebaseManager {
       if (user) {
         if (loginBtn) loginBtn.style.display = "none";
         if (userProfile) userProfile.style.display = "flex";
-        if (userName) userName.innerText = user.displayName || user.email.split("@")[0];
+        if (userName) userName.innerText = user.displayName || user.email?.split("@")[0] || "مستخدم";
 
-        const [, chats] = await Promise.all([
-          this.syncUserSettings(user),
-          this.loadChatSessions()
-        ]);
+        try {
+          const [, chats] = await Promise.all([
+            this.syncUserSettings(user),
+            this.loadChatSessions()
+          ]);
 
-        window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
-          detail: { loggedIn: true, uid: user.uid, chats }
-        }));
+          window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
+            detail: { loggedIn: true, uid: user.uid, chats }
+          }));
+        } catch (syncErr) {
+          console.warn("Post-login sync warning:", syncErr?.message);
+          window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
+            detail: { loggedIn: true, uid: user.uid, chats: [] }
+          }));
+        }
       } else {
         this.userProfileData = null;
         if (loginBtn) loginBtn.style.display = "flex";
@@ -117,47 +127,86 @@ class KaramAiFirebaseManager {
     document.getElementById("logout-btn")?.addEventListener("click", () => this.logoutUser());
   }
 
+  notifyAuthError(message) {
+    if (window.KaramAI?.renderErrorBubble) {
+      document.getElementById("sidebar")?.classList.remove("open");
+      window.KaramAI.renderErrorBubble(message);
+    } else {
+      console.error(message);
+    }
+  }
+
   async loginWithGoogle() {
+    if (this.isSigningIn) return;
+    this.isSigningIn = true;
+
+    const loginBtn = document.getElementById("login-google-btn");
+    const originalHtml = loginBtn ? loginBtn.innerHTML : "";
+    if (loginBtn) {
+      loginBtn.disabled = true;
+      loginBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>جاري تسجيل الدخول...</span>';
+    }
+
     const isCapacitorNative =
       typeof window.Capacitor !== "undefined" &&
-      window.Capacitor.isNativePlatform &&
+      typeof window.Capacitor.isNativePlatform === "function" &&
       window.Capacitor.isNativePlatform();
 
     try {
       if (isCapacitorNative && window.Capacitor.Plugins?.FirebaseAuthentication) {
-        const result = await window.Capacitor.Plugins.FirebaseAuthentication.signInWithGoogle();
-        const idToken = result?.credential?.idToken;
-        if (!idToken) throw new Error("لم يتم استلام رمز التحقق من جوجل.");
-        const credential = GoogleAuthProvider.credential(idToken);
-        await signInWithCredential(auth, credential);
-        return;
+        try {
+          const result = await window.Capacitor.Plugins.FirebaseAuthentication.signInWithGoogle();
+          const idToken = result?.credential?.idToken || result?.idToken;
+          if (idToken) {
+            const credential = GoogleAuthProvider.credential(idToken);
+            await signInWithCredential(auth, credential);
+            return;
+          }
+        } catch (nativeErr) {
+          console.warn("Native Google Auth fallback:", nativeErr?.message);
+        }
       }
 
       const provider = new GoogleAuthProvider();
       provider.addScope("email");
       provider.addScope("profile");
+      provider.setCustomParameters({ prompt: "select_account" });
 
       try {
         await signInWithPopup(auth, provider);
       } catch (popupErr) {
+        const code = popupErr?.code || "";
+        if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+          return;
+        }
         if (
-          popupErr.code === "auth/popup-blocked" ||
-          popupErr.code === "auth/operation-not-supported-in-this-environment"
+          code === "auth/popup-blocked" ||
+          code === "auth/operation-not-supported-in-this-environment" ||
+          code === "auth/internal-error"
         ) {
           await signInWithRedirect(auth, provider);
-        } else {
-          throw popupErr;
+          return;
         }
+        throw popupErr;
       }
     } catch (error) {
-      alert("تعذر تسجيل الدخول: " + (error.message || error));
+      const code = error?.code || "";
+      if (code !== "auth/popup-closed-by-user" && code !== "auth/cancelled-popup-request") {
+        this.notifyAuthError("تعذر إتمام تسجيل الدخول بحساب جوجل، يمكنك متابعة المحادثة بشكل طبيعي أو إعادة المحاولة.");
+      }
+    } finally {
+      this.isSigningIn = false;
+      if (loginBtn) {
+        loginBtn.disabled = false;
+        loginBtn.innerHTML = originalHtml;
+      }
     }
   }
 
   async logoutUser() {
     try {
       if (window.Capacitor?.isNativePlatform?.() && window.Capacitor.Plugins?.FirebaseAuthentication) {
-        await window.Capacitor.Plugins.FirebaseAuthentication.signOut();
+        await window.Capacitor.Plugins.FirebaseAuthentication.signOut().catch(() => {});
       }
       await signOut(auth);
     } catch (error) {
@@ -173,11 +222,11 @@ class KaramAiFirebaseManager {
 
       if (!snap.exists()) {
         const newProfile = {
-          fullName: user.displayName || user.email.split("@")[0],
-          email: user.email,
+          fullName: user.displayName || user.email?.split("@")[0] || "مستخدم",
+          email: user.email || "",
           createdAt: serverTimestamp()
         };
-        await setDoc(userRef, newProfile);
+        await setDoc(userRef, newProfile).catch(() => {});
         this.userProfileData = newProfile;
       } else {
         this.userProfileData = snap.data();
