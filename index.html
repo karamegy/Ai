@@ -6,46 +6,52 @@
   <title>Karam AI</title>
 
   <link rel="manifest" href="manifest.json">
-  <meta name="theme-color" content="#131314">
+  <meta name="theme-color" content="#0e0f12">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Karam AI">
 
-  <link rel="stylesheet" href="style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link rel="stylesheet" href="style.css">
   <script src="capacitor.js" onerror="console.log('Web mode')"></script>
 </head>
 <body>
   <div class="app-container">
-    <!-- القائمة الجانبية (مشابهة لـ Gemini) -->
+    <!-- خلفية إغلاق القائمة على الهاتف -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" onclick="document.getElementById('sidebar')?.classList.remove('open')"></div>
+
+    <!-- القائمة الجانبية -->
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-top">
-        <button id="toggle-sidebar-close" class="icon-btn mobile-only" title="إغلاق القائمة">
-          <i class="fa-solid fa-xmark"></i>
-        </button>
-        <button id="new-chat-btn" class="new-chat-btn">
+        <button id="new-chat-btn" class="new-chat-btn" type="button">
           <i class="fa-solid fa-plus"></i>
           <span>محادثة جديدة</span>
+        </button>
+        <button id="toggle-sidebar-close" class="icon-btn mobile-only" type="button" title="إغلاق القائمة">
+          <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
 
       <div class="sidebar-section history-section">
-        <div class="section-label">المحادثات الأخيرة</div>
+        <div class="section-label">السجل</div>
         <ul id="chat-history-list" class="history-list">
           <li class="empty-list-hint">لا توجد محادثات سابقة</li>
         </ul>
       </div>
 
       <div class="sidebar-footer">
-        <button id="open-settings-btn" class="sidebar-action-btn">
-          <i class="fa-solid fa-gear"></i>
-          <span>الإعدادات والربط</span>
+        <button id="open-settings-btn" class="sidebar-action-btn" type="button">
+          <i class="fa-solid fa-sliders"></i>
+          <span>إعدادات النموذج والربط</span>
         </button>
 
-        <button id="login-google-btn" class="btn-google-login">
+        <button id="login-google-btn" class="btn-google-login" type="button">
           <i class="fa-brands fa-google"></i>
-          <span>تسجيل الدخول بحساب جوجل</span>
+          <span>المزامنة بحساب جوجل</span>
         </button>
 
         <div id="user-profile" class="user-profile-card" style="display: none;">
@@ -53,80 +59,97 @@
             <div class="user-avatar"><i class="fa-solid fa-user"></i></div>
             <div class="user-details">
               <span id="user-name" class="user-name">مستخدم</span>
-              <span class="sync-status">مزامنة سحابية نشطة</span>
+              <span class="sync-status">متصل بالسحابة</span>
             </div>
           </div>
-          <button id="logout-btn" class="icon-btn danger" title="تسجيل الخروج">
-            <i class="fa-solid fa-right-from-bracket"></i>
+          <button id="logout-btn" class="icon-btn danger" type="button" title="تسجيل الخروج">
+            <i class="fa-solid fa-arrow-right-from-bracket"></i>
           </button>
         </div>
       </div>
     </aside>
 
-    <!-- منطقة المحادثة الرئيسية -->
+    <!-- مساحة العمل الرئيسية -->
     <main class="chat-main">
       <header class="chat-header">
         <div class="header-left">
-          <button id="toggle-sidebar" class="icon-btn" title="القائمة">
-            <i class="fa-solid fa-bars"></i>
+          <button id="toggle-sidebar" class="icon-btn" type="button" title="القائمة">
+            <i class="fa-solid fa-bars-staggered"></i>
           </button>
           <div class="brand-title-group">
             <span class="app-title">Karam AI</span>
-            <select id="header-model-select" class="model-pill-select" dir="ltr" title="اختر النموذج">
-              <option value="gemini-2.0-flash">2.0 Flash</option>
-              <option value="gemini-2.5-flash">2.5 Flash</option>
-            </select>
+            <div class="select-pill-wrap">
+              <select id="header-model-select" class="model-pill-select" dir="ltr" title="النموذج النشط">
+                <option value="gemini-3.8-flash">3.8 Flash</option>
+                <option value="gemini-3.8-pro">3.8 Pro</option>
+              </select>
+              <i class="fa-solid fa-chevron-down select-chevron"></i>
+            </div>
           </div>
         </div>
 
         <div class="header-actions">
-          <button id="voice-toggle-btn" class="icon-btn active-accent" title="النطق الصوتي مفعّل">
+          <button id="voice-toggle-btn" class="icon-btn active-accent" type="button" title="النطق الصوتي">
             <i class="fa-solid fa-volume-high"></i>
           </button>
-          <button id="header-settings-btn" class="icon-btn" title="الإعدادات">
-            <i class="fa-solid fa-sliders"></i>
+          <button id="header-settings-btn" class="icon-btn" type="button" title="الإعدادات">
+            <i class="fa-solid fa-gear"></i>
           </button>
         </div>
       </header>
 
-      <!-- منطقة عرض الرسائل والترحيب -->
+      <!-- منطقة المحادثة -->
       <div class="chat-scroll-area" id="chat-scroll-area">
-        <!-- شاشة الترحيب الافتراضية -->
         <div class="welcome-screen" id="welcome-screen">
           <div class="welcome-greeting">
-            <h1>أهلاً بك، كرم</h1>
-            <p>كيف يمكنني مساعدتك اليوم؟</p>
+            <div class="brand-mark-lg" aria-hidden="true"></div>
+            <h1>مرحباً، كرم</h1>
+            <p>اختر نقطة بداية أو اكتب ما تعمل عليه الآن.</p>
           </div>
 
           <div class="suggestion-grid">
-            <button type="button" class="suggestion-card" data-prompt="اكتب لي خطة عمل واضحة ومنظمة لمشروع تقني جديد.">
-              <span>تخطيط الأفكار والمشاريع</span>
-              <i class="fa-regular fa-lightbulb"></i>
+            <button type="button" class="suggestion-card" data-prompt="ضع لي خطة تنفيذ عملية مقسمة إلى مراحل واضحة لمشروع تقني جديد.">
+              <div class="card-head">
+                <span class="card-title">هيكلة المشاريع</span>
+                <i class="fa-solid fa-layer-group"></i>
+              </div>
+              <span class="card-desc">تقسيم الأفكار إلى خطوات تنفيذية وجدول زمني</span>
             </button>
-            <button type="button" class="suggestion-card" data-prompt="ساعدني في كتابة كود نظيف ومرتب مع شرح طريقة عمله.">
-              <span>برمجة وتطوير الأكواد</span>
-              <i class="fa-solid fa-code"></i>
+
+            <button type="button" class="suggestion-card" data-prompt="اكتب لي كوداً نظيفاً ومنظماً مع معالجة الأخطاء وشرح موجز للبنية.">
+              <div class="card-head">
+                <span class="card-title">تطوير ومراجعة الأكواد</span>
+                <i class="fa-solid fa-terminal"></i>
+              </div>
+              <span class="card-desc">بناء الدوال البرمجية وتحسين الأداء</span>
             </button>
-            <button type="button" class="suggestion-card" data-prompt="لخّص لي النقاط الأساسية في أي نص أو ملف أرفقه لك.">
-              <span>تلخيص وتحليل الملفات</span>
-              <i class="fa-regular fa-file-lines"></i>
+
+            <button type="button" class="suggestion-card" data-prompt="استخرج أهم النقاط والبيانات العملية من الملف أو النص المرفق.">
+              <div class="card-head">
+                <span class="card-title">تحليل المستندات والصور</span>
+                <i class="fa-solid fa-file-lines"></i>
+              </div>
+              <span class="card-desc">قراءة الملفات المرفقة واستخلاص النتائج</span>
             </button>
-            <button type="button" class="suggestion-card" data-prompt="صِغ لي رسالة احترافية باللغة العربية بأسلوب واضح ومباشر.">
-              <span>صياغة الرسائل والمحتوى</span>
-              <i class="fa-solid fa-pen-nib"></i>
+
+            <button type="button" class="suggestion-card" data-prompt="صِغ لي رسالة عمل رسمية ومباشرة باللغة العربية بدون حشو.">
+              <div class="card-head">
+                <span class="card-title">صياغة المراسلات</span>
+                <i class="fa-solid fa-pen-nib"></i>
+              </div>
+              <span class="card-desc">كتابة رسائل احترافية واضحة ومختصرة</span>
             </button>
           </div>
         </div>
 
-        <!-- قائمة الرسائل -->
         <div class="chat-messages" id="chat-messages"></div>
       </div>
 
-      <!-- شريط الإدخال السفلي (مشابه لـ Gemini) -->
+      <!-- شريط الإدخال -->
       <footer class="input-area">
         <div class="input-wrapper-center">
           <div id="attachment-preview" class="attachment-preview" style="display: none;">
-            <i class="fa-solid fa-file-circle-check"></i>
+            <i class="fa-solid fa-paperclip"></i>
             <span id="attachment-name">ملف مرفق</span>
             <button type="button" id="remove-attachment-btn" title="إزالة المرفق">
               <i class="fa-solid fa-xmark"></i>
@@ -135,13 +158,13 @@
 
           <form id="chat-form" class="prompt-box">
             <button type="button" id="attach-btn" class="prompt-icon-btn" title="إرفاق صورة أو ملف">
-              <i class="fa-solid fa-plus"></i>
+              <i class="fa-solid fa-paperclip"></i>
             </button>
             <input type="file" id="file-input" accept="image/*,.txt,.csv,.json,.js,.html,.css,.md,.py" style="display: none;">
 
-            <textarea id="prompt-input" rows="1" placeholder="اسأل Karam AI..."></textarea>
+            <textarea id="prompt-input" rows="1" dir="auto" placeholder="اكتب رسالتك هنا..."></textarea>
 
-            <button type="button" id="mic-btn" class="prompt-icon-btn" title="تحدث باللغة العربية">
+            <button type="button" id="mic-btn" class="prompt-icon-btn" title="إدخال صوتي">
               <i class="fa-solid fa-microphone"></i>
             </button>
 
@@ -149,7 +172,7 @@
               <i class="fa-solid fa-arrow-up"></i>
             </button>
           </form>
-          <div class="footer-note">قد يعرض Karam AI معلومات غير دقيقة أحياناً، لذا يُرجى مراجعة الإجابات المهمة.</div>
+          <div class="footer-note">يُرجى مراجعة المخرجات البرمجية والبيانات الحساسة قبل الاعتماد النهائي.</div>
         </div>
       </footer>
     </main>
@@ -159,7 +182,7 @@
   <div id="settings-modal" class="modal-overlay">
     <div class="modal-card">
       <div class="modal-header">
-        <h3><i class="fa-solid fa-sliders"></i> إعدادات Karam AI</h3>
+        <h3><i class="fa-solid fa-sliders"></i> إعدادات النظام</h3>
         <button id="close-settings-btn" class="icon-btn" type="button">
           <i class="fa-solid fa-xmark"></i>
         </button>
@@ -167,47 +190,49 @@
 
       <div class="modal-body">
         <div class="form-group">
-          <label for="gas-url-input">رابط خادم Google Apps Script (Web App URL)</label>
+          <label for="gas-url-input">نقطة اتصال الخادم (Apps Script Web App)</label>
           <input id="gas-url-input" type="url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec">
         </div>
 
         <div class="form-group">
           <label for="settings-model-select">النموذج الافتراضي</label>
           <select id="settings-model-select" dir="ltr">
-            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+            <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+            <option value="gemini-3.8-pro">gemini-3.8-pro</option>
           </select>
         </div>
 
         <div class="form-group">
-          <label for="system-prompt-input">التوجيه الأساسي (System Instruction - اختياري)</label>
-          <textarea id="system-prompt-input" rows="3" placeholder="مثال: أنت مساعد ذكي تتحدث العربية بطلاقة وتقدم إجابات عملية ومباشرة..."></textarea>
+          <label for="system-prompt-input">تعليمات النظام (System Prompt)</label>
+          <textarea id="system-prompt-input" rows="3" dir="auto" placeholder="حدد أسلوب الرد والتخصص المطلوب للمساعد..."></textarea>
         </div>
 
-        <div class="toggle-row">
-          <span>نطق ردود الذكاء الاصطناعي صوتياً</span>
-          <input id="voice-enabled-chk" type="checkbox" checked>
-        </div>
+        <div class="settings-divider"></div>
+
+        <label class="toggle-row" for="voice-enabled-chk">
+          <span>القراءة الصوتية التلقائية للردود</span>
+          <input id="voice-enabled-chk" class="switch-input" type="checkbox" checked>
+        </label>
+
+        <label class="toggle-row" for="voice-autosend-chk">
+          <span>إرسال الإملاء الصوتي فور التوقف</span>
+          <input id="voice-autosend-chk" class="switch-input" type="checkbox" checked>
+        </label>
 
         <div class="toggle-row">
-          <span>إرسال الرسالة الصوتية تلقائياً بعد التحدث</span>
-          <input id="voice-autosend-chk" type="checkbox" checked>
-        </div>
-
-        <div class="toggle-row">
-          <span>سرعة الصوت</span>
+          <span>سرعة النطق</span>
           <select id="voice-rate-select" class="compact-select">
-            <option value="0.85">بطيئة (0.85x)</option>
-            <option value="1" selected>طبيعية (1.0x)</option>
-            <option value="1.15">سريعة (1.15x)</option>
-            <option value="1.3">سريعة جداً (1.3x)</option>
+            <option value="0.85">0.85x</option>
+            <option value="1" selected>1.0x</option>
+            <option value="1.15">1.15x</option>
+            <option value="1.3">1.3x</option>
           </select>
         </div>
       </div>
 
       <div class="modal-footer">
         <button id="save-settings-btn" type="button" class="btn-save-primary">
-          حفظ ومزامنة الإعدادات
+          حفظ الإعدادات
         </button>
       </div>
     </div>
