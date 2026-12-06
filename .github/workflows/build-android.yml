@@ -48,8 +48,8 @@ jobs:
             npm init -y
           fi
 
-          # تثبيت Capacitor مع إضافات تسجيل دخول جوجل وحفظ الملفات والمشاركة
-          npm install @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0 @capacitor-firebase/authentication@6.3.1 @capacitor/filesystem@^6.0.0 @capacitor/share@^6.0.0
+          # تثبيت Capacitor مع إضافات تسجيل دخول جوجل وحفظ الملفات والمشاركة والنطق الصوتي الأصلي
+          npm install @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0 @capacitor-firebase/authentication@6.3.1 @capacitor/filesystem@^6.0.0 @capacitor/share@^6.0.0 @capacitor-community/text-to-speech@^6.0.0
 
           cat << 'EOF' > capacitor.config.json
           {
@@ -138,11 +138,11 @@ jobs:
 
           npx cap sync android
 
-          if ! grep -q "capacitor-filesystem" android/capacitor.settings.gradle; then
-            echo "❌ خطأ: لم يتم ربط @capacitor/filesystem في مشروع الأندرويد!"
+          if ! grep -q "capacitor-community-text-to-speech" android/capacitor.settings.gradle; then
+            echo "❌ خطأ: لم يتم ربط @capacitor-community/text-to-speech في مشروع الأندرويد!"
             exit 1
           fi
-          echo "✅ تم دمج إضافات Capacitor في الأندرويد بنجاح."
+          echo "✅ تم دمج إضافات Capacitor وإضافة النطق الصوتي بنجاح."
 
           # تحديث إصدارات SDK (36 / 24) ورقم الإصدار (1 / 1.0.0)
           node -e '
@@ -173,21 +173,30 @@ jobs:
           }
           EOF
 
-          # ضمان وجود MainActivity.java بالمسار والحزمة الصحيحين وتنظيف أي بقايا قديمة
+          # إعداد MainActivity.java مع تفعيل تشغيل الصوت التلقائي داخل WebView
           rm -rf android/app/src/main/java/io/github/karamegy/Karam
           JAVA_DIR="android/app/src/main/java/io/github/karamegy/ai"
           mkdir -p "$JAVA_DIR"
-          if [ ! -f "$JAVA_DIR/MainActivity.java" ]; then
-            cat << 'EOF' > "$JAVA_DIR/MainActivity.java"
+          cat << 'EOF' > "$JAVA_DIR/MainActivity.java"
           package io.github.karamegy.ai;
 
+          import android.os.Bundle;
+          import android.webkit.WebSettings;
           import com.getcapacitor.BridgeActivity;
 
-          public class MainActivity extends BridgeActivity {}
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  if (this.bridge != null && this.bridge.getWebView() != null) {
+                      WebSettings settings = this.bridge.getWebView().getSettings();
+                      settings.setMediaPlaybackRequiresUserGesture(false);
+                  }
+              }
+          }
           EOF
-          fi
 
-          # إضافة الصلاحيات بشكل آمن في AndroidManifest.xml والتحقق من سلامة XML
+          # إضافة الصلاحيات وتصريح محرك الصوت TTS_SERVICE في AndroidManifest.xml
           node -e '
             const fs = require("fs");
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
@@ -205,6 +214,10 @@ jobs:
               .join("\n");
             if (tags) {
               xml = xml.replace("<application", `${tags}\n\n    <application`);
+            }
+            if (!xml.includes("android.intent.action.TTS_SERVICE")) {
+              const ttsQuery = `    <queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n    </queries>\n\n`;
+              xml = xml.replace("<application", `${ttsQuery}    <application`);
             }
             fs.writeFileSync(manifestPath, xml, "utf8");
           '
