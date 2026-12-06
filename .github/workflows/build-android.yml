@@ -212,9 +212,9 @@ jobs:
           xmllint --noout android/app/src/main/AndroidManifest.xml
           echo "✅ تم التحقق من سلامة AndroidManifest.xml بنجاح."
 
-          # توليد أيقونات التطبيق بجميع المقاسات من اللوجو الرئيسي
+          # توليد أيقونات التطبيق بجميع المقاسات من اللوجو الرئيسي (شامل logo.png)
           ICON_SOURCE=""
-          for img in "icon512.png" "icon-512.png" "icon192.png" "icon-192.png" "icon.png"; do
+          for img in "logo.png" "icon512.png" "icon-512.png" "icon192.png" "icon-192.png" "icon.png"; do
             if [ -f "$img" ]; then
               ICON_SOURCE="$img"
               break
@@ -270,7 +270,7 @@ jobs:
             ACTUAL_KEY_PASS="${KEY_PASSWORD:-$ACTUAL_STORE_PASS}"
 
             if keytool -list -keystore app/signing.keystore -alias "$ACTUAL_ALIAS" -storepass "$ACTUAL_STORE_PASS" >/dev/null 2>&1; then
-              echo "تم التحقق من صحة المفتاح المرفوع بنجاح!"
+              echo "✅ تم التحقق من صحة المفتاح المرفوع في Secrets بنجاح!"
               KEY_VALID=true
             else
               echo "⚠️ المفتاح المرفوع غير صالح أو كلمة السر خاطئة. سيتم توليد مفتاح جديد..."
