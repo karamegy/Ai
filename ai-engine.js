@@ -80,10 +80,6 @@ class KaramAiAssistant {
     this.init();
   }
 
-  isAdminUser() {
-    return Boolean(window.KaramFirebase?.isAdmin?.());
-  }
-
   init() {
     this.initSpeechSynthesis();
     this.initSpeechRecognition();
@@ -206,17 +202,13 @@ class KaramAiAssistant {
     if (!text && !this.pendingAttachment) return;
 
     if (!this.gasUrl) {
-      if (this.isAdminUser()) {
-        document.getElementById("settings-modal")?.classList.add("open");
-      }
+      document.getElementById("settings-modal")?.classList.add("open");
       this.renderErrorBubble("يرجى إدخال رابط Google Apps Script في الإعدادات أولاً.");
       return;
     }
 
     if (!this.gasUrl.includes("/exec")) {
-      if (this.isAdminUser()) {
-        document.getElementById("settings-modal")?.classList.add("open");
-      }
+      document.getElementById("settings-modal")?.classList.add("open");
       this.renderErrorBubble("الرابط المدخل غير صحيح. يجب استخدام رابط النشر الذي ينتهي بـ /exec وليس رابط /edit.");
       return;
     }
@@ -778,14 +770,10 @@ class KaramAiAssistant {
     document.getElementById("new-chat-btn")?.addEventListener("click", () => this.startNewChat());
 
     document.getElementById("open-settings-btn")?.addEventListener("click", () => {
-      if (!this.isAdminUser()) return;
       sidebar?.classList.remove("open");
       modal?.classList.add("open");
     });
-    document.getElementById("header-settings-btn")?.addEventListener("click", () => {
-      if (!this.isAdminUser()) return;
-      modal?.classList.add("open");
-    });
+    document.getElementById("header-settings-btn")?.addEventListener("click", () => modal?.classList.add("open"));
     document.getElementById("close-settings-btn")?.addEventListener("click", () => modal?.classList.remove("open"));
     modal?.addEventListener("click", (e) => {
       if (e.target === modal) modal.classList.remove("open");
@@ -805,8 +793,6 @@ class KaramAiAssistant {
     });
 
     document.getElementById("save-settings-btn")?.addEventListener("click", async () => {
-      if (!this.isAdminUser()) return;
-
       const btn = document.getElementById("save-settings-btn");
       const enteredUrl = (document.getElementById("gas-url-input")?.value || "").trim();
       this.gasUrl = resolveValidGasUrl(enteredUrl);
@@ -888,10 +874,6 @@ class KaramAiAssistant {
     });
 
     window.addEventListener("karamAuthStateChanged", (e) => {
-      if (!e.detail?.isAdmin) {
-        modal?.classList.remove("open");
-      }
-
       const cloudChats = e.detail?.chats || [];
       if (cloudChats.length > 0) {
         const map = new Map();
