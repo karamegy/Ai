@@ -15,6 +15,8 @@
   --border-strong: rgba(255, 255, 255, 0.13);
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
   --font-sans: 'IBM Plex Sans Arabic', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -32,13 +34,11 @@ html, body {
   color: var(--text-primary);
   height: 100vh;
   height: 100dvh;
-  width: 100vw;
+  width: 100%;
+  max-width: 100vw;
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
-}
-
-body {
-  padding-top: var(--safe-top);
+  -webkit-text-size-adjust: 100%;
 }
 
 /* شريط تمرير دقيق */
@@ -62,6 +62,7 @@ body {
   height: 100%;
   width: 100%;
   position: relative;
+  overflow: hidden;
 }
 
 .sidebar-backdrop {
@@ -74,7 +75,7 @@ body {
   background-color: var(--bg-sidebar);
   display: flex;
   flex-direction: column;
-  padding: 14px 12px;
+  padding: calc(14px + var(--safe-top)) calc(12px + var(--safe-right)) calc(14px + var(--safe-bottom)) 12px;
   gap: 14px;
   border-left: 1px solid var(--border-subtle);
   transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
@@ -87,10 +88,12 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .new-chat-btn {
   flex: 1;
+  min-width: 0;
   background-color: var(--bg-surface);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
@@ -121,10 +124,12 @@ body {
 
 .history-section {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  -webkit-overflow-scrolling: touch;
 }
 
 .section-label {
@@ -153,7 +158,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 8px 10px;
+  padding: 9px 10px;
   border-radius: 10px;
   cursor: pointer;
   font-size: 0.85rem;
@@ -184,10 +189,11 @@ body {
   border: none;
   color: var(--text-muted);
   cursor: pointer;
-  padding: 4px 5px;
-  font-size: 0.76rem;
+  padding: 5px 6px;
+  font-size: 0.78rem;
   border-radius: 6px;
-  opacity: 0.7;
+  opacity: 0.75;
+  flex-shrink: 0;
   transition: opacity 0.15s, color 0.15s, background 0.15s;
 }
 
@@ -203,6 +209,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .sidebar-action-btn {
@@ -232,7 +239,7 @@ body {
   background-color: var(--bg-surface);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
-  padding: 9px 14px;
+  padding: 10px 14px;
   border-radius: 10px;
   font-weight: 600;
   font-size: 0.84rem;
@@ -257,6 +264,7 @@ body {
   border: 1px solid var(--border-subtle);
   padding: 7px 10px;
   border-radius: 12px;
+  gap: 6px;
 }
 
 .user-info {
@@ -264,6 +272,7 @@ body {
   align-items: center;
   gap: 9px;
   overflow: hidden;
+  min-width: 0;
 }
 
 .user-avatar {
@@ -283,6 +292,7 @@ body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  min-width: 0;
 }
 
 .user-name {
@@ -308,6 +318,7 @@ body {
   border-radius: 50%;
   background: #34d399;
   display: inline-block;
+  flex-shrink: 0;
 }
 
 /* ================= الواجهة الرئيسية ================= */
@@ -316,46 +327,55 @@ body {
   display: flex;
   flex-direction: column;
   height: 100%;
+  width: 100%;
   background-color: var(--bg-main);
   overflow: hidden;
   min-width: 0;
 }
 
 .chat-header {
-  height: 56px;
-  padding: 0 16px;
+  min-height: calc(56px + var(--safe-top));
+  padding: var(--safe-top) max(14px, var(--safe-right)) 0 max(14px, var(--safe-left));
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   border-bottom: 1px solid var(--border-subtle);
-  background: rgba(14, 15, 18, 0.85);
+  background: rgba(14, 15, 18, 0.9);
   backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   flex-shrink: 0;
+  z-index: 20;
 }
 
 .header-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
 }
 
 .brand-title-group {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .app-title {
-  font-size: 1.05rem;
+  font-size: 1.02rem;
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--text-primary);
+  white-space: nowrap;
 }
 
 .select-pill-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
+  min-width: 0;
 }
 
 .model-pill-select {
@@ -364,13 +384,15 @@ body {
   background: var(--bg-surface);
   color: var(--text-secondary);
   border: 1px solid var(--border-strong);
-  padding: 4px 12px 4px 26px;
+  padding: 5px 10px 5px 24px;
   border-radius: 8px;
   font-family: var(--font-mono);
   font-size: 0.74rem;
   font-weight: 500;
   outline: none;
   cursor: pointer;
+  max-width: 132px;
+  text-overflow: ellipsis;
   transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
 
@@ -381,7 +403,7 @@ body {
 
 .select-chevron {
   position: absolute;
-  left: 9px;
+  left: 8px;
   font-size: 0.62rem;
   color: var(--text-muted);
   pointer-events: none;
@@ -391,6 +413,7 @@ body {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .icon-btn {
@@ -405,6 +428,7 @@ body {
   align-items: center;
   justify-content: center;
   font-size: 0.95rem;
+  flex-shrink: 0;
   transition: background 0.15s, color 0.15s, transform 0.1s;
 }
 
@@ -430,8 +454,10 @@ body {
 /* ================= منطقة المحادثة والترحيب ================= */
 .chat-scroll-area {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 16px 16px 24px;
+  overflow-x: hidden;
+  padding: 16px max(16px, var(--safe-right)) 24px max(16px, var(--safe-left));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -444,8 +470,8 @@ body {
   margin: auto 0;
   display: flex;
   flex-direction: column;
-  gap: 28px;
-  padding: 16px 4px;
+  gap: 24px;
+  padding: 12px 2px;
 }
 
 .brand-mark-lg {
@@ -455,7 +481,7 @@ body {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-strong);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   background-repeat: no-repeat;
   background-position: center;
   background-size: 20px 20px;
@@ -523,6 +549,7 @@ body {
   color: var(--accent);
   font-size: 0.88rem;
   opacity: 0.9;
+  flex-shrink: 0;
 }
 
 .suggestion-card .card-desc {
@@ -537,7 +564,7 @@ body {
   max-width: 720px;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 20px;
 }
 
 .msg-row {
@@ -545,6 +572,7 @@ body {
   flex-direction: column;
   gap: 6px;
   width: 100%;
+  min-width: 0;
   animation: msgAppear 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -568,6 +596,7 @@ body {
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
   unicode-bidi: plaintext;
 }
 
@@ -581,6 +610,9 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .msg-row.model {
@@ -589,8 +621,10 @@ body {
 
 .model-msg-container {
   display: flex;
-  gap: 12px;
+  gap: 10px;
   align-items: flex-start;
+  width: 100%;
+  min-width: 0;
 }
 
 /* شعار هندسي ثابت يغني عن أيقونة fa-sparkles غير المتاحة في النسخة المجانية */
@@ -619,6 +653,7 @@ body {
   line-height: 1.78;
   color: var(--text-primary);
   word-break: break-word;
+  overflow-wrap: anywhere;
   unicode-bidi: plaintext;
 }
 
@@ -650,6 +685,7 @@ body {
   background: #121418;
   direction: ltr;
   text-align: left;
+  max-width: 100%;
 }
 
 .code-block-header {
@@ -673,7 +709,7 @@ body {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 6px;
+  padding: 3px 6px;
   border-radius: 5px;
   transition: color 0.15s, background 0.15s;
 }
@@ -686,8 +722,9 @@ body {
 .code-block-wrapper pre {
   padding: 12px 14px;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   font-family: var(--font-mono);
-  font-size: 0.83rem;
+  font-size: 0.82rem;
   line-height: 1.55;
   color: #e2e8f0;
 }
@@ -699,6 +736,7 @@ body {
 .model-msg-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 10px;
 }
@@ -707,7 +745,7 @@ body {
   background: transparent;
   border: 1px solid var(--border-subtle);
   color: var(--text-muted);
-  padding: 4px 10px;
+  padding: 5px 10px;
   border-radius: 8px;
   font-size: 0.75rem;
   cursor: pointer;
@@ -731,6 +769,8 @@ body {
   border-radius: 12px;
   font-size: 0.86rem;
   line-height: 1.5;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* مؤشر الكتابة */
@@ -758,7 +798,7 @@ body {
 
 /* ================= شريط الإدخال السفلي ================= */
 .input-area {
-  padding: 8px 16px calc(12px + var(--safe-bottom));
+  padding: 8px max(12px, var(--safe-right)) calc(12px + var(--safe-bottom)) max(12px, var(--safe-left));
   background: var(--bg-main);
   display: flex;
   justify-content: center;
@@ -770,11 +810,13 @@ body {
   max-width: 720px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
+  min-width: 0;
 }
 
 .attachment-preview {
   align-self: flex-start;
+  max-width: 100%;
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   padding: 5px 11px;
@@ -786,12 +828,19 @@ body {
   gap: 8px;
 }
 
+.attachment-preview span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .attachment-preview button {
   background: none;
   border: none;
   color: var(--text-secondary);
   cursor: pointer;
-  padding: 2px;
+  padding: 3px;
+  flex-shrink: 0;
 }
 
 .prompt-box {
@@ -813,11 +862,12 @@ body {
 
 .prompt-box textarea {
   flex: 1;
+  min-width: 0;
   background: transparent;
   border: none;
   color: var(--text-primary);
   font-size: 0.95rem;
-  line-height: 1.55;
+  line-height: 1.5;
   max-height: 140px;
   padding: 7px 6px;
   resize: none;
@@ -892,8 +942,10 @@ body {
 
 .footer-note {
   text-align: center;
-  font-size: 0.7rem;
+  font-size: 0.69rem;
   color: var(--text-muted);
+  line-height: 1.35;
+  padding: 0 4px;
 }
 
 /* ================= نافذة الإعدادات ================= */
@@ -902,11 +954,13 @@ body {
   inset: 0;
   background: rgba(5, 6, 8, 0.76);
   backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   z-index: 100;
   display: none;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: 14px;
+  padding-bottom: max(14px, var(--safe-bottom));
 }
 
 .modal-overlay.open {
@@ -946,8 +1000,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-height: 72dvh;
+  max-height: 70dvh;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .form-group {
@@ -1077,6 +1132,7 @@ body {
   transform: scale(0.99);
 }
 
+/* ================= التوافق مع جميع الهواتف ================= */
 @media (max-width: 768px) {
   .mobile-only {
     display: flex;
@@ -1086,45 +1142,153 @@ body {
     position: fixed;
     right: 0;
     top: 0;
-    height: 100%;
+    bottom: 0;
+    height: 100dvh;
+    width: min(285px, 84vw);
+    padding-top: max(18px, calc(14px + var(--safe-top)));
+    padding-bottom: max(24px, calc(16px + var(--safe-bottom)));
     transform: translateX(100%);
-    box-shadow: -8px 0 32px rgba(0, 0, 0, 0.75);
+    box-shadow: -8px 0 32px rgba(0, 0, 0, 0.78);
   }
 
   .sidebar.open {
     transform: translateX(0);
   }
 
-  .sidebar.open ~ .chat-main::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.55);
-    z-index: 50;
-  }
-
   .sidebar-backdrop {
     display: none;
   }
 
+  .sidebar-backdrop.open,
   .sidebar.open + .sidebar-backdrop,
   .app-container:has(.sidebar.open) .sidebar-backdrop {
     display: block;
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.55);
+    background: rgba(0, 0, 0, 0.58);
     z-index: 55;
   }
 
+  .input-area {
+    padding-bottom: max(16px, calc(12px + var(--safe-bottom)));
+  }
+
+  /* منع التكبير التلقائي في iOS عند التركيز على الحقول */
+  .prompt-box textarea,
+  .form-group input,
+  .form-group select,
+  .form-group textarea {
+    font-size: 16px;
+  }
+
+  .icon-btn,
+  .prompt-icon-btn,
+  .send-btn {
+    width: 40px;
+    height: 40px;
+  }
+
   .welcome-greeting h1 {
-    font-size: 1.5rem;
+    font-size: 1.45rem;
   }
 
   .welcome-greeting p {
-    font-size: 0.92rem;
+    font-size: 0.9rem;
   }
 
   .suggestion-grid {
     grid-template-columns: 1fr;
+    gap: 8px;
   }
+
+  .suggestion-card {
+    padding: 12px 14px;
   }
+
+  .msg-bubble-user {
+    max-width: 90%;
+    font-size: 0.94rem;
+  }
+
+  .model-content-body {
+    font-size: 0.94rem;
+  }
+}
+
+/* الشاشات الصغيرة جداً (320px - 380px) */
+@media (max-width: 380px) {
+  .chat-header {
+    padding-left: 8px;
+    padding-right: 8px;
+    gap: 4px;
+  }
+
+  .header-left {
+    gap: 4px;
+  }
+
+  .brand-title-group {
+    gap: 5px;
+  }
+
+  .app-title {
+    font-size: 0.92rem;
+  }
+
+  .model-pill-select {
+    font-size: 0.68rem;
+    padding: 4px 8px 4px 20px;
+    max-width: 104px;
+  }
+
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+    font-size: 0.9rem;
+  }
+
+  .prompt-box {
+    padding: 5px 6px;
+    gap: 2px;
+  }
+
+  .prompt-icon-btn,
+  .send-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .footer-note {
+    font-size: 0.64rem;
+  }
+}
+
+/* الوضع الأفقي على الهواتف */
+@media (max-height: 500px) and (orientation: landscape) {
+  .welcome-screen {
+    gap: 12px;
+    padding: 6px 2px;
+  }
+
+  .brand-mark-lg {
+    display: none;
+  }
+
+  .welcome-greeting h1 {
+    font-size: 1.2rem;
+    margin-bottom: 2px;
+  }
+
+  .suggestion-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+
+  .suggestion-card {
+    padding: 8px 10px;
+  }
+
+  .footer-note {
+    display: none;
+  }
+}
