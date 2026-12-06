@@ -53,7 +53,7 @@ jobs:
 
           cat << 'EOF' > capacitor.config.json
           {
-            "appId": "io.github.karamegy.ai",
+            "appId": "io.github.karamegy.Karam",
             "appName": "Karam AI",
             "webDir": "www",
             "bundledWebRuntime": false,
@@ -62,6 +62,9 @@ jobs:
               "cleartext": true,
               "allowNavigation": [
                 "karamegy.github.io",
+                "karam-b32b3.firebaseapp.com",
+                "karam-b32b3.web.app",
+                "*.firebasestorage.app",
                 "script.google.com",
                 "script.googleusercontent.com",
                 "*.firebaseapp.com",
@@ -102,13 +105,23 @@ jobs:
             cp -rf /tmp/custom_android_backup/* android/app/src/main/
           fi
 
-          # التحقق من وجود ملف google-services.json وصلاحيته
+          # التحقق من وجود ملف google-services.json وربطه بمشروع karam-b32b3
           if [ ! -f "google-services.json" ]; then
             echo "❌ خطأ: ملف google-services.json غير موجود في المسار الرئيسي للمستودع!"
             exit 1
           fi
 
           cp google-services.json android/app/google-services.json
+
+          if ! grep -q '"karam-b32b3"' android/app/google-services.json; then
+            echo "❌ خطأ: ملف google-services.json لا يخص مشروع karam-b32b3!"
+            exit 1
+          fi
+
+          if ! grep -q '"io.github.karamegy.Karam"' android/app/google-services.json; then
+            echo "❌ خطأ: اسم الحزمة داخل google-services.json لا يطابق io.github.karamegy.Karam!"
+            exit 1
+          fi
 
           if ! grep -q '"client_type": 3' android/app/google-services.json; then
             echo "❌ خطأ: ملف google-services.json لا يحتوي على client_type: 3!"
@@ -120,7 +133,7 @@ jobs:
             exit 1
           fi
 
-          echo "✅ تم التحقق من google-services.json بنجاح."
+          echo "✅ تم التحقق من الربط مع Firebase (karam-b32b3) والحزمة بنجاح."
 
           npx cap sync android
 
@@ -160,11 +173,11 @@ jobs:
           EOF
 
           # ضمان وجود MainActivity.java بالمسار والحزمة الصحيحين
-          JAVA_DIR="android/app/src/main/java/io/github/karamegy/ai"
+          JAVA_DIR="android/app/src/main/java/io/github/karamegy/Karam"
           mkdir -p "$JAVA_DIR"
           if [ ! -f "$JAVA_DIR/MainActivity.java" ]; then
             cat << 'EOF' > "$JAVA_DIR/MainActivity.java"
-          package io.github.karamegy.ai;
+          package io.github.karamegy.Karam;
 
           import com.getcapacitor.BridgeActivity;
 
@@ -285,7 +298,9 @@ jobs:
           ==================================================
           بيانات الأسرار والمفاتيح لتطبيق Karam AI
           ==================================================
-          Package ID: io.github.karamegy.ai
+          Firebase Project: karam-b32b3
+          Package ID: io.github.karamegy.Karam
+          Web Client ID: 238809165647-3a7gg4vg5ir81kt5vvme9qrhbaf8akv5.apps.googleusercontent.com
           SHA1 Fingerprint: $SHA1_FINGERPRINT
           SHA256 Fingerprint: $SHA256_FINGERPRINT
           KEYSTORE_PASSWORD: $ACTUAL_STORE_PASS
