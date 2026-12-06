@@ -41,6 +41,43 @@
           ]
         }
       }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:238809165647:android:79e5ca1b322f819a0c5f3a",
+        "android_client_info": {
+          "package_name": "io.github.karamegy.ai"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "238809165647-gfglvfd07qplou6siahdq4qs296mlgh2.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "io.github.karamegy.ai",
+            "certificate_hash": "048a907b02375ff80f4943c6e6504d54c6217639"
+          }
+        },
+        {
+          "client_id": "238809165647-3a7gg4vg5ir81kt5vvme9qrhbaf8akv5.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCteoZvQdYyVN5KrGJ8m0PWXG5tWfgU_N0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "238809165647-3a7gg4vg5ir81kt5vvme9qrhbaf8akv5.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
     }
   ],
   "configuration_version": "1"
