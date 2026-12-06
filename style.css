@@ -41,7 +41,7 @@ html, body {
   -webkit-text-size-adjust: 100%;
 }
 
-/* عناصر حصرية للمدير فقط */
+/* إخفاء أيقونة وزر الإعدادات عن الجميع إلا المدير */
 .admin-only {
   display: none !important;
 }
@@ -84,7 +84,7 @@ body.is-admin .admin-only {
   background-color: var(--bg-sidebar);
   display: flex;
   flex-direction: column;
-  padding: calc(14px + var(--safe-top)) calc(12px + var(--safe-right)) calc(14px + var(--safe-bottom)) 12px;
+  padding: calc(14px + var(--safe-top)) calc(12px + var(--safe-right)) calc(16px + var(--safe-bottom)) 12px;
   gap: 14px;
   border-left: 1px solid var(--border-subtle);
   transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
@@ -198,7 +198,7 @@ body.is-admin .admin-only {
   border: none;
   color: var(--text-muted);
   cursor: pointer;
-  padding: 6px;
+  padding: 5px 6px;
   font-size: 0.78rem;
   border-radius: 6px;
   opacity: 0.75;
@@ -777,6 +777,8 @@ body.is-admin .admin-only {
   border-radius: 12px;
   font-size: 0.86rem;
   line-height: 1.5;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* مؤشر الكتابة */
@@ -804,7 +806,7 @@ body.is-admin .admin-only {
 
 /* ================= شريط الإدخال السفلي ================= */
 .input-area {
-  padding: 8px max(12px, var(--safe-right)) calc(12px + var(--safe-bottom)) max(12px, var(--safe-left));
+  padding: 8px max(12px, var(--safe-right)) calc(14px + var(--safe-bottom)) max(12px, var(--safe-left));
   background: var(--bg-main);
   display: flex;
   justify-content: center;
@@ -874,7 +876,7 @@ body.is-admin .admin-only {
   color: var(--text-primary);
   font-size: 0.96rem;
   line-height: 1.5;
-  max-height: 136px;
+  max-height: 140px;
   padding: 7px 6px;
   resize: none;
   outline: none;
@@ -965,7 +967,7 @@ body.is-admin .admin-only {
   display: none;
   align-items: center;
   justify-content: center;
-  padding: calc(12px + var(--safe-top)) max(12px, var(--safe-right)) calc(12px + var(--safe-bottom)) max(12px, var(--safe-left));
+  padding: calc(12px + var(--safe-top)) max(12px, var(--safe-right)) calc(14px + var(--safe-bottom)) max(12px, var(--safe-left));
 }
 
 .modal-overlay.open {
@@ -975,7 +977,7 @@ body.is-admin .admin-only {
 .modal-card {
   width: 100%;
   max-width: 460px;
-  max-height: calc(100dvh - 24px - var(--safe-top) - var(--safe-bottom));
+  max-height: calc(100dvh - 26px - var(--safe-top) - var(--safe-bottom));
   background: var(--bg-sidebar);
   border: 1px solid var(--border-strong);
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
@@ -1068,6 +1070,7 @@ body.is-admin .admin-only {
   min-height: 32px;
 }
 
+/* مفتاح تبديل حديث بدل مربع الاختيار التقليدي */
 .switch-input {
   appearance: none;
   -webkit-appearance: none;
@@ -1155,6 +1158,8 @@ body.is-admin .admin-only {
     bottom: 0;
     height: 100dvh;
     width: min(280px, 84vw);
+    padding-top: max(36px, calc(14px + var(--safe-top)));
+    padding-bottom: max(48px, calc(16px + var(--safe-bottom)));
     transform: translateX(100%);
     box-shadow: -8px 0 32px rgba(0, 0, 0, 0.78);
   }
@@ -1169,6 +1174,19 @@ body.is-admin .admin-only {
     inset: 0;
     background: rgba(0, 0, 0, 0.58);
     z-index: 55;
+  }
+
+  .input-area {
+    padding-bottom: max(18px, calc(14px + var(--safe-bottom)));
+  }
+
+  .modal-overlay {
+    padding-top: max(28px, calc(12px + var(--safe-top)));
+    padding-bottom: max(48px, calc(14px + var(--safe-bottom)));
+  }
+
+  .modal-card {
+    max-height: calc(100dvh - 80px);
   }
 
   /* منع تكبير الشاشة التلقائي في iOS عند التركيز على الحقول */
