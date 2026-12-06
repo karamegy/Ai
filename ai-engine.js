@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (يدعم الصور داخل المحادثة + الكاميرا + Karam Live)
+ * محرك Karam AI الكامل (يدعم الصور داخل المحادثة + الكاميرا + Karam Live + ربط Google Workspace)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -119,6 +119,74 @@ class KaramAiAssistant {
     window.visualViewport?.addEventListener("resize", updateHeight);
   }
 
+  // ================= ربط أدوات Google Workspace المباشر =================
+  getWorkspaceSystemPrompt() {
+    if (!window.KaramWorkspace) return "";
+    const nowIso = new Date().toISOString();
+    const localDate = new Date().toLocaleString("ar-EG", { dateStyle: "full", timeStyle: "short" });
+
+    return [
+      `الوقت الحالي للمستخدم: ${localDate} (ISO: ${nowIso}).`,
+      "لديك صلاحية تنفيذ أوامر مباشرة في تطبيقات جوجل الخاصة بالمستخدم (Google Calendar, Google Docs, Google Sheets).",
+      "إذا طلب المستخدم صراحةً إضافة موعد في التقويم، أو عرض مواعيده القادمة، أو إنشاء مستند Google Docs، أو إنشاء جدول بيانات Google Sheets؛ أضف في نهاية ردك سطراً واحداً بالصيغة التالية دون أي نص بعده:",
+      '[[WORKSPACE_ACTION:{"tool":"اسم_الأداة","params":{...}}]]',
+      "الأدوات المتاحة:",
+      '1) إضافة موعد في التقويم: {"tool":"create_calendar_event","params":{"title":"عنوان الموعد","startTime":"YYYY-MM-DDTHH:mm:ss+02:00","endTime":"YYYY-MM-DDTHH:mm:ss+02:00","description":"وصف اختياري"}}',
+      '2) عرض المواعيد القادمة: {"tool":"list_upcoming_events","params":{"maxResults":5}}',
+      '3) إنشاء مستند Google Docs: {"tool":"create_google_doc","params":{"title":"عنوان المستند","content":"محتوى المستند الكامل"}}',
+      '4) إنشاء جدول Google Sheets: {"tool":"create_google_sheet","params":{"title":"عنوان الجدول","headers":["العمود 1","العمود 2"],"rows":[["قيمة 1","قيمة 2"]]}}',
+      "لا تضع وسم WORKSPACE_ACTION إلا عندما يطلب المستخدم تنفيذ إجراء فعلي في تطبيقات جوجل."
+    ].join("\n");
+  }
+
+  async processWorkspaceDirectives(rawReply) {
+    const match = rawReply.match(/\[\[WORKSPACE_ACTION:([\s\S]*?)\]\]/);
+    let cleanText = rawReply.replace(/\[\[WORKSPACE_ACTION:[\s\S]*?\]\]/g, "").trim();
+
+    if (!match || !window.KaramWorkspace) {
+      return cleanText;
+    }
+
+    try {
+      const jsonStr = match[1].replace(/```json|```/gi, "").trim();
+      const directive = JSON.parse(jsonStr);
+      const tool = directive.tool;
+      const params = directive.params || {};
+
+      if (tool === "create_calendar_event") {
+        const res = await window.KaramWorkspace.createCalendarEvent(params);
+        cleanText += `\n\n✅ ${res.message}`;
+        if (res.url) cleanText += `\n[فتح الموعد في تقويم جوجل](${res.url})`;
+      } else if (tool === "list_upcoming_events") {
+        const res = await window.KaramWorkspace.listUpcomingEvents(params.maxResults || 5);
+        if (!res.events || res.events.length === 0) {
+          cleanText += "\n\n📅 لا توجد مواعيد قادمة مسجلة في تقويم جوجل.";
+        } else {
+          const lines = res.events.map((ev, i) => {
+            const dt = ev.start ? new Date(ev.start).toLocaleString("ar-EG", { dateStyle: "medium", timeStyle: "short" }) : "";
+            return `${i + 1}. **${ev.title}** (${dt})`;
+          });
+          cleanText += `\n\n📅 **مواعيدك القادمة:**\n${lines.join("\n")}`;
+        }
+      } else if (tool === "create_google_doc") {
+        const res = await window.KaramWorkspace.createGoogleDoc(params);
+        cleanText += `\n\n✅ ${res.message}`;
+        if (res.url) cleanText += `\n[فتح المستند في Google Docs](${res.url})`;
+      } else if (tool === "create_google_sheet") {
+        const res = await window.KaramWorkspace.createGoogleSheet(params);
+        cleanText += `\n\n✅ ${res.message}`;
+        if (res.url) cleanText += `\n[فتح الجدول في Google Sheets](${res.url})`;
+      } else if (tool === "append_sheet_row") {
+        const res = await window.KaramWorkspace.appendSheetRow(params);
+        cleanText += `\n\n✅ ${res.message}`;
+      }
+    } catch (wsErr) {
+      cleanText += `\n\n⚠️ ${wsErr?.message || "تعذر تنفيذ الإجراء في تطبيقات جوجل."}`;
+    }
+
+    return cleanText.trim();
+  }
+
   // ================= إدارة الجلسات =================
   loadLocalChats() {
     try {
@@ -131,7 +199,6 @@ class KaramAiAssistant {
 
   saveLocalChats() {
     try {
-      // الاحتفاظ بالصور المصغرة لآخر 6 رسائل مصورة في كل محادثة لحماية مساحة التخزين
       const trimmed = this.sessions.slice(0, 30).map((s) => {
         let imgCount = 0;
         const msgs = [...(s.messages || [])].reverse().map((m) => {
@@ -345,12 +412,13 @@ class KaramAiAssistant {
       const activeModel = resolveValidModel(this.model, this.isOwnerUser());
       const baseProfile = (window.KARAM_AI_PROFILE || "").trim();
       const customPrompt = (this.systemPrompt || "").trim();
+      const workspacePrompt = this.getWorkspaceSystemPrompt();
       const liveInstruction = isFromLive
         ? "أنت الآن في وضع محادثة صوتية حية (Karam Live). أجب باللغة العربية بأسلوب طبيعي ومباشر ومختصر يناسب الاستماع الصوتي، وتجنب الرموز المعقدة أو الأكواد الطويلة إلا إذا طُلبت."
         : "";
 
       const finalSystemInstruction =
-        [baseProfile, customPrompt, liveInstruction]
+        [baseProfile, customPrompt, workspacePrompt, liveInstruction]
           .filter(Boolean)
           .join("\n\n---\n") ||
         "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية بوضوح وتنظيم واحترافية.";
@@ -390,11 +458,13 @@ class KaramAiAssistant {
         throw new Error(errMsg);
       }
 
-      const replyText =
+      const rawReplyText =
         data?.candidates?.[0]?.content?.parts
           ?.map((p) => p.text || "")
           .join("")
           .trim() || "لم يتم استلام رد من النموذج.";
+
+      const replyText = await this.processWorkspaceDirectives(rawReplyText);
 
       session.messages.push({ role: "model", text: replyText });
       session.updatedAtLocal = new Date().toISOString();
@@ -604,6 +674,7 @@ class KaramAiAssistant {
     processed = processed
       .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>')
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;text-decoration:underline;font-weight:600;">$1</a>')
       .replace(/\n/g, "<br>");
 
     codeBlocks.forEach((block, i) => {
@@ -633,11 +704,8 @@ class KaramAiAssistant {
       reader.onload = () => {
         const img = new Image();
         img.onload = () => {
-          // 1) نسخة عالية الدقة لإرسالها إلى النموذج (حتى 1280px)
           const fullUrl = this.resizeImageToDataUrl(img, 1280, 0.82);
           const fullBase64 = fullUrl.split(",")[1] || "";
-
-          // 2) نسخة مصغرة خفيفة للعرض داخل المحادثة والحفظ في السجل (حتى 480px)
           const previewUrl = this.resizeImageToDataUrl(img, 480, 0.68);
 
           this.pendingAttachment = {
@@ -820,7 +888,6 @@ class KaramAiAssistant {
     this.sttConfirmed = "";
     let liveAttachment = null;
 
-    // التقاط إطار حي من الكاميرا إن كانت مفتوحة
     if (this.liveCameraStream) {
       liveAttachment = this.captureLiveVideoFrame();
     }
@@ -902,7 +969,6 @@ class KaramAiAssistant {
     const video = document.getElementById("live-video");
     if (!video || !video.videoWidth || !video.videoHeight) return null;
 
-    // نسخة عالية الدقة لإرسالها للنموذج
     const maxDim = 1024;
     let w = video.videoWidth;
     let h = video.videoHeight;
@@ -922,7 +988,6 @@ class KaramAiAssistant {
     canvas.getContext("2d").drawImage(video, 0, 0, w, h);
     const fullUrl = canvas.toDataURL("image/jpeg", 0.78);
 
-    // نسخة مصغرة للعرض في فقاعة المحادثة
     const thumbScale = Math.min(1, 420 / Math.max(w, h));
     const tCanvas = document.createElement("canvas");
     tCanvas.width = Math.round(w * thumbScale);
@@ -971,6 +1036,7 @@ class KaramAiAssistant {
     this.stopSpeaking();
     const clean = text
       .replace(/```[\s\S]*?```/g, " كود برمجي ")
+      .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1")
       .replace(/https?:\/\/\S+/g, "رابط")
       .replace(/[*#_`~>|[\]()]/g, " ")
       .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, " ")
@@ -1367,7 +1433,6 @@ class KaramAiAssistant {
 
     document.getElementById("live-action-pill")?.addEventListener("click", () => {
       if (this.isSpeaking) {
-        // مقاطعة المساعد فوراً للاستماع للمستخدم
         this.stopSpeaking();
         this.liveMicPaused = false;
         this.updateLiveMicButton();
