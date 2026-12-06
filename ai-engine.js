@@ -2,6 +2,8 @@
  * ai-engine.js
  * محرك Karam AI الكامل (مشابه لـ Gemini)
  */
+const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec";
+
 class KaramAiAssistant {
   constructor() {
     this.keys = {
@@ -14,7 +16,8 @@ class KaramAiAssistant {
       localChats: "karam_ai_local_chats"
     };
 
-    this.gasUrl = localStorage.getItem(this.keys.gasUrl) || "";
+    const savedUrl = (localStorage.getItem(this.keys.gasUrl) || "").trim();
+    this.gasUrl = savedUrl.includes("/exec") ? savedUrl : DEFAULT_GAS_URL;
     this.model = localStorage.getItem(this.keys.model) || "gemini-2.0-flash";
     this.systemPrompt = localStorage.getItem(this.keys.systemPrompt) || "";
     this.voiceEnabled = localStorage.getItem(this.keys.voiceEnabled) !== "false";
@@ -164,6 +167,12 @@ class KaramAiAssistant {
       return;
     }
 
+    if (!this.gasUrl.includes("/exec")) {
+      document.getElementById("settings-modal")?.classList.add("open");
+      this.renderErrorBubble("الرابط المدخل غير صحيح. يجب استخدام رابط النشر الذي ينتهي بـ /exec وليس رابط /edit.");
+      return;
+    }
+
     if (this.isBusy) return;
     this.isBusy = true;
     this.setBusyState(true);
@@ -229,6 +238,7 @@ class KaramAiAssistant {
     try {
       const response = await fetch(this.gasUrl, {
         method: "POST",
+        redirect: "follow",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({
           model: this.model,
@@ -243,7 +253,11 @@ class KaramAiAssistant {
       typingNode?.remove();
 
       if (!response.ok || data.error) {
-        throw new Error(data.error || `خطأ في الخادم (${response.status})`);
+        const errMsg =
+          typeof data.error === "string"
+            ? data.error
+            : data.error?.message || `خطأ في الخادم (${response.status})`;
+        throw new Error(errMsg);
       }
 
       const replyText =
@@ -590,9 +604,9 @@ class KaramAiAssistant {
   // ================= الإعدادات والأحداث =================
   applySettings(s) {
     if (!s) return;
-    if (typeof s.gasUrl === "string") {
+    if (typeof s.gasUrl === "string" && s.gasUrl.trim().includes("/exec")) {
       this.gasUrl = s.gasUrl.trim();
-      if (this.gasUrl) localStorage.setItem(this.keys.gasUrl, this.gasUrl);
+      localStorage.setItem(this.keys.gasUrl, this.gasUrl);
     }
     if (s.model) {
       this.model = s.model;
@@ -691,7 +705,8 @@ class KaramAiAssistant {
 
     document.getElementById("save-settings-btn")?.addEventListener("click", async () => {
       const btn = document.getElementById("save-settings-btn");
-      this.gasUrl = (document.getElementById("gas-url-input")?.value || "").trim();
+      const enteredUrl = (document.getElementById("gas-url-input")?.value || "").trim();
+      this.gasUrl = enteredUrl || DEFAULT_GAS_URL;
       this.model = document.getElementById("settings-model-select")?.value || "gemini-2.0-flash";
       this.systemPrompt = (document.getElementById("system-prompt-input")?.value || "").trim();
       this.voiceEnabled = Boolean(document.getElementById("voice-enabled-chk")?.checked);
