@@ -44,12 +44,18 @@ jobs:
           cp -r *.html *.js *.css manifest.json *.png *.svg *.ico *.webp .well-known assets icons www/ 2>/dev/null || true
           rm -f www/package.json www/package-lock.json www/capacitor.config.json www/google-services.json
 
-          # حقن جسر الصوت (SpeechSynthesis + SpeechSynthesisUtterance) في بداية صفحات HTML
+          # حقن جسر الصوت الكامل في <head> لربط الردود المكتوبة وزر استماع بمحرك الأندرويد
           node -e '
             const fs = require("fs");
             const path = require("path");
             const ttsBridge = `<script>
             (function() {
+              var lastSpeakTime = 0;
+              var lastSpokenHash = "";
+              var autoReadActive = false;
+              var activeUtterance = null;
+              var spokenNodes = new WeakSet();
+
               if (typeof window.SpeechSynthesisUtterance === "undefined") {
                 window.SpeechSynthesisUtterance = function(text) {
                   this.text = text || "";
@@ -64,7 +70,56 @@ jobs:
                 };
               }
 
-              var activeUtterance = null;
+              function callNativeSpeak(text, lang, rate, pitch, utt) {
+                if (!text || !text.trim()) return;
+                var clean = text.trim();
+                var now = Date.now();
+                if (clean === lastSpokenHash && (now - lastSpeakTime) < 2000) return;
+
+                lastSpeakTime = now;
+                lastSpokenHash = clean;
+                if (clean.indexOf("مساعدة") !== -1 && clean.length < 45) {
+                  autoReadActive = true;
+                }
+
+                activeUtterance = utt || null;
+                synthState.speaking = true;
+                synthState.paused = false;
+
+                function tryInvoke(attempt) {
+                  var nativeTTS = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeTTS;
+                  if (nativeTTS) {
+                    if (activeUtterance && typeof activeUtterance.onstart === "function") {
+                      try { activeUtterance.onstart(); } catch (e) {}
+                    }
+                    nativeTTS.speak({
+                      text: clean,
+                      lang: lang || "ar-EG",
+                      rate: rate || 1.0,
+                      pitch: pitch || 1.0
+                    }).catch(function() {
+                      synthState.speaking = false;
+                    });
+                  } else if (attempt < 25) {
+                    setTimeout(function() { tryInvoke(attempt + 1); }, 150);
+                  }
+                }
+                tryInvoke(0);
+              }
+
+              function callNativeStop() {
+                synthState.speaking = false;
+                synthState.paused = false;
+                var nativeTTS = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeTTS;
+                if (nativeTTS) {
+                  nativeTTS.stop().catch(function() {});
+                }
+                if (activeUtterance && typeof activeUtterance.onend === "function") {
+                  try { activeUtterance.onend(); } catch (e) {}
+                }
+                activeUtterance = null;
+              }
+
               var synthState = {
                 speaking: false,
                 paused: false,
@@ -84,43 +139,10 @@ jobs:
                   var lang = (utterance && utterance.lang) ? utterance.lang : "ar-EG";
                   var rate = (utterance && utterance.rate) ? utterance.rate : 1.0;
                   var pitch = (utterance && utterance.pitch) ? utterance.pitch : 1.0;
-                  if (!text || !text.trim()) return;
-
-                  activeUtterance = (typeof utterance === "object") ? utterance : null;
-                  synthState.speaking = true;
-                  synthState.paused = false;
-
-                  function invokeNative(attempts) {
-                    var nativeTTS = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeTTS;
-                    if (nativeTTS) {
-                      if (activeUtterance && typeof activeUtterance.onstart === "function") {
-                        try { activeUtterance.onstart(); } catch (e) {}
-                      }
-                      nativeTTS.speak({ text: text, lang: lang, rate: rate, pitch: pitch }).catch(function() {
-                        synthState.speaking = false;
-                        if (activeUtterance && typeof activeUtterance.onerror === "function") {
-                          try { activeUtterance.onerror(); } catch (e) {}
-                        }
-                      });
-                    } else if (attempts < 20) {
-                      setTimeout(function() { invokeNative(attempts + 1); }, 150);
-                    }
-                  }
-                  invokeNative(0);
+                  callNativeSpeak(text, lang, rate, pitch, (typeof utterance === "object") ? utterance : null);
                 },
-                cancel: function() {
-                  synthState.speaking = false;
-                  synthState.paused = false;
-                  var nativeTTS = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeTTS;
-                  if (nativeTTS) {
-                    nativeTTS.stop().catch(function() {});
-                  }
-                  if (activeUtterance && typeof activeUtterance.onend === "function") {
-                    try { activeUtterance.onend(); } catch (e) {}
-                  }
-                  activeUtterance = null;
-                },
-                pause: function() { this.cancel(); },
+                cancel: function() { callNativeStop(); },
+                pause: function() { callNativeStop(); },
                 resume: function() {}
               };
 
@@ -134,21 +156,100 @@ jobs:
                 window.speechSynthesis = synthState;
               }
 
-              function attachNativeListener() {
+              function wrapDirectPlugin() {
                 var nativeTTS = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeTTS;
-                if (nativeTTS && typeof nativeTTS.addListener === "function") {
-                  nativeTTS.addListener("ttsDone", function() {
-                    synthState.speaking = false;
-                    if (activeUtterance && typeof activeUtterance.onend === "function") {
-                      try { activeUtterance.onend(); } catch (e) {}
+                if (nativeTTS && !nativeTTS.__wrapped) {
+                  nativeTTS.__wrapped = true;
+                  var origSpeak = nativeTTS.speak.bind(nativeTTS);
+                  nativeTTS.speak = function(opts) {
+                    lastSpeakTime = Date.now();
+                    if (opts && opts.text) {
+                      lastSpokenHash = String(opts.text).trim();
+                      if (lastSpokenHash.indexOf("مساعدة") !== -1 && lastSpokenHash.length < 45) {
+                        autoReadActive = true;
+                      }
                     }
-                    activeUtterance = null;
-                  });
-                } else {
-                  setTimeout(attachNativeListener, 400);
+                    return origSpeak(opts);
+                  };
+                  if (typeof nativeTTS.addListener === "function") {
+                    nativeTTS.addListener("ttsDone", function() {
+                      synthState.speaking = false;
+                      if (activeUtterance && typeof activeUtterance.onend === "function") {
+                        try { activeUtterance.onend(); } catch (e) {}
+                      }
+                      activeUtterance = null;
+                    });
+                  }
+                } else if (!nativeTTS) {
+                  setTimeout(wrapDirectPlugin, 300);
                 }
               }
-              attachNativeListener();
+              wrapDirectPlugin();
+
+              function extractMessageText(listenBtn) {
+                var container = listenBtn.parentElement;
+                for (var i = 0; i < 4 && container; i++) {
+                  var clone = container.cloneNode(true);
+                  var btns = clone.querySelectorAll("button");
+                  for (var j = 0; j < btns.length; j++) { btns[j].remove(); }
+                  var txt = (clone.innerText || clone.textContent || "").trim();
+                  if (txt.length > 2) return txt;
+                  container = container.parentElement;
+                }
+                return "";
+              }
+
+              document.addEventListener("click", function(e) {
+                var btn = e.target && e.target.closest ? e.target.closest("button") : null;
+                if (!btn) return;
+                var label = (btn.innerText || btn.textContent || "").trim();
+                if (label.indexOf("استماع") !== -1) {
+                  var before = lastSpeakTime;
+                  setTimeout(function() {
+                    if (lastSpeakTime === before) {
+                      var msgText = extractMessageText(btn);
+                      if (msgText) callNativeSpeak(msgText, "ar-EG", 1.0, 1.0, null);
+                    }
+                  }, 300);
+                } else if (btn.closest("header") || btn.getBoundingClientRect().top < 80) {
+                  var wasAuto = autoReadActive;
+                  var prevSpeak = lastSpeakTime;
+                  setTimeout(function() {
+                    if (wasAuto && lastSpeakTime === prevSpeak) {
+                      autoReadActive = false;
+                      callNativeStop();
+                    }
+                  }, 250);
+                }
+              }, true);
+
+              window.addEventListener("DOMContentLoaded", function() {
+                document.querySelectorAll("button").forEach(function(b) {
+                  if ((b.innerText || "").indexOf("استماع") !== -1) spokenNodes.add(b);
+                });
+
+                var observer = new MutationObserver(function() {
+                  var buttons = document.querySelectorAll("button");
+                  for (var i = 0; i < buttons.length; i++) {
+                    var b = buttons[i];
+                    if (!spokenNodes.has(b) && (b.innerText || "").indexOf("استماع") !== -1) {
+                      spokenNodes.add(b);
+                      if (autoReadActive) {
+                        (function(targetBtn) {
+                          var snap = lastSpeakTime;
+                          setTimeout(function() {
+                            if (autoReadActive && lastSpeakTime === snap) {
+                              var replyText = extractMessageText(targetBtn);
+                              if (replyText) callNativeSpeak(replyText, "ar-EG", 1.0, 1.0, null);
+                            }
+                          }, 650);
+                        })(b);
+                      }
+                    }
+                  }
+                });
+                observer.observe(document.body, { childList: true, subtree: true });
+              });
             })();
             </script>`;
 
@@ -289,7 +390,7 @@ jobs:
           }
           EOF
 
-          # كتابة MainActivity.java مع محرك Google TTS وتقسيم النصوص الطويلة
+          # كتابة MainActivity.java مع محرك النطق الصوتي المدمج وتقسيم النصوص الطويلة
           rm -rf android/app/src/main/java/io/github/karamegy/Karam
           JAVA_DIR="android/app/src/main/java/io/github/karamegy/ai"
           mkdir -p "$JAVA_DIR"
@@ -302,7 +403,6 @@ jobs:
           import android.os.Bundle;
           import android.speech.tts.TextToSpeech;
           import android.speech.tts.UtteranceProgressListener;
-          import android.util.Log;
           import android.webkit.WebSettings;
           import com.getcapacitor.BridgeActivity;
           import com.getcapacitor.JSObject;
@@ -327,7 +427,6 @@ jobs:
 
               @CapacitorPlugin(name = "NativeTTS")
               public static class NativeTTSPlugin extends Plugin implements TextToSpeech.OnInitListener {
-                  private static final String TAG = "KaramNativeTTS";
                   private TextToSpeech tts;
                   private boolean isReady = false;
                   private int initAttempts = 0;
@@ -398,11 +497,8 @@ jobs:
                               pendingText = null;
                               speakInternal(textToSpeak, pendingRate, pendingPitch, pendingLang);
                           }
-                      } else {
-                          Log.e(TAG, "TTS init failed: " + status);
-                          if (initAttempts < 2) {
-                              initTTS(false);
-                          }
+                      } else if (initAttempts < 2) {
+                          initTTS(false);
                       }
                   }
 
@@ -522,7 +618,7 @@ jobs:
           # حماية NativeTTSPlugin من الحذف في نسخة Release
           echo "-keep class io.github.karamegy.ai.** { *; }" >> android/app/proguard-rules.pro
 
-          # إضافة الصلاحيات وتصريح محرك الصوت Google TTS في AndroidManifest.xml
+          # إضافة الصلاحيات وتصريح محرك الصوت TTS_SERVICE في AndroidManifest.xml
           node -e '
             const fs = require("fs");
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
