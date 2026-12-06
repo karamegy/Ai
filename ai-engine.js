@@ -2,11 +2,14 @@
  * ai-engine.js
  * محرك Karam AI الكامل (مشابه لـ Gemini)
  */
-const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec";
+const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
   "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec",
-  "https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec"
+  "https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec",
+  "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
 ];
+
+const DEFAULT_MODEL = "gemini-3.8-flash";
 
 function resolveValidGasUrl(candidateUrl) {
   const clean = (candidateUrl || "").trim();
@@ -14,6 +17,15 @@ function resolveValidGasUrl(candidateUrl) {
     return clean;
   }
   return DEFAULT_GAS_URL;
+}
+
+function resolveValidModel(candidateModel) {
+  const clean = (candidateModel || "").trim();
+  if (!clean) return DEFAULT_MODEL;
+  if (clean.startsWith("gemini-2.0") || clean.startsWith("gemini-1.5")) {
+    return clean.includes("pro") ? "gemini-3.8-pro" : DEFAULT_MODEL;
+  }
+  return clean;
 }
 
 class KaramAiAssistant {
@@ -34,7 +46,12 @@ class KaramAiAssistant {
       localStorage.setItem(this.keys.gasUrl, this.gasUrl);
     }
 
-    this.model = localStorage.getItem(this.keys.model) || "gemini-2.0-flash";
+    const savedModel = (localStorage.getItem(this.keys.model) || "").trim();
+    this.model = resolveValidModel(savedModel);
+    if (this.model !== savedModel) {
+      localStorage.setItem(this.keys.model, this.model);
+    }
+
     this.systemPrompt = localStorage.getItem(this.keys.systemPrompt) || "";
     this.voiceEnabled = localStorage.getItem(this.keys.voiceEnabled) !== "false";
     this.voiceAutoSend = localStorage.getItem(this.keys.voiceAutoSend) !== "false";
@@ -252,12 +269,13 @@ class KaramAiAssistant {
     const typingNode = this.renderTypingIndicator();
 
     try {
+      const activeModel = resolveValidModel(this.model);
       const response = await fetch(this.gasUrl, {
         method: "POST",
         redirect: "follow",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({
-          model: this.model,
+          model: activeModel,
           systemInstruction:
             this.systemPrompt.trim() ||
             "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية بوضوح وتنظيم واحترافية.",
@@ -625,7 +643,7 @@ class KaramAiAssistant {
       localStorage.setItem(this.keys.gasUrl, this.gasUrl);
     }
     if (s.model) {
-      this.model = s.model;
+      this.model = resolveValidModel(s.model);
       localStorage.setItem(this.keys.model, this.model);
     }
     if (typeof s.systemPrompt === "string") {
@@ -657,8 +675,31 @@ class KaramAiAssistant {
     const rateSel = document.getElementById("voice-rate-select");
 
     if (gasEl) gasEl.value = this.gasUrl;
-    if (modelHeadEl) modelHeadEl.value = this.model;
-    if (modelSetEl) modelSetEl.value = this.model;
+
+    const ensureSelectModel = (sel) => {
+      if (!sel) return;
+      Array.from(sel.options).forEach((opt) => {
+        if (opt.value.startsWith("gemini-2.0") || opt.value.startsWith("gemini-1.5")) {
+          opt.value = opt.value.includes("pro") ? "gemini-3.8-pro" : DEFAULT_MODEL;
+          opt.textContent = opt.value === "gemini-3.8-pro" ? "3.8 Pro" : "3.8 Flash";
+        }
+      });
+      const exists = Array.from(sel.options).some((opt) => opt.value === this.model);
+      if (!exists) {
+        const opt = document.createElement("option");
+        opt.value = this.model;
+        opt.textContent = this.model
+          .replace("gemini-", "")
+          .replace("-flash", " Flash")
+          .replace("-pro", " Pro");
+        sel.prepend(opt);
+      }
+      sel.value = this.model;
+    };
+
+    ensureSelectModel(modelHeadEl);
+    ensureSelectModel(modelSetEl);
+
     if (sysEl) sysEl.value = this.systemPrompt;
     if (voiceChk) voiceChk.checked = this.voiceEnabled;
     if (autoSendChk) autoSendChk.checked = this.voiceAutoSend;
@@ -706,10 +747,9 @@ class KaramAiAssistant {
     });
 
     document.getElementById("header-model-select")?.addEventListener("change", (e) => {
-      this.model = e.target.value;
+      this.model = resolveValidModel(e.target.value);
       localStorage.setItem(this.keys.model, this.model);
-      const setSel = document.getElementById("settings-model-select");
-      if (setSel) setSel.value = this.model;
+      this.syncSettingsToInputs();
     });
 
     document.getElementById("voice-toggle-btn")?.addEventListener("click", () => {
@@ -723,7 +763,7 @@ class KaramAiAssistant {
       const btn = document.getElementById("save-settings-btn");
       const enteredUrl = (document.getElementById("gas-url-input")?.value || "").trim();
       this.gasUrl = resolveValidGasUrl(enteredUrl);
-      this.model = document.getElementById("settings-model-select")?.value || "gemini-2.0-flash";
+      this.model = resolveValidModel(document.getElementById("settings-model-select")?.value);
       this.systemPrompt = (document.getElementById("system-prompt-input")?.value || "").trim();
       this.voiceEnabled = Boolean(document.getElementById("voice-enabled-chk")?.checked);
       this.voiceAutoSend = Boolean(document.getElementById("voice-autosend-chk")?.checked);
