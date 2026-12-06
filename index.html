@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Karam AI</title>
 
   <link rel="manifest" href="manifest.json">
@@ -22,7 +22,7 @@
 <body>
   <div class="app-container">
     <!-- خلفية إغلاق القائمة على الهاتف -->
-    <div id="sidebar-backdrop" class="sidebar-backdrop" onclick="document.getElementById('sidebar')?.classList.remove('open'); this.classList.remove('open');"></div>
+    <div id="sidebar-backdrop" class="sidebar-backdrop" onclick="document.getElementById('sidebar')?.classList.remove('open')"></div>
 
     <!-- القائمة الجانبية -->
     <aside class="sidebar" id="sidebar">
@@ -44,7 +44,8 @@
       </div>
 
       <div class="sidebar-footer">
-        <button id="open-settings-btn" class="sidebar-action-btn" type="button" style="display: none;">
+        <!-- زر التعديل/الإعدادات مخفي عن الجميع -->
+        <button id="open-settings-btn" class="sidebar-action-btn hidden-control" type="button" style="display: none !important;" aria-hidden="true">
           <i class="fa-solid fa-sliders"></i>
           <span>إعدادات النموذج والربط</span>
         </button>
@@ -80,8 +81,8 @@
             <span class="app-title">Karam AI</span>
             <div class="select-pill-wrap">
               <select id="header-model-select" class="model-pill-select" dir="ltr" title="النموذج النشط">
-                <option value="gemini-3.8-flash">3.8 Flash</option>
-                <option value="gemini-3.8-pro">3.8 Pro</option>
+                <option value="gemini-3-flash-preview">3 Flash</option>
+                <option value="gemini-3.1-pro-preview">3.1 Pro</option>
               </select>
               <i class="fa-solid fa-chevron-down select-chevron"></i>
             </div>
@@ -92,7 +93,8 @@
           <button id="voice-toggle-btn" class="icon-btn active-accent" type="button" title="النطق الصوتي">
             <i class="fa-solid fa-volume-high"></i>
           </button>
-          <button id="header-settings-btn" class="icon-btn" type="button" title="الإعدادات" style="display: none;">
+          <!-- زر الإعدادات العلوي مخفي عن الجميع -->
+          <button id="header-settings-btn" class="icon-btn hidden-control" type="button" title="الإعدادات" style="display: none !important;" aria-hidden="true">
             <i class="fa-solid fa-gear"></i>
           </button>
         </div>
@@ -178,8 +180,8 @@
     </main>
   </div>
 
-  <!-- نافذة الإعدادات -->
-  <div id="settings-modal" class="modal-overlay">
+  <!-- نافذة الإعدادات (مخفية عن المستخدمين) -->
+  <div id="settings-modal" class="modal-overlay" style="display: none !important;" aria-hidden="true">
     <div class="modal-card">
       <div class="modal-header">
         <h3><i class="fa-solid fa-sliders"></i> إعدادات النظام</h3>
@@ -189,16 +191,16 @@
       </div>
 
       <div class="modal-body">
-        <div class="form-group">
+        <div class="form-group" style="display: none !important;">
           <label for="gas-url-input">نقطة اتصال الخادم (Apps Script Web App)</label>
-          <input id="gas-url-input" type="url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec">
+          <input id="gas-url-input" type="url" dir="ltr" readonly>
         </div>
 
         <div class="form-group">
           <label for="settings-model-select">النموذج الافتراضي</label>
           <select id="settings-model-select" dir="ltr">
-            <option value="gemini-3.8-flash">gemini-3.8-flash</option>
-            <option value="gemini-3.8-pro">gemini-3.8-pro</option>
+            <option value="gemini-3-flash-preview">3 Flash</option>
+            <option value="gemini-3.1-pro-preview">3.1 Pro</option>
           </select>
         </div>
 
@@ -239,6 +241,7 @@
   </div>
 
   <script type="module" src="app.js"></script>
+  <script src="ai-profile.js"></script>
   <script src="ai-engine.js"></script>
 </body>
 </html>
