@@ -30,7 +30,7 @@ const LEGACY_GAS_URLS = [
   "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
 ];
 
-const DEFAULT_MODEL = "gemini-2.5-flash-lite";
+const DEFAULT_MODEL = "gemini-3.8-flash";
 
 function resolveValidGasUrl(candidateUrl) {
   const clean = (candidateUrl || "").trim();
@@ -42,13 +42,9 @@ function resolveValidGasUrl(candidateUrl) {
 
 function resolveValidModel(candidateModel) {
   const clean = (candidateModel || "").trim();
-  if (
-    !clean ||
-    clean.includes("3.8") ||
-    clean.startsWith("gemini-2.0") ||
-    clean.startsWith("gemini-1.5")
-  ) {
-    return clean.includes("pro") ? "gemini-2.5-pro" : DEFAULT_MODEL;
+  if (!clean) return DEFAULT_MODEL;
+  if (clean.startsWith("gemini-2.0") || clean.startsWith("gemini-1.5")) {
+    return clean.includes("pro") ? "gemini-3.8-pro" : DEFAULT_MODEL;
   }
   return clean;
 }
@@ -160,6 +156,7 @@ class KaramAiFirebaseManager {
     }
   }
 
+  // مزامنة إعدادات الذكاء الاصطناعي ورابط Apps Script من وثيقة المستخدم
   async syncUserSettings(user) {
     try {
       const userRef = doc(db, "users", user.uid);
@@ -236,6 +233,7 @@ class KaramAiFirebaseManager {
     }
   }
 
+  // حفظ المحادثة في Firestore
   async saveChatSession(session) {
     if (!this.currentUser || !session?.id) return false;
     try {
@@ -254,6 +252,7 @@ class KaramAiFirebaseManager {
     }
   }
 
+  // جلب سجل محادثات المستخدم من Firestore
   async loadChatSessions() {
     if (!this.currentUser) return [];
     try {
