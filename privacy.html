@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="سياسة الخصوصية وحماية البيانات لتطبيق Karam AI - منظومة GITI التقنية" />
+  <title>سياسة الخصوصية | Karam AI - GITI Tech</title>
+  <style>
+    :root {
+      --bg-main: #07090e;
+      --bg-card: #0f131c;
+      --bg-card-alt: #151b28;
+      --border-color: #1f293d;
+      --text-primary: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --accent: #38bdf8;
+      --accent-glow: rgba(56, 189, 248, 0.15);
+      --success: #10b981;
+      --danger: #ef4444;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Arabic", Tahoma, Arial, sans-serif;
+      background-color: var(--bg-main);
+      color: var(--text-primary);
+      line-height: 1.75;
+      padding: 20px 16px 60px;
+    }
+
+    .container {
+      max-width: 860px;
+      margin: 0 auto;
+    }
+
+    header {
+      background: linear-gradient(145deg, var(--bg-card), var(--bg-card-alt));
+      border: 1px solid var(--border-color);
+      border-radius: 16px;
+      padding: 28px 24px;
+      margin-bottom: 24px;
+      position: relative;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--accent-glow);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+
+    .lang-btn {
+      background: var(--bg-card-alt);
+      color: var(--text-primary);
+      border: 1px solid var(--border-color);
+      padding: 8px 16px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 0.9rem;
+      font-weight: 600;
+      transition: all 0.2s ease;
+    }
+
+    .lang-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    h1 {
+      font-size: 1.75rem;
+      font-weight: 800;
+      margin-bottom: 8px;
+      color: #ffffff;
+    }
+
+    .subtitle {
+      color: var(--text-secondary);
+      font-size: 0.95rem;
+    }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+      margin-top: 20px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border-color);
+      font-size: 0.88rem;
+    }
+
+    .meta-item span {
+      display: block;
+      color: var(--text-secondary);
+      font-size: 0.8rem;
+    }
+
+    .meta-item strong {
+      color: var(--text-primary);
+    }
+
+    section.card {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 14px;
+      padding: 24px;
+      margin-bottom: 18px;
+    }
+
+    h2 {
+      font-size: 1.22rem;
+      color: var(--accent);
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    p {
+      color: var(--text-secondary);
+      margin-bottom: 12px;
+      font-size: 0.96rem;
+    }
+
+    ul {
+      padding-inline-start: 22px;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+    }
+
+    li {
+      margin-bottom: 10px;
+      font-size: 0.95rem;
+    }
+
+    li strong {
+      color: var(--text-primary);
+    }
+
+    .perm-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 14px;
+      margin-top: 12px;
+    }
+
+    .perm-box {
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    .perm-box h3 {
+      font-size: 1rem;
+      color: #ffffff;
+      margin-bottom: 6px;
+    }
+
+    .perm-box p {
+      font-size: 0.88rem;
+      margin-bottom: 0;
+    }
+
+    .deletion-box {
+      background: linear-gradient(145deg, #111622, #18131a);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      border-radius: 14px;
+      padding: 24px;
+      margin-top: 24px;
+    }
+
+    .deletion-box h2 {
+      color: #f87171;
+    }
+
+    .form-group {
+      margin-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    input[type="text"],
+    input[type="email"] {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-main);
+      color: var(--text-primary);
+      font-size: 0.95rem;
+      outline: none;
+    }
+
+    input:focus {
+      border-color: var(--accent);
+    }
+
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    .btn-danger {
+      background: var(--danger);
+      color: #fff;
+      border: none;
+      padding: 11px 18px;
+      border-radius: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      font-size: 0.92rem;
+    }
+
+    .btn-secondary {
+      background: var(--bg-card-alt);
+      color: var(--text-primary);
+      border: 1px solid var(--border-color);
+      padding: 11px 18px;
+      border-radius: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.92rem;
+    }
+
+    .status-msg {
+      margin-top: 12px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      display: none;
+    }
+
+    .status-success {
+      display: block;
+      background: rgba(16, 185, 129, 0.15);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      color: #34d399;
+    }
+
+    footer {
+      text-align: center;
+      margin-top: 32px;
+      color: var(--text-secondary);
+      font-size: 0.85rem;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    [data-lang="en"] {
+      display: none;
+    }
+
+    body.en [data-lang="ar"] {
+      display: none;
+    }
+
+    body.en [data-lang="en"] {
+      display: block;
+    }
+
+    body.en span[data-lang="en"],
+    body.en strong[data-lang="en"] {
+      display: inline;
+    }
+
+    body:not(.en) span[data-lang="ar"],
+    body:not(.en) strong[data-lang="ar"] {
+      display: inline;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="top-bar">
+        <span class="badge">
+          <span data-lang="ar">منظومة GITI التقنية • امتثال Google Play</span>
+          <span data-lang="en">GITI Tech Ecosystem • Google Play Compliant</span>
+        </span>
+        <button class="lang-btn" id="toggleLang" onclick="switchLanguage()">English</button>
+      </div>
+
+      <h1 data-lang="ar">سياسة الخصوصية لتطبيق Karam AI</h1>
+      <h1 data-lang="en">Privacy Policy for Karam AI</h1>
+
+      <p class="subtitle" data-lang="ar">
+        توضح هذه الوثيقة كيفية جمع البيانات ومعالجتها وحمايتها في تطبيق ومنصة <strong>Karam AI</strong> التابعة لمنظومة <strong>GITI التقنية</strong>.
+      </p>
+      <p class="subtitle" data-lang="en">
+        This document explains how data is collected, processed, and protected within the <strong>Karam AI</strong> application and web platform, part of the <strong>GITI Tech</strong> ecosystem.
+      </p>
+
+      <div class="meta-grid">
+        <div class="meta-item">
+          <span data-lang="ar">اسم التطبيق</span>
+          <span data-lang="en">Application Name</span>
+          <strong>Karam AI</strong>
+        </div>
+        <div class="meta-item">
+          <span data-lang="ar">المطور</span>
+          <span data-lang="en">Developer</span>
+          <strong>karam.apk (GITI Tech)</strong>
+        </div>
+        <div class="meta-item">
+          <span data-lang="ar">البريد الرسمي للدعم</span>
+          <span data-lang="en">Support Email</span>
+          <strong><a href="mailto:eelkady188@gmail.com">eelkady188@gmail.com</a></strong>
+        </div>
+        <div class="meta-item">
+          <span data-lang="ar">آخر تحديث</span>
+          <span data-lang="en">Last Updated</span>
+          <strong data-lang="ar">ديسمبر 2026</strong>
+          <strong data-lang="en">December 2026</strong>
+        </div>
+      </div>
+    </header>
+
+    <!-- Section 1 -->
+    <section class="card">
+      <h2 data-lang="ar">1. نظرة عامة والالتزام بالخصوصية</h2>
+      <h2 data-lang="en">1. Overview & Privacy Commitment</h2>
+
+      <p data-lang="ar">
+        نحن في منظومة <strong>GITI التقنية</strong> نضع خصوصية المستخدم في مقدمة أولوياتنا. تم تصميم تطبيق <strong>Karam AI</strong> وفق معمارية تحترم سرية بياناتك؛ حيث تُحفظ تفضيلاتك وسجلاتك محلياً على جهازك أولاً، ولا يتم إرسال أي مدخلات إلا بناءً على تفاعلك المباشر للحصول على استجابات الذكاء الاصطناعي.
+      </p>
+      <p data-lang="en">
+        At <strong>GITI Tech</strong>, user privacy is our highest priority. <strong>Karam AI</strong> is engineered with a privacy-first architecture where your preferences and session logs are stored locally on your device first, and inputs are transmitted only upon your direct interaction to generate AI responses.
+      </p>
+    </section>
+
+    <!-- Section 2 -->
+    <section class="card">
+      <h2 data-lang="ar">2. البيانات التي نجمعها وكيفية استخدامها</h2>
+      <h2 data-lang="en">2. Data We Collect & How We Use It</h2>
+
+      <ul data-lang="ar">
+        <li><strong>مدخلات المحادثة (نصوص، صوت، صور):</strong> تُستخدم حصرياً لتوليد الردود الفورية عبر نماذج الذكاء الاصطناعي (Google Gemini API) وتنفيذ المهام التي تطلبها داخل التطبيق.</li>
+        <li><strong>بيانات المزامنة الاختيارية (Firebase):</strong> في حال تفعيل المزامنة السحابية، يتم ربط بيانات الجلسة بمعرّف مستخدم مشفّر (Firebase UID) لتمكينك من استعادة محادثاتك عبر أجهزتك.</li>
+        <li><strong>بيانات تقنية غير تعريفية:</strong> سجلات الأعطال والأداء الأساسية لتحسين استقرار التطبيق وسرعة الاستجابة، دون تتبع نشاطك خارج التطبيق.</li>
+        <li><strong>عدم البيع أو المشاركة الإعلانية:</strong> نلتزم التزاماً قاطعاً بعدم بيع أو تأجير أو مشاركة أي بيانات شخصية أو محادثات مع أي جهات تسويقية أو أطراف ثالثة.</li>
+      </ul>
+
+      <ul data-lang="en">
+        <li><strong>Conversation Inputs (Text, Audio, Images):</strong> Used strictly to generate real-time responses via AI models (Google Gemini API) and fulfill tasks you explicitly request.</li>
+        <li><strong>Optional Cloud Sync Data (Firebase):</strong> If cloud sync is enabled, session data is linked to an encrypted user identifier (Firebase UID) to restore conversations across your devices.</li>
+        <li><strong>Non-Identifiable Technical Data:</strong> Basic crash and performance diagnostics used solely to improve app stability without tracking you across other apps or websites.</li>
+        <li><strong>No Sale or Ad Sharing:</strong> We strictly do not sell, rent, or share any personal data or conversations with advertisers or third-party data brokers.</li>
+      </ul>
+    </section>
+
+    <!-- Section 3: Permissions -->
+    <section class="card">
+      <h2 data-lang="ar">3. أذونات الجهاز الحساسة (Permissions)</h2>
+      <h2 data-lang="en">3. Device Permissions Disclosure</h2>
+
+      <p data-lang="ar">يطلب تطبيق <strong>Karam AI</strong> الأذونات التالية فقط عند استخدام الميزة المرتبطة بها:</p>
+      <p data-lang="en"><strong>Karam AI</strong> requests the following permissions only when you actively use the corresponding feature:</p>
+
+      <div class="perm-grid">
+        <div class="perm-box">
+          <h3 data-lang="ar">🎙️ الميكروفون (RECORD_AUDIO)</h3>
+          <h3 data-lang="en">🎙️ Microphone (RECORD_AUDIO)</h3>
+          <p data-lang="ar">يُستخدم للتحدث الصوتي الحي وتحويل الصوت إلى نص (STT) أثناء المحادثة. لا يتم تسجيل أو تخزين أي بصمات صوتية في الخلفية.</p>
+          <p data-lang="en">Used for live voice conversation and Speech-to-Text (STT) input during active chats. No background audio is ever recorded or stored.</p>
+        </div>
+
+        <div class="perm-box">
+          <h3 data-lang="ar">📷 الكاميرا والوسائط (CAMERA)</h3>
+          <h3 data-lang="en">📷 Camera & Media (CAMERA)</h3>
+          <p data-lang="ar">يُستخدم لالتقاط الصور أو مشاركة المشاهد الحية والملفات التي تختارها طوعاً لتحليلها عبر الرؤية الذكية.</p>
+          <p data-lang="en">Used to capture photos or share live visual scenes and user-selected files strictly when you trigger AI visual analysis.</p>
+        </div>
+
+        <div class="perm-box">
+          <h3 data-lang="ar">🌐 الإنترنت والتخزين المحلي</h3>
+          <h3 data-lang="en">🌐 Internet & Local Storage</h3>
+          <p data-lang="ar">للاتصال الآمن بخوادم الذكاء الاصطناعي وحفظ سجل المحادثات محلياً على جهازك لسرعة الوصول.</p>
+          <p data-lang="en">Required for secure communication with AI endpoints and caching conversation history locally on your device.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Security -->
+    <section class="card">
+      <h2 data-lang="ar">4. أمن المعلومات والتشفير</h2>
+      <h2 data-lang="en">4. Data Security & Encryption</h2>
+
+      <p data-lang="ar">
+        تُشفّر جميع الاتصالات بين التطبيق والخوادم السحابية باستخدام بروتوكول <strong>HTTPS / TLS</strong> الحديث، كما تُطبّق معايير تشفير <strong>AES-GCM 256-bit</strong> لحماية البيانات الحساسة ومفاتيح الجلسات من أي وصول غير مصرح به.
+      </p>
+      <p data-lang="en">
+        All communications between the app and cloud endpoints are encrypted in transit via modern <strong>HTTPS / TLS</strong> protocols, alongside <strong>AES-GCM 256-bit</strong> encryption standards to safeguard sensitive session data against unauthorized access.
+      </p>
+    </section>
+
+    <!-- Section 5: Children Privacy -->
+    <section class="card">
+      <h2 data-lang="ar">5. خصوصية الأطفال</h2>
+      <h2 data-lang="en">5. Children's Privacy</h2>
+
+      <p data-lang="ar">
+        هذا التطبيق غير موجّه للأطفال دون سن 13 عاماً، ولا نقوم عن قصد بجمع أي بيانات شخصية من الأطفال. في حال علمنا بوجود بيانات تخص قاصراً دون موافقة ولي الأمر، سنقوم بحذفها فوراً.
+      </p>
+      <p data-lang="en">
+        This application is not directed to children under the age of 13, and we do not knowingly collect personal information from children. If we become aware of such data, we will delete it immediately.
+      </p>
+    </section>
+
+    <!-- Section 6: Data Deletion Portal (Google Play Mandatory) -->
+    <section class="deletion-box" id="data-deletion">
+      <h2 data-lang="ar">6. بوابة التحكم وحذف البيانات نهائياً</h2>
+      <h2 data-lang="en">6. Data Control & Permanent Deletion Portal</h2>
+
+      <p data-lang="ar">
+        وفقاً لسياسات <strong>Google Play</strong> وقوانين حماية البيانات، يحق لك مسح بياناتك المحلية فوراً أو طلب الحذف الكامل والنهائي لأي بيانات سحابية مرتبطة بحسابك خلال <strong>48 ساعة</strong>.
+      </p>
+      <p data-lang="en">
+        In compliance with <strong>Google Play</strong> policies and data protection regulations, you may clear your local device data immediately or request full, permanent deletion of any cloud-synced data within <strong>48 hours</strong>.
+      </p>
+
+      <div class="form-group">
+        <input type="email" id="userEmail" placeholder="أدخل بريدك الإلكتروني أو معرّف المستخدم / Enter your email or User ID" />
+        <div class="btn-group">
+          <button class="btn-danger" onclick="clearLocalData()">
+            <span data-lang="ar">مسح البيانات المحلية على هذا الجهاز فوراً</span>
+            <span data-lang="en">Clear Local Data on This Device Now</span>
+          </button>
+          <button class="btn-secondary" onclick="sendDeletionEmail()">
+            <span data-lang="ar">إرسال طلب حذف البيانات السحابية رسمياً</span>
+            <span data-lang="en">Submit Official Cloud Data Deletion Request</span>
+          </button>
+        </div>
+        <div id="statusMsg" class="status-msg"></div>
+      </div>
+    </section>
+
+    <footer>
+      <p data-lang="ar">
+        جميع الحقوق محفوظة © 2026 <strong>Karam AI</strong> — <strong>منظومة GITI التقنية (karam.apk)</strong><br />
+        للاستفسارات القانونية أو الدعم الفني: <a href="mailto:eelkady188@gmail.com">eelkady188@gmail.com</a>
+      </p>
+      <p data-lang="en">
+        All Rights Reserved © 2026 <strong>Karam AI</strong> — <strong>GITI Tech Ecosystem (karam.apk)</strong><br />
+        For legal inquiries or technical support: <a href="mailto:eelkady188@gmail.com">eelkady188@gmail.com</a>
+      </p>
+    </footer>
+  </div>
+
+  <script>
+    function switchLanguage() {
+      const body = document.body;
+      const btn = document.getElementById("toggleLang");
+      const isEn = body.classList.toggle("en");
+      document.documentElement.lang = isEn ? "en" : "ar";
+      document.documentElement.dir = isEn ? "ltr" : "rtl";
+      btn.textContent = isEn ? "العربية" : "English";
+    }
+
+    function clearLocalData() {
+      try {
+        localStorage.clear();
+        sessionStorage.clear();
+      } catch (e) {}
+      const isEn = document.body.classList.contains("en");
+      const msg = document.getElementById("statusMsg");
+      msg.className = "status-msg status-success";
+      msg.textContent = isEn
+        ? "All local session data and cached preferences on this browser/device have been cleared."
+        : "تم مسح جميع بيانات الجلسات المحلية والتفضيلات المخزنة على هذا المتصفح/الجهاز بنجاح.";
+    }
+
+    function sendDeletionEmail() {
+      const isEn = document.body.classList.contains("en");
+      const emailInput = document.getElementById("userEmail").value.trim();
+      const userIdentifier = emailInput || (isEn ? "Not specified" : "غير محدد");
+      const subject = encodeURIComponent("Data Deletion Request - Karam AI (GITI Tech)");
+      const body = encodeURIComponent(
+        isEn
+          ? `Hello Karam AI Support,\n\nPlease permanently delete all cloud data and records associated with my account/ID: ${userIdentifier}.\n\nThank you.`
+          : `مرحباً فريق دعم Karam AI،\n\nأرجو حذف جميع البيانات السحابية والسجلات المرتبطة بحسابي/معرّفي التالي نهائياً: ${userIdentifier}.\n\nشكراً لكم.`
+      );
+      window.location.href = `mailto:eelkady188@gmail.com?subject=${subject}&body=${body}`;
+    }
+  </script>
+</body>
+</html>
