@@ -1,0 +1,242 @@
+/* ai-style.css - تنسيقات نظام Karam AI */
+#ai-prediction-banner {
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s;
+}
+
+#ai-prediction-banner:hover {
+  border-color: #38bdf8 !important;
+  background: rgba(56, 189, 248, 0.14) !important;
+}
+
+.karam-ai-panel {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(4px);
+  z-index: 120;
+  display: none;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.karam-ai-panel.open {
+  display: flex;
+}
+
+.karam-ai-container {
+  width: 100%;
+  max-width: 680px;
+  height: 86dvh;
+  background: #16171a;
+  border: 1px solid #334155;
+  border-radius: 22px 22px 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 -10px 35px rgba(0, 0, 0, 0.6);
+}
+
+.karam-ai-header {
+  padding: 12px 16px;
+  background: #1e2025;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.karam-ai-header-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 0.98rem;
+  color: #f8fafc;
+}
+
+.karam-ai-conn-badge {
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  font-weight: 600;
+}
+
+.karam-ai-conn-badge.connected {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+}
+
+.karam-ai-header-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.karam-ai-settings-box {
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: #0f172a;
+  border-bottom: 1px solid #1e293b;
+}
+
+.karam-ai-settings-box.open {
+  display: flex;
+}
+
+.karam-ai-settings-box label {
+  font-size: 0.78rem;
+  color: #94a3b8;
+}
+
+.karam-ai-settings-box input,
+.karam-ai-settings-box select,
+.karam-ai-settings-box textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: #1e293b;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  font-size: 0.85rem;
+  outline: none;
+}
+
+.karam-ai-save-btn {
+  padding: 10px;
+  border-radius: 10px;
+  border: none;
+  background: #38bdf8;
+  color: #082f49;
+  font-weight: 700;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.karam-ai-quick-bar {
+  display: flex;
+  gap: 6px;
+  padding: 8px 12px;
+  overflow-x: auto;
+  background: #131417;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+
+.karam-ai-quick-btn {
+  white-space: nowrap;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: #1e293b;
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.karam-ai-chat-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ai-msg {
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-width: 90%;
+}
+
+.ai-msg.user {
+  align-self: flex-start;
+  background: #0284c7;
+  color: #ffffff;
+  border-bottom-right-radius: 4px;
+}
+
+.ai-msg.model {
+  align-self: flex-end;
+  background: #23262d;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-bottom-left-radius: 4px;
+}
+
+.ai-msg.system {
+  align-self: center;
+  background: rgba(56, 189, 248, 0.1);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+.ai-msg.error {
+  align-self: center;
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  font-size: 0.82rem;
+}
+
+.karam-ai-footer {
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  background: #1e2025;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.karam-ai-footer input {
+  flex: 1;
+  padding: 11px 14px;
+  border-radius: 999px;
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  font-size: 0.9rem;
+  outline: none;
+}
+
+.karam-ai-action-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid #334155;
+  background: #0f172a;
+  color: #38bdf8;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.karam-ai-send-btn {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: none;
+  background: #38bdf8;
+  color: #082f49;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
