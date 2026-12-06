@@ -1,9 +1,10 @@
-const CACHE_NAME = "karam-ai-v13";
+const CACHE_NAME = "karam-ai-v14";
 const ASSETS = [
   "./",
   "./index.html",
   "./style.css",
   "./app.js",
+  "./ai-profile.js",
   "./ai-engine.js",
   "./manifest.json",
   "./logo.png",
