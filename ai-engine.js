@@ -9,7 +9,7 @@ const LEGACY_GAS_URLS = [
   "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
 ];
 
-const DEFAULT_MODEL = "gemini-3.8-flash";
+const DEFAULT_MODEL = "gemini-3-flash-preview";
 
 function resolveValidGasUrl(candidateUrl) {
   const clean = (candidateUrl || "").trim();
@@ -21,9 +21,16 @@ function resolveValidGasUrl(candidateUrl) {
 
 function resolveValidModel(candidateModel) {
   const clean = (candidateModel || "").trim();
-  if (!clean) return DEFAULT_MODEL;
-  if (clean.startsWith("gemini-2.0") || clean.startsWith("gemini-1.5")) {
-    return clean.includes("pro") ? "gemini-3.8-pro" : DEFAULT_MODEL;
+  if (
+    !clean ||
+    clean === "gemini-3.8-flash" ||
+    clean.startsWith("gemini-2.0") ||
+    clean.startsWith("gemini-1.5")
+  ) {
+    return clean.includes("pro") ? "gemini-3.1-pro-preview" : DEFAULT_MODEL;
+  }
+  if (clean === "gemini-3.8-pro") {
+    return "gemini-3.1-pro-preview";
   }
   return clean;
 }
@@ -250,8 +257,8 @@ class KaramAiAssistant {
       currentParts.push({ text: displayUserText });
     }
 
-    // بناء سجل المحادثة للإرسال
-    const apiContents = session.messages.slice(-10).map((m) => ({
+    // بناء سجل المحادثة للإرسال (آخر 6 رسائل لتسريع الاستجابة)
+    const apiContents = session.messages.slice(-6).map((m) => ({
       role: m.role,
       parts: [{ text: m.text }]
     }));
@@ -268,11 +275,17 @@ class KaramAiAssistant {
 
     const typingNode = this.renderTypingIndicator();
 
+    // مهلة 25 ثانية لمنع التعليق اللانهائي على النقاط الثلاث
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
+
     try {
       const activeModel = resolveValidModel(this.model);
       const response = await fetch(this.gasUrl, {
         method: "POST",
         redirect: "follow",
+        cache: "no-store",
+        signal: controller.signal,
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({
           model: activeModel,
@@ -283,8 +296,16 @@ class KaramAiAssistant {
         })
       });
 
-      const data = await response.json();
+      clearTimeout(timeoutId);
+      const rawResponseText = await response.text();
       typingNode?.remove();
+
+      let data;
+      try {
+        data = JSON.parse(rawResponseText);
+      } catch (_) {
+        throw new Error("استجابة غير صالحة من الخادم، تأكد من صلاحيات النشر.");
+      }
 
       if (!response.ok || data.error) {
         const errMsg =
@@ -311,8 +332,13 @@ class KaramAiAssistant {
         window.KaramFirebase.saveChatSession(session).catch(() => {});
       }
     } catch (err) {
+      clearTimeout(timeoutId);
       typingNode?.remove();
-      this.renderErrorBubble(`تعذر الحصول على رد: ${err.message}`);
+      const reason =
+        err.name === "AbortError"
+          ? "انتهت مهلة الاتصال (25 ثانية)، تأكد من سرعة الإنترنت وأعد المحاولة."
+          : err.message;
+      this.renderErrorBubble(`تعذر الحصول على رد: ${reason}`);
     } finally {
       this.isBusy = false;
       this.setBusyState(false);
@@ -679,9 +705,15 @@ class KaramAiAssistant {
     const ensureSelectModel = (sel) => {
       if (!sel) return;
       Array.from(sel.options).forEach((opt) => {
-        if (opt.value.startsWith("gemini-2.0") || opt.value.startsWith("gemini-1.5")) {
-          opt.value = opt.value.includes("pro") ? "gemini-3.8-pro" : DEFAULT_MODEL;
-          opt.textContent = opt.value === "gemini-3.8-pro" ? "3.8 Pro" : "3.8 Flash";
+        if (
+          opt.value === "gemini-3.8-flash" ||
+          opt.value === "gemini-3.8-pro" ||
+          opt.value.startsWith("gemini-2.0") ||
+          opt.value.startsWith("gemini-1.5")
+        ) {
+          const isPro = opt.value.includes("pro");
+          opt.value = isPro ? "gemini-3.1-pro-preview" : DEFAULT_MODEL;
+          opt.textContent = isPro ? "3.1 Pro" : "3 Flash";
         }
       });
       const exists = Array.from(sel.options).some((opt) => opt.value === this.model);
@@ -690,6 +722,7 @@ class KaramAiAssistant {
         opt.value = this.model;
         opt.textContent = this.model
           .replace("gemini-", "")
+          .replace("-preview", "")
           .replace("-flash", " Flash")
           .replace("-pro", " Pro");
         sel.prepend(opt);
