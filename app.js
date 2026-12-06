@@ -98,7 +98,6 @@ class KaramAiFirebaseManager {
           localStorage.setItem("karam_ai_selected_model", DEFAULT_MODEL);
         }
 
-        // تحديث الواجهة فوراً بصلاحية الحساب قبل انتظار المزامنة السحابية
         window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
           detail: { loggedIn: true, uid: user.uid, email: user.email || "", isOwner: owner, chats: [] }
         }));
@@ -220,7 +219,6 @@ class KaramAiFirebaseManager {
     }
   }
 
-  // مزامنة إعدادات الذكاء الاصطناعي ورابط Apps Script من وثيقة المستخدم
   async syncUserSettings(user) {
     try {
       const owner = isOwnerEmail(user?.email);
@@ -299,7 +297,28 @@ class KaramAiFirebaseManager {
     }
   }
 
-  // حفظ المحادثة في Firestore
+  sanitizeMessagesForCloud(messages = []) {
+    let imageCounter = 0;
+    return [...messages].reverse().map((m) => {
+      if (m.imageUrl) {
+        imageCounter++;
+        if (imageCounter > 5) {
+          return {
+            role: m.role,
+            text: m.text,
+            attachmentName: m.attachmentName || ""
+          };
+        }
+      }
+      return {
+        role: m.role,
+        text: m.text,
+        attachmentName: m.attachmentName || "",
+        imageUrl: m.imageUrl || ""
+      };
+    }).reverse();
+  }
+
   async saveChatSession(session) {
     if (!this.currentUser || !session?.id) return false;
     try {
@@ -307,7 +326,7 @@ class KaramAiFirebaseManager {
         id: session.id,
         userId: this.currentUser.uid,
         title: session.title || "محادثة جديدة",
-        messages: session.messages || [],
+        messages: this.sanitizeMessagesForCloud(session.messages || []),
         updatedAtLocal: session.updatedAtLocal || new Date().toISOString(),
         updatedAt: serverTimestamp()
       }, { merge: true });
@@ -318,7 +337,6 @@ class KaramAiFirebaseManager {
     }
   }
 
-  // جلب سجل محادثات المستخدم من Firestore
   async loadChatSessions() {
     if (!this.currentUser) return [];
     try {
