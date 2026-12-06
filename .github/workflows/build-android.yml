@@ -44,11 +44,11 @@ jobs:
           cp -r *.html *.js *.css manifest.json *.png *.svg *.ico *.webp .well-known assets icons www/ 2>/dev/null || true
           rm -f www/package.json www/package-lock.json www/capacitor.config.json www/google-services.json
 
-          # حقن جسر الصوت الكامل في <head> لربط الردود المكتوبة وزر استماع بمحرك الأندرويد
+          # حقن جسر الصوت والتعرف الصوتي الكامل في <head> لربط التطبيق بمحركات الأندرويد الأصلية
           node -e '
             const fs = require("fs");
             const path = require("path");
-            const ttsBridge = `<script>
+            const nativeMediaBridge = `<script>
             (function() {
               var lastSpeakTime = 0;
               var lastSpokenHash = "";
@@ -186,6 +186,108 @@ jobs:
               }
               wrapDirectPlugin();
 
+              // جسر التعرف الصوتي الأصلي (SpeechRecognition -> NativeSTT)
+              var activeRecognizer = null;
+              var sttListenersBound = false;
+
+              function bindNativeSttListeners() {
+                if (sttListenersBound) return;
+                var nativeSTT = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeSTT;
+                if (!nativeSTT || typeof nativeSTT.addListener !== "function") {
+                  setTimeout(bindNativeSttListeners, 300);
+                  return;
+                }
+                sttListenersBound = true;
+
+                nativeSTT.addListener("sttStart", function() {
+                  if (activeRecognizer && typeof activeRecognizer.onstart === "function") {
+                    try { activeRecognizer.onstart(); } catch (e) {}
+                  }
+                });
+
+                nativeSTT.addListener("sttPartial", function(data) {
+                  if (activeRecognizer && typeof activeRecognizer.onresult === "function" && data && data.text) {
+                    var item = [{ transcript: data.text, confidence: 0.85 }];
+                    item.isFinal = false;
+                    try {
+                      activeRecognizer.onresult({ resultIndex: 0, results: [item] });
+                    } catch (e) {}
+                  }
+                });
+
+                nativeSTT.addListener("sttResult", function(data) {
+                  if (activeRecognizer && typeof activeRecognizer.onresult === "function" && data && data.text) {
+                    var item = [{ transcript: data.text, confidence: 0.95 }];
+                    item.isFinal = true;
+                    try {
+                      activeRecognizer.onresult({ resultIndex: 0, results: [item] });
+                    } catch (e) {}
+                  }
+                });
+
+                nativeSTT.addListener("sttError", function(data) {
+                  if (activeRecognizer && typeof activeRecognizer.onerror === "function") {
+                    try {
+                      activeRecognizer.onerror({ error: (data && data.error) ? data.error : "no-speech" });
+                    } catch (e) {}
+                  }
+                });
+
+                nativeSTT.addListener("sttEnd", function() {
+                  var rec = activeRecognizer;
+                  activeRecognizer = null;
+                  if (rec && typeof rec.onend === "function") {
+                    try { rec.onend(); } catch (e) {}
+                  }
+                });
+              }
+              bindNativeSttListeners();
+
+              function NativeSpeechRecognition() {
+                this.lang = "ar-EG";
+                this.continuous = false;
+                this.interimResults = true;
+                this.onstart = null;
+                this.onresult = null;
+                this.onerror = null;
+                this.onend = null;
+              }
+
+              NativeSpeechRecognition.prototype.start = function() {
+                var self = this;
+                activeRecognizer = self;
+                bindNativeSttListeners();
+                function tryStart(attempt) {
+                  var nativeSTT = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeSTT;
+                  if (nativeSTT) {
+                    nativeSTT.start({ lang: self.lang || "ar-EG" }).catch(function() {
+                      if (typeof self.onerror === "function") self.onerror({ error: "not-allowed" });
+                      if (typeof self.onend === "function") self.onend();
+                    });
+                  } else if (attempt < 20) {
+                    setTimeout(function() { tryStart(attempt + 1); }, 150);
+                  }
+                }
+                tryStart(0);
+              };
+
+              NativeSpeechRecognition.prototype.stop = function() {
+                var nativeSTT = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeSTT;
+                if (nativeSTT) {
+                  nativeSTT.stop().catch(function() {});
+                }
+              };
+
+              NativeSpeechRecognition.prototype.abort = function() {
+                var nativeSTT = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeSTT;
+                if (nativeSTT) {
+                  nativeSTT.cancel().catch(function() {});
+                }
+              };
+
+              window.SpeechRecognition = NativeSpeechRecognition;
+              window.webkitSpeechRecognition = NativeSpeechRecognition;
+
               function extractMessageText(listenBtn) {
                 var container = listenBtn.parentElement;
                 for (var i = 0; i < 4 && container; i++) {
@@ -258,9 +360,9 @@ jobs:
               const filePath = path.join("www", file);
               let html = fs.readFileSync(filePath, "utf8");
               if (html.includes("<head>")) {
-                html = html.replace("<head>", "<head>\n" + ttsBridge);
+                html = html.replace("<head>", "<head>\n" + nativeMediaBridge);
               } else {
-                html = ttsBridge + "\n" + html;
+                html = nativeMediaBridge + "\n" + html;
               }
               fs.writeFileSync(filePath, html, "utf8");
             }
@@ -308,7 +410,7 @@ jobs:
           }
           EOF
 
-      - name: 2. Configure Android Project (SDK 36), Permissions & Native TTS
+      - name: 2. Configure Android Project (SDK 36), Permissions, Native TTS & Native STT
         run: |
           export CI=true
 
@@ -390,38 +492,101 @@ jobs:
           }
           EOF
 
-          # كتابة MainActivity.java مع محرك النطق الصوتي المدمج وتقسيم النصوص الطويلة
+          # كتابة MainActivity.java مع محرك النطق الصوتي المدمج، والتعرف الصوتي، وأذونات الكاميرا الحية
           rm -rf android/app/src/main/java/io/github/karamegy/Karam
           JAVA_DIR="android/app/src/main/java/io/github/karamegy/ai"
           mkdir -p "$JAVA_DIR"
           cat << 'EOF' > "$JAVA_DIR/MainActivity.java"
           package io.github.karamegy.ai;
 
+          import android.Manifest;
           import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
           import android.media.AudioAttributes;
           import android.media.AudioManager;
           import android.os.Bundle;
+          import android.speech.RecognitionListener;
+          import android.speech.RecognizerIntent;
+          import android.speech.SpeechRecognizer;
           import android.speech.tts.TextToSpeech;
           import android.speech.tts.UtteranceProgressListener;
+          import android.webkit.PermissionRequest;
           import android.webkit.WebSettings;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
           import com.getcapacitor.BridgeActivity;
+          import com.getcapacitor.BridgeWebChromeClient;
           import com.getcapacitor.JSObject;
+          import com.getcapacitor.PermissionState;
           import com.getcapacitor.Plugin;
           import com.getcapacitor.PluginCall;
           import com.getcapacitor.PluginMethod;
           import com.getcapacitor.annotation.CapacitorPlugin;
+          import com.getcapacitor.annotation.Permission;
+          import com.getcapacitor.annotation.PermissionCallback;
           import java.util.ArrayList;
           import java.util.List;
           import java.util.Locale;
 
           public class MainActivity extends BridgeActivity {
+              private PermissionRequest pendingWebPermissionRequest = null;
+
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   registerPlugin(NativeTTSPlugin.class);
+                  registerPlugin(NativeSTTPlugin.class);
                   super.onCreate(savedInstanceState);
+
                   if (this.bridge != null && this.bridge.getWebView() != null) {
                       WebSettings settings = this.bridge.getWebView().getSettings();
                       settings.setMediaPlaybackRequiresUserGesture(false);
+
+                      this.bridge.getWebView().setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
+                          @Override
+                          public void onPermissionRequest(final PermissionRequest request) {
+                              runOnUiThread(() -> {
+                                  List<String> needed = new ArrayList<>();
+                                  for (String res : request.getResources()) {
+                                      if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res) &&
+                                          ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                                          needed.add(Manifest.permission.CAMERA);
+                                      }
+                                      if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res) &&
+                                          ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                          needed.add(Manifest.permission.RECORD_AUDIO);
+                                      }
+                                  }
+                                  if (needed.isEmpty()) {
+                                      request.grant(request.getResources());
+                                  } else {
+                                      pendingWebPermissionRequest = request;
+                                      ActivityCompat.requestPermissions(MainActivity.this, needed.toArray(new String[0]), 2026);
+                                  }
+                              });
+                          }
+                      });
+                  }
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+                  if (requestCode == 2026 && pendingWebPermissionRequest != null) {
+                      PermissionRequest req = pendingWebPermissionRequest;
+                      pendingWebPermissionRequest = null;
+                      boolean allGranted = grantResults.length > 0;
+                      for (int res : grantResults) {
+                          if (res != PackageManager.PERMISSION_GRANTED) {
+                              allGranted = false;
+                              break;
+                          }
+                      }
+                      if (allGranted) {
+                          req.grant(req.getResources());
+                      } else {
+                          req.deny();
+                      }
                   }
               }
 
@@ -612,35 +777,203 @@ jobs:
                       super.handleOnDestroy();
                   }
               }
+
+              @CapacitorPlugin(
+                  name = "NativeSTT",
+                  permissions = {
+                      @Permission(
+                          alias = "microphone",
+                          strings = { Manifest.permission.RECORD_AUDIO }
+                      )
+                  }
+              )
+              public static class NativeSTTPlugin extends Plugin {
+                  private SpeechRecognizer speechRecognizer;
+
+                  @PluginMethod
+                  public void start(PluginCall call) {
+                      if (getPermissionState("microphone") != PermissionState.GRANTED) {
+                          requestPermissionForAlias("microphone", call, "micPermsCallback");
+                          return;
+                      }
+                      startListeningInternal(call);
+                  }
+
+                  @PermissionCallback
+                  private void micPermsCallback(PluginCall call) {
+                      if (getPermissionState("microphone") == PermissionState.GRANTED) {
+                          startListeningInternal(call);
+                      } else {
+                          JSObject err = new JSObject();
+                          err.put("error", "not-allowed");
+                          notifyListeners("sttError", err);
+                          notifyListeners("sttEnd", new JSObject());
+                          call.reject("Microphone permission denied");
+                      }
+                  }
+
+                  private void startListeningInternal(PluginCall call) {
+                      final String lang = call.getString("lang", "ar-EG");
+                      getActivity().runOnUiThread(() -> {
+                          try {
+                              if (speechRecognizer != null) {
+                                  try { speechRecognizer.destroy(); } catch (Exception ignored) {}
+                                  speechRecognizer = null;
+                              }
+
+                              speechRecognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
+                              speechRecognizer.setRecognitionListener(new RecognitionListener() {
+                                  @Override
+                                  public void onReadyForSpeech(Bundle params) {
+                                      notifyListeners("sttStart", new JSObject());
+                                  }
+
+                                  @Override
+                                  public void onBeginningOfSpeech() {}
+
+                                  @Override
+                                  public void onRmsChanged(float rmsdB) {}
+
+                                  @Override
+                                  public void onBufferReceived(byte[] buffer) {}
+
+                                  @Override
+                                  public void onEndOfSpeech() {}
+
+                                  @Override
+                                  public void onError(int error) {
+                                      String errName = "no-speech";
+                                      if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                                          errName = "not-allowed";
+                                      } else if (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) {
+                                          errName = "network";
+                                      } else if (error == SpeechRecognizer.ERROR_CLIENT) {
+                                          errName = "aborted";
+                                      }
+                                      JSObject errObj = new JSObject();
+                                      errObj.put("error", errName);
+                                      notifyListeners("sttError", errObj);
+                                      notifyListeners("sttEnd", new JSObject());
+                                  }
+
+                                  @Override
+                                  public void onResults(Bundle results) {
+                                      ArrayList<String> matches = results != null
+                                          ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                          : null;
+                                      if (matches != null && !matches.isEmpty()) {
+                                          JSObject resObj = new JSObject();
+                                          resObj.put("text", matches.get(0));
+                                          notifyListeners("sttResult", resObj);
+                                      }
+                                      notifyListeners("sttEnd", new JSObject());
+                                  }
+
+                                  @Override
+                                  public void onPartialResults(Bundle partialResults) {
+                                      ArrayList<String> partial = partialResults != null
+                                          ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                          : null;
+                                      if (partial != null && !partial.isEmpty()) {
+                                          JSObject partObj = new JSObject();
+                                          partObj.put("text", partial.get(0));
+                                          notifyListeners("sttPartial", partObj);
+                                      }
+                                  }
+
+                                  @Override
+                                  public void onEvent(int eventType, Bundle params) {}
+                              });
+
+                              Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                              intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                              intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
+                              intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang);
+                              intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+                              intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+
+                              speechRecognizer.startListening(intent);
+                              call.resolve();
+                          } catch (Exception e) {
+                              JSObject errObj = new JSObject();
+                              errObj.put("error", "audio-capture");
+                              notifyListeners("sttError", errObj);
+                              notifyListeners("sttEnd", new JSObject());
+                              call.reject(e.getMessage());
+                          }
+                      });
+                  }
+
+                  @PluginMethod
+                  public void stop(PluginCall call) {
+                      getActivity().runOnUiThread(() -> {
+                          if (speechRecognizer != null) {
+                              try { speechRecognizer.stopListening(); } catch (Exception ignored) {}
+                          }
+                          call.resolve();
+                      });
+                  }
+
+                  @PluginMethod
+                  public void cancel(PluginCall call) {
+                      getActivity().runOnUiThread(() -> {
+                          if (speechRecognizer != null) {
+                              try { speechRecognizer.cancel(); } catch (Exception ignored) {}
+                          }
+                          notifyListeners("sttEnd", new JSObject());
+                          call.resolve();
+                      });
+                  }
+
+                  @Override
+                  protected void handleOnDestroy() {
+                      if (speechRecognizer != null) {
+                          try { speechRecognizer.destroy(); } catch (Exception ignored) {}
+                          speechRecognizer = null;
+                      }
+                      super.handleOnDestroy();
+                  }
+              }
           }
           EOF
 
-          # حماية NativeTTSPlugin من الحذف في نسخة Release
+          # حماية NativeTTSPlugin و NativeSTTPlugin من الحذف في نسخة Release
           echo "-keep class io.github.karamegy.ai.** { *; }" >> android/app/proguard-rules.pro
 
-          # إضافة الصلاحيات وتصريح محرك الصوت TTS_SERVICE في AndroidManifest.xml
+          # إضافة الصلاحيات وتصاريح محرك الصوت والتعرف الصوتي في AndroidManifest.xml
           node -e '
             const fs = require("fs");
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let xml = fs.readFileSync(manifestPath, "utf8");
             xml = xml.replace(/(<manifest\b[^>]*?)\s+package="[^"]*"/g, "$1");
+
             const perms = [
-              "android.permission.RECORD_AUDIO",
-              "android.permission.MODIFY_AUDIO_SETTINGS",
-              "android.permission.CAMERA",
-              "android.permission.READ_MEDIA_IMAGES"
+              `<uses-permission android:name="android.permission.RECORD_AUDIO" />`,
+              `<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />`,
+              `<uses-permission android:name="android.permission.CAMERA" />`,
+              `<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />`,
+              `<uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />`,
+              `<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />`,
+              `<uses-feature android:name="android.hardware.camera" android:required="false" />`,
+              `<uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />`
             ];
+
             const tags = perms
-              .filter((p) => !xml.includes(p))
-              .map((p) => `    <uses-permission android:name="${p}" />`)
-              .join("\n");
+              .filter((tag) => {
+                const match = tag.match(/android:name="([^"]+)"/);
+                return match && !xml.includes(match[1]);
+              })
+              .join("\n    ");
+
             if (tags) {
-              xml = xml.replace("<application", `${tags}\n\n    <application`);
+              xml = xml.replace("<application", `    ${tags}\n\n    <application`);
             }
+
             if (!xml.includes("com.google.android.tts")) {
-              const ttsQuery = `    <queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n        <package android:name="com.google.android.tts" />\n    </queries>\n\n`;
-              xml = xml.replace("<application", `${ttsQuery}    <application`);
+              const serviceQueries = `    <queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n        <intent>\n            <action android:name="android.speech.RecognitionService" />\n        </intent>\n        <package android:name="com.google.android.tts" />\n    </queries>\n\n`;
+              xml = xml.replace("<application", `${serviceQueries}    <application`);
             }
+
             fs.writeFileSync(manifestPath, xml, "utf8");
           '
 
