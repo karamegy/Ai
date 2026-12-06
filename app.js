@@ -23,6 +23,9 @@ import {
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
+const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec";
+const PREVIOUS_GAS_URL = "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec";
+
 const firebaseConfig = {
   apiKey: "AIzaSyDemCQ7uW5tdT61rgeNm00cDf0EnufxAoc",
   authDomain: "karam-b32b3.firebaseapp.com",
@@ -150,23 +153,43 @@ class KaramAiFirebaseManager {
 
       const cloudAi = this.userProfileData?.aiSettings;
       if (cloudAi) {
-        if (cloudAi.gasUrl) localStorage.setItem("karam_ai_gas_endpoint", cloudAi.gasUrl);
-        if (cloudAi.model) localStorage.setItem("karam_ai_selected_model", cloudAi.model);
-        if (typeof cloudAi.systemPrompt === "string") {
-          localStorage.setItem("karam_ai_system_prompt", cloudAi.systemPrompt);
+        const validGasUrl =
+          cloudAi.gasUrl &&
+          cloudAi.gasUrl.includes("/exec") &&
+          cloudAi.gasUrl !== PREVIOUS_GAS_URL
+            ? cloudAi.gasUrl.trim()
+            : DEFAULT_GAS_URL;
+
+        const normalizedAi = { ...cloudAi, gasUrl: validGasUrl };
+
+        localStorage.setItem("karam_ai_gas_endpoint", validGasUrl);
+        if (normalizedAi.model) {
+          localStorage.setItem("karam_ai_selected_model", normalizedAi.model);
         }
+        if (typeof normalizedAi.systemPrompt === "string") {
+          localStorage.setItem("karam_ai_system_prompt", normalizedAi.systemPrompt);
+        }
+
+        if (cloudAi.gasUrl !== validGasUrl) {
+          await this.saveAiSettings(normalizedAi);
+        }
+
         window.dispatchEvent(new CustomEvent("karamAiSettingsUpdated", {
-          detail: { aiSettings: cloudAi }
+          detail: { aiSettings: normalizedAi }
         }));
       } else {
-        const localGasUrl = (localStorage.getItem("karam_ai_gas_endpoint") || "").trim();
-        if (localGasUrl) {
-          await this.saveAiSettings({
-            gasUrl: localGasUrl,
-            model: localStorage.getItem("karam_ai_selected_model") || "gemini-2.0-flash",
-            systemPrompt: localStorage.getItem("karam_ai_system_prompt") || ""
-          });
-        }
+        const storedUrl = (localStorage.getItem("karam_ai_gas_endpoint") || "").trim();
+        const initialGasUrl =
+          storedUrl && storedUrl.includes("/exec") && storedUrl !== PREVIOUS_GAS_URL
+            ? storedUrl
+            : DEFAULT_GAS_URL;
+
+        localStorage.setItem("karam_ai_gas_endpoint", initialGasUrl);
+        await this.saveAiSettings({
+          gasUrl: initialGasUrl,
+          model: localStorage.getItem("karam_ai_selected_model") || "gemini-2.0-flash",
+          systemPrompt: localStorage.getItem("karam_ai_system_prompt") || ""
+        });
       }
     } catch (err) {
       console.warn("Settings sync warning:", err.message);
@@ -177,7 +200,7 @@ class KaramAiFirebaseManager {
     if (!this.currentUser) return false;
     try {
       const clean = {
-        gasUrl: (aiSettings?.gasUrl || "").trim(),
+        gasUrl: (aiSettings?.gasUrl || DEFAULT_GAS_URL).trim(),
         model: (aiSettings?.model || "gemini-2.0-flash").trim(),
         systemPrompt: (aiSettings?.systemPrompt || "").trim(),
         voiceEnabled: aiSettings?.voiceEnabled !== false,
