@@ -82,10 +82,12 @@ class KaramAiFirebaseManager {
     this.bindAuthButtons();
   }
 
-  updateAdminVisibility(user) {
-    const email = (user?.email || "").trim().toLowerCase();
-    this.isAdmin = Boolean(email && email === ADMIN_EMAIL);
+  isAdminEmail(user) {
+    return (user?.email || "").trim().toLowerCase() === ADMIN_EMAIL;
+  }
 
+  updateAdminVisibility(user) {
+    this.isAdmin = Boolean(user && this.isAdminEmail(user));
     document.body.classList.toggle("is-admin", this.isAdmin);
 
     const headerSettingsBtn = document.getElementById("header-settings-btn");
@@ -247,7 +249,7 @@ class KaramAiFirebaseManager {
   }
 
   async saveAiSettings(aiSettings) {
-    if (!this.currentUser || !this.isAdmin) return false;
+    if (!this.currentUser) return false;
     try {
       const clean = {
         gasUrl: resolveValidGasUrl(aiSettings?.gasUrl),
