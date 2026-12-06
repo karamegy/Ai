@@ -1,13 +1,15 @@
-const CACHE_NAME = "karam-ai-v16";
+const CACHE_NAME = "karam-ai-v17";
 const ASSETS = [
   "./",
   "./index.html",
   "./style.css",
   "./app.js",
+  "./workspace-bridge.js",
   "./ai-profile.js",
   "./ai-engine.js",
+  "./privacy.html",
   "./manifest.json",
-  "./logo.png",
+  "./logo.png"
 ];
 
 self.addEventListener("install", (event) => {
@@ -44,6 +46,7 @@ self.addEventListener("fetch", (event) => {
     url.hostname.includes("script.google.com") ||
     url.hostname.includes("script.googleusercontent.com") ||
     url.hostname.includes("googleapis.com") ||
+    url.hostname.includes("accounts.google.com") ||
     url.hostname.includes("firebaseapp.com")
   ) {
     return;
@@ -58,6 +61,10 @@ self.addEventListener("fetch", (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(event.request))
+      .catch(() =>
+        caches.match(event.request).then(
+          (cached) => cached || caches.match(event.request, { ignoreSearch: true })
+        )
+      )
   );
 });
