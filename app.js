@@ -74,15 +74,12 @@ class KaramAiFirebaseManager {
   constructor() {
     this.currentUser = null;
     this.userProfileData = null;
-    this.isSigningIn = false;
     this.initAuthObserver();
     this.bindAuthButtons();
   }
 
   initAuthObserver() {
-    getRedirectResult(auth).catch((err) => {
-      console.warn("Redirect Auth Info:", err?.code || err?.message);
-    });
+    getRedirectResult(auth).catch((err) => console.error("Redirect Auth Error:", err));
 
     onAuthStateChanged(auth, async (user) => {
       this.currentUser = user;
@@ -93,23 +90,16 @@ class KaramAiFirebaseManager {
       if (user) {
         if (loginBtn) loginBtn.style.display = "none";
         if (userProfile) userProfile.style.display = "flex";
-        if (userName) userName.innerText = user.displayName || user.email?.split("@")[0] || "مستخدم";
+        if (userName) userName.innerText = user.displayName || user.email.split("@")[0];
 
-        try {
-          const [, chats] = await Promise.all([
-            this.syncUserSettings(user),
-            this.loadChatSessions()
-          ]);
+        const [, chats] = await Promise.all([
+          this.syncUserSettings(user),
+          this.loadChatSessions()
+        ]);
 
-          window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
-            detail: { loggedIn: true, uid: user.uid, chats }
-          }));
-        } catch (syncErr) {
-          console.warn("Post-login sync warning:", syncErr?.message);
-          window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
-            detail: { loggedIn: true, uid: user.uid, chats: [] }
-          }));
-        }
+        window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
+          detail: { loggedIn: true, uid: user.uid, chats }
+        }));
       } else {
         this.userProfileData = null;
         if (loginBtn) loginBtn.style.display = "flex";
@@ -127,93 +117,47 @@ class KaramAiFirebaseManager {
     document.getElementById("logout-btn")?.addEventListener("click", () => this.logoutUser());
   }
 
-  notifyAuthError(message) {
-    if (window.KaramAI?.renderErrorBubble) {
-      document.getElementById("sidebar")?.classList.remove("open");
-      window.KaramAI.renderErrorBubble(message);
-    } else {
-      console.error(message);
-    }
-  }
-
   async loginWithGoogle() {
-    if (this.isSigningIn) return;
-    this.isSigningIn = true;
-
-    const loginBtn = document.getElementById("login-google-btn");
-    const originalHtml = loginBtn ? loginBtn.innerHTML : "";
-    if (loginBtn) {
-      loginBtn.disabled = true;
-      loginBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>جاري تسجيل الدخول...</span>';
-    }
-
     const isCapacitorNative =
       typeof window.Capacitor !== "undefined" &&
-      typeof window.Capacitor.isNativePlatform === "function" &&
+      window.Capacitor.isNativePlatform &&
       window.Capacitor.isNativePlatform();
 
     try {
-      // 1. محاولة تسجيل الدخول الأصلي عبر Capacitor إذا كان متوفراً
       if (isCapacitorNative && window.Capacitor.Plugins?.FirebaseAuthentication) {
-        try {
-          const result = await window.Capacitor.Plugins.FirebaseAuthentication.signInWithGoogle();
-          const idToken = result?.credential?.idToken || result?.idToken;
-          if (idToken) {
-            const credential = GoogleAuthProvider.credential(idToken);
-            await signInWithCredential(auth, credential);
-            return;
-          }
-        } catch (nativeErr) {
-          console.warn("Native Google Auth fallback:", nativeErr?.message);
-        }
+        const result = await window.Capacitor.Plugins.FirebaseAuthentication.signInWithGoogle();
+        const idToken = result?.credential?.idToken;
+        if (!idToken) throw new Error("لم يتم استلام رمز التحقق من جوجل.");
+        const credential = GoogleAuthProvider.credential(idToken);
+        await signInWithCredential(auth, credential);
+        return;
       }
 
-      // 2. تسجيل الدخول عبر الويب مع التبديل التلقائي بين Popup و Redirect
       const provider = new GoogleAuthProvider();
       provider.addScope("email");
       provider.addScope("profile");
-      provider.setCustomParameters({ prompt: "select_account" });
-
-      if (isCapacitorNative) {
-        await signInWithRedirect(auth, provider);
-        return;
-      }
 
       try {
         await signInWithPopup(auth, provider);
       } catch (popupErr) {
-        const code = popupErr?.code || "";
-        if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
-          return;
-        }
         if (
-          code === "auth/popup-blocked" ||
-          code === "auth/operation-not-supported-in-this-environment" ||
-          code === "auth/internal-error"
+          popupErr.code === "auth/popup-blocked" ||
+          popupErr.code === "auth/operation-not-supported-in-this-environment"
         ) {
           await signInWithRedirect(auth, provider);
-          return;
+        } else {
+          throw popupErr;
         }
-        throw popupErr;
       }
     } catch (error) {
-      const code = error?.code || "";
-      if (code !== "auth/popup-closed-by-user" && code !== "auth/cancelled-popup-request") {
-        this.notifyAuthError("تعذر إتمام تسجيل الدخول بحساب جوجل، يمكنك متابعة المحادثة بشكل طبيعي أو إعادة المحاولة.");
-      }
-    } finally {
-      this.isSigningIn = false;
-      if (loginBtn) {
-        loginBtn.disabled = false;
-        loginBtn.innerHTML = originalHtml;
-      }
+      alert("تعذر تسجيل الدخول: " + (error.message || error));
     }
   }
 
   async logoutUser() {
     try {
       if (window.Capacitor?.isNativePlatform?.() && window.Capacitor.Plugins?.FirebaseAuthentication) {
-        await window.Capacitor.Plugins.FirebaseAuthentication.signOut().catch(() => {});
+        await window.Capacitor.Plugins.FirebaseAuthentication.signOut();
       }
       await signOut(auth);
     } catch (error) {
@@ -229,11 +173,11 @@ class KaramAiFirebaseManager {
 
       if (!snap.exists()) {
         const newProfile = {
-          fullName: user.displayName || user.email?.split("@")[0] || "مستخدم",
-          email: user.email || "",
+          fullName: user.displayName || user.email.split("@")[0],
+          email: user.email,
           createdAt: serverTimestamp()
         };
-        await setDoc(userRef, newProfile).catch(() => {});
+        await setDoc(userRef, newProfile);
         this.userProfileData = newProfile;
       } else {
         this.userProfileData = snap.data();
