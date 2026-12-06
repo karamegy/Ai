@@ -48,8 +48,8 @@ jobs:
             npm init -y
           fi
 
-          # تثبيت Capacitor مع إضافات تسجيل دخول جوجل وحفظ الملفات والمشاركة والنطق الصوتي الأصلي
-          npm install @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0 @capacitor-firebase/authentication@6.3.1 @capacitor/filesystem@^6.0.0 @capacitor/share@^6.0.0 @capacitor-community/text-to-speech@^6.0.0
+          # تثبيت نفس حزم Capacitor المعتمدة التي نجحت في البناء
+          npm install @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0 @capacitor-firebase/authentication@6.3.1 @capacitor/filesystem@^6.0.0 @capacitor/share@^6.0.0
 
           cat << 'EOF' > capacitor.config.json
           {
@@ -86,18 +86,16 @@ jobs:
           }
           EOF
 
-      - name: 2. Configure Android Project (SDK 36), Permissions & Icons
+      - name: 2. Configure Android Project (SDK 36), Permissions & Native TTS
         run: |
           export CI=true
 
-          # حفظ الملفات المخصصة فقط (باستثناء AndroidManifest.xml لتجنب استعادة أي ملف تالف)
           mkdir -p /tmp/custom_android_backup
           if [ -d "android/app/src/main" ]; then
             cp -r android/app/src/main/* /tmp/custom_android_backup/ 2>/dev/null || true
             rm -f /tmp/custom_android_backup/AndroidManifest.xml
           fi
 
-          # إعادة بناء هيكل الأندرويد النظيف
           rm -rf android
           npx cap add android
 
@@ -106,7 +104,6 @@ jobs:
             cp -rf /tmp/custom_android_backup/* android/app/src/main/
           fi
 
-          # التحقق من وجود ملف google-services.json وربطه بمشروع karam-b32b3 وحزمة io.github.karamegy.ai
           if [ ! -f "google-services.json" ]; then
             echo "❌ خطأ: ملف google-services.json غير موجود في المسار الرئيسي للمستودع!"
             exit 1
@@ -138,13 +135,12 @@ jobs:
 
           npx cap sync android
 
-          if ! grep -q "capacitor-community-text-to-speech" android/capacitor.settings.gradle; then
-            echo "❌ خطأ: لم يتم ربط @capacitor-community/text-to-speech في مشروع الأندرويد!"
+          if ! grep -q "capacitor-filesystem" android/capacitor.settings.gradle; then
+            echo "❌ خطأ: لم يتم ربط @capacitor/filesystem في مشروع الأندرويد!"
             exit 1
           fi
-          echo "✅ تم دمج إضافات Capacitor وإضافة النطق الصوتي بنجاح."
+          echo "✅ تم دمج إضافات Capacitor في الأندرويد بنجاح."
 
-          # تحديث إصدارات SDK (36 / 24) ورقم الإصدار (1 / 1.0.0)
           node -e '
             const fs = require("fs");
 
@@ -165,7 +161,6 @@ jobs:
             fs.writeFileSync("android/app/build.gradle", appGradle);
           '
 
-          # إضافة مكتبة Google Play Services Auth لتسجيل دخول جوجل الأصلي
           cat << 'EOF' >> android/app/build.gradle
 
           dependencies {
@@ -173,7 +168,7 @@ jobs:
           }
           EOF
 
-          # إعداد MainActivity.java مع تفعيل تشغيل الصوت التلقائي داخل WebView
+          # كتابة MainActivity.java مع محرك النطق الصوتي المدمج NativeTTS
           rm -rf android/app/src/main/java/io/github/karamegy/Karam
           JAVA_DIR="android/app/src/main/java/io/github/karamegy/ai"
           mkdir -p "$JAVA_DIR"
@@ -181,16 +176,116 @@ jobs:
           package io.github.karamegy.ai;
 
           import android.os.Bundle;
+          import android.speech.tts.TextToSpeech;
           import android.webkit.WebSettings;
           import com.getcapacitor.BridgeActivity;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.util.Locale;
 
           public class MainActivity extends BridgeActivity {
               @Override
               public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(NativeTTSPlugin.class);
                   super.onCreate(savedInstanceState);
                   if (this.bridge != null && this.bridge.getWebView() != null) {
                       WebSettings settings = this.bridge.getWebView().getSettings();
                       settings.setMediaPlaybackRequiresUserGesture(false);
+                  }
+              }
+
+              @CapacitorPlugin(name = "NativeTTS")
+              public static class NativeTTSPlugin extends Plugin implements TextToSpeech.OnInitListener {
+                  private TextToSpeech tts;
+                  private boolean isReady = false;
+                  private String pendingText = null;
+                  private float pendingRate = 1.0f;
+                  private float pendingPitch = 1.0f;
+                  private String pendingLang = "ar-EG";
+
+                  @Override
+                  public void load() {
+                      tts = new TextToSpeech(getContext(), this);
+                  }
+
+                  @Override
+                  public void onInit(int status) {
+                      if (status == TextToSpeech.SUCCESS) {
+                          isReady = true;
+                          applyLanguage(pendingLang);
+                          if (pendingText != null && !pendingText.isEmpty()) {
+                              String textToSpeak = pendingText;
+                              pendingText = null;
+                              tts.setSpeechRate(pendingRate);
+                              tts.setPitch(pendingPitch);
+                              tts.speak(textToSpeak, TextToSpeech.QUEUE_FLUSH, null, "karam_tts");
+                          }
+                      }
+                  }
+
+                  private void applyLanguage(String lang) {
+                      if (tts == null) return;
+                      Locale locale = (lang != null && lang.contains("-"))
+                          ? new Locale(lang.split("-")[0], lang.split("-")[1])
+                          : new Locale(lang != null ? lang : "ar");
+                      int res = tts.setLanguage(locale);
+                      if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                          tts.setLanguage(new Locale("ar"));
+                      }
+                  }
+
+                  @PluginMethod
+                  public void speak(PluginCall call) {
+                      String text = call.getString("text", "");
+                      Float rateObj = call.getFloat("rate", 1.0f);
+                      Float pitchObj = call.getFloat("pitch", 1.0f);
+                      String lang = call.getString("lang", "ar-EG");
+
+                      float rate = rateObj != null ? rateObj : 1.0f;
+                      float pitch = pitchObj != null ? pitchObj : 1.0f;
+
+                      if (text == null || text.trim().isEmpty()) {
+                          call.resolve();
+                          return;
+                      }
+
+                      if (!isReady || tts == null) {
+                          pendingText = text;
+                          pendingRate = rate;
+                          pendingPitch = pitch;
+                          pendingLang = lang;
+                          if (tts == null) {
+                              tts = new TextToSpeech(getContext(), this);
+                          }
+                          call.resolve();
+                          return;
+                      }
+
+                      applyLanguage(lang);
+                      tts.setSpeechRate(rate);
+                      tts.setPitch(pitch);
+                      tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "karam_tts");
+                      call.resolve();
+                  }
+
+                  @PluginMethod
+                  public void stop(PluginCall call) {
+                      pendingText = null;
+                      if (tts != null) {
+                          tts.stop();
+                      }
+                      call.resolve();
+                  }
+
+                  @Override
+                  protected void handleOnDestroy() {
+                      if (tts != null) {
+                          tts.stop();
+                          tts.shutdown();
+                      }
+                      super.handleOnDestroy();
                   }
               }
           }
@@ -222,11 +317,9 @@ jobs:
             fs.writeFileSync(manifestPath, xml, "utf8");
           '
 
-          # التحقق من صحة بناء XML قبل بدء Gradle
           xmllint --noout android/app/src/main/AndroidManifest.xml
           echo "✅ تم التحقق من سلامة AndroidManifest.xml بنجاح."
 
-          # توليد أيقونات التطبيق بجميع المقاسات من اللوجو الرئيسي
           ICON_SOURCE=""
           for img in "logo.png" "icon512.png" "icon-512.png" "icon192.png" "icon-192.png" "icon.png"; do
             if [ -f "$img" ]; then
