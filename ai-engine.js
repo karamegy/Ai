@@ -9,7 +9,7 @@ const LEGACY_GAS_URLS = [
   "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
 ];
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
 function resolveValidGasUrl(candidateUrl) {
   const clean = (candidateUrl || "").trim();
@@ -26,7 +26,7 @@ function resolveValidModel(candidateModel) {
     clean === "gemini-3.8-flash" ||
     clean === "gemini-3.8-pro" ||
     clean === "gemini-3.1-pro-preview" ||
-    clean === "gemini-3-flash-preview" ||
+    clean.startsWith("gemini-2.5") ||
     clean.startsWith("gemini-2.0") ||
     clean.startsWith("gemini-1.5")
   ) {
@@ -791,12 +791,12 @@ class KaramAiAssistant {
           opt.value === "gemini-3.8-flash" ||
           opt.value === "gemini-3.8-pro" ||
           opt.value === "gemini-3.1-pro-preview" ||
-          opt.value === "gemini-3-flash-preview" ||
+          opt.value.startsWith("gemini-2.5") ||
           opt.value.startsWith("gemini-2.0") ||
           opt.value.startsWith("gemini-1.5")
         ) {
           opt.value = DEFAULT_MODEL;
-          opt.textContent = "2.5 Flash";
+          opt.textContent = "3.5 Lite";
         }
       });
       const exists = Array.from(sel.options).some((opt) => opt.value === this.model);
