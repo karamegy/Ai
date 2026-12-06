@@ -1,4 +1,4 @@
-const CACHE_NAME = "karam-ai-gemini-v5";
+const CACHE_NAME = "karam-ai-gemini-v6";
 const ASSETS = [
   "./",
   "./index.html",
