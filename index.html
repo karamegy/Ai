@@ -3,304 +3,217 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>رادار Karam Wi-Fi CSI - رصد الحركة</title>
+  <title>Karam AI</title>
 
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#131314">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Karam CSI Radar">
+  <meta name="apple-mobile-web-app-title" content="Karam AI">
 
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="ai-style.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  
-  <script src="capacitor.js" onerror="console.log('Capacitor native bridge not loaded in web mode')"></script>
-  <!-- مكتبة TensorFlow.js المحلية المدمجة أثناء البناء -->
-  <script src="lib/tf.min.js" onerror="console.warn('Local TF.js not loaded yet')"></script>
+  <script src="capacitor.js" onerror="console.log('Web mode')"></script>
 </head>
 <body>
   <div class="app-container">
-    
-    <!-- القائمة الجانبية لإدارة الجلسات وحساب Firebase -->
+    <!-- القائمة الجانبية (مشابهة لـ Gemini) -->
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-top">
-        <div class="sidebar-brand">
-          <i class="fa-solid fa-satellite-dish" style="color: #38bdf8;"></i>
-          <span>Karam CSI Radar</span>
-        </div>
         <button id="toggle-sidebar-close" class="icon-btn mobile-only" title="إغلاق القائمة">
           <i class="fa-solid fa-xmark"></i>
         </button>
+        <button id="new-chat-btn" class="new-chat-btn">
+          <i class="fa-solid fa-plus"></i>
+          <span>محادثة جديدة</span>
+        </button>
       </div>
 
-      <!-- حالة الاتصال بحساب Firebase -->
-      <div class="sidebar-section auth-box" id="auth-box">
-        <button id="login-google-btn" class="btn-primary auth-btn">
-          <i class="fa-brands fa-google"></i>
-          <span>ربط حساب جوجل (Firebase)</span>
+      <div class="sidebar-section history-section">
+        <div class="section-label">المحادثات الأخيرة</div>
+        <ul id="chat-history-list" class="history-list">
+          <li class="empty-list-hint">لا توجد محادثات سابقة</li>
+        </ul>
+      </div>
+
+      <div class="sidebar-footer">
+        <button id="open-settings-btn" class="sidebar-action-btn">
+          <i class="fa-solid fa-gear"></i>
+          <span>الإعدادات والربط</span>
         </button>
-        
+
+        <button id="login-google-btn" class="btn-google-login">
+          <i class="fa-brands fa-google"></i>
+          <span>تسجيل الدخول بحساب جوجل</span>
+        </button>
+
         <div id="user-profile" class="user-profile-card" style="display: none;">
-          <div class="user-details">
-            <span id="user-name" class="user-name">مستخدم متصل</span>
-            <span class="usage-badge">مزامنة Firebase نشطة</span>
+          <div class="user-info">
+            <div class="user-avatar"><i class="fa-solid fa-user"></i></div>
+            <div class="user-details">
+              <span id="user-name" class="user-name">مستخدم</span>
+              <span class="sync-status">مزامنة سحابية نشطة</span>
+            </div>
           </div>
           <button id="logout-btn" class="icon-btn danger" title="تسجيل الخروج">
             <i class="fa-solid fa-right-from-bracket"></i>
           </button>
         </div>
       </div>
-
-      <!-- سجل الجلسات المرفوعة على Firebase -->
-      <div class="sidebar-section history-section">
-        <div class="section-header-row">
-          <label class="section-label">
-            <i class="fa-solid fa-cloud"></i> الجلسات المرفوعة (Firebase)
-          </label>
-          <button id="refresh-fb-sessions-btn" class="icon-btn-sm" title="تحديث القائمة">
-            <i class="fa-solid fa-rotate"></i>
-          </button>
-        </div>
-        <ul id="firebase-sessions-list" class="history-list">
-          <li class="empty-list-hint">اضغط تحديث لعرض الجلسات المرفوعة</li>
-        </ul>
-      </div>
-
-      <div class="sidebar-footer">
-        <div class="hardware-info-box">
-          <div><i class="fa-solid fa-microchip"></i> الشريحة: <strong>ESP32-S3</strong></div>
-          <div><i class="fa-solid fa-network-wired"></i> المنفذ: <strong>UDP 5566</strong></div>
-        </div>
-      </div>
     </aside>
 
-    <!-- الواجهة الرئيسية للرادار -->
+    <!-- منطقة المحادثة الرئيسية -->
     <main class="chat-main">
       <header class="chat-header">
         <div class="header-left">
           <button id="toggle-sidebar" class="icon-btn" title="القائمة">
             <i class="fa-solid fa-bars"></i>
           </button>
-          <div class="model-selector-wrapper">
-            <span class="app-title">Karam Radar</span>
-            <span class="model-badge">Wi-Fi CSI AI</span>
+          <div class="brand-title-group">
+            <span class="app-title">Karam AI</span>
+            <select id="header-model-select" class="model-pill-select" dir="ltr" title="اختر النموذج">
+              <option value="gemini-2.0-flash">2.0 Flash</option>
+              <option value="gemini-2.5-flash">2.5 Flash</option>
+            </select>
           </div>
         </div>
 
-        <!-- أزرار التحكم السريعة في الشريط العلوي -->
         <div class="header-actions">
-          <button id="header-ai-toggle-btn" class="icon-btn" title="فتح الذكاء الاصطناعي Karam AI" style="color: #38bdf8;">
-            <i class="fa-solid fa-brain"></i>
+          <button id="voice-toggle-btn" class="icon-btn active-accent" title="النطق الصوتي مفعّل">
+            <i class="fa-solid fa-volume-high"></i>
           </button>
-          <button id="header-export-csv-btn" class="icon-btn" title="حفظ ملف CSV على الهاتف">
-            <i class="fa-solid fa-download"></i>
-          </button>
-          <button id="header-upload-fb-btn" class="icon-btn" title="رفع الحركة إلى Firebase">
-            <i class="fa-solid fa-cloud-arrow-up"></i>
-          </button>
-          <button id="header-clear-data-btn" class="icon-btn danger" title="مسح الجلسة المؤقتة">
-            <i class="fa-solid fa-trash-can"></i>
+          <button id="header-settings-btn" class="icon-btn" title="الإعدادات">
+            <i class="fa-solid fa-sliders"></i>
           </button>
         </div>
       </header>
 
-      <!-- حاوية لوحة تحكم رادار المراقبة والهيكل العظمي -->
-      <div class="csi-view-container" id="csi-view-container">
-        <section id="csi-monitor-tab" class="csi-panel">
-          <div class="csi-panel-header">
-            <div class="csi-title-group">
-              <i class="fa-solid fa-satellite-dish" style="color: #38bdf8;"></i>
-              <h3>رادار الرصد المكاني (ESP32-S3 CSI)</h3>
-            </div>
-            <span id="csi-status" class="csi-status-badge">في انتظار الشريحة</span>
+      <!-- منطقة عرض الرسائل والترحيب -->
+      <div class="chat-scroll-area" id="chat-scroll-area">
+        <!-- شاشة الترحيب الافتراضية -->
+        <div class="welcome-screen" id="welcome-screen">
+          <div class="welcome-greeting">
+            <h1>أهلاً بك، كرم</h1>
+            <p>كيف يمكنني مساعدتك اليوم؟</p>
           </div>
 
-          <!-- بطاقة التنبؤ الحي بالذكاء الاصطناعي المحلي -->
-          <div id="ai-prediction-banner" title="اضغط لفتح مساعد Karam AI" style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center;">
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <i class="fa-solid fa-brain" style="color: #38bdf8;"></i>
-              <span id="ai-pose-label" style="font-weight: 700; font-size: 0.95rem; color: #f8fafc;">جاري تجهيز الذكاء الاصطناعي...</span>
-            </div>
-            <span id="ai-pose-confidence" style="background: rgba(56, 189, 248, 0.18); color: #38bdf8; padding: 3px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700;">--%</span>
-          </div>
-
-          <div class="csi-stats-grid">
-            <div class="csi-stat-card">
-              <span class="csi-stat-label">نسبة الحركة المرصودة</span>
-              <span id="motion-val" class="csi-stat-value motion">0%</span>
-            </div>
-            <div class="csi-stat-card">
-              <span class="csi-stat-label">قوة إشارة الشريحة (RSSI)</span>
-              <span id="rssi-val" class="csi-stat-value rssi">-- dBm</span>
-            </div>
-          </div>
-
-          <div class="canvas-wrapper">
-            <canvas id="skeleton-canvas" width="320" height="260"></canvas>
-          </div>
-
-          <div class="csi-controls-row">
-            <button id="btn-start-csi" class="csi-btn-primary">
-              <i class="fa-solid fa-tower-broadcast"></i> تشغيل الاستقبال الحي (UDP)
+          <div class="suggestion-grid">
+            <button type="button" class="suggestion-card" data-prompt="اكتب لي خطة عمل واضحة ومنظمة لمشروع تقني جديد.">
+              <span>تخطيط الأفكار والمشاريع</span>
+              <i class="fa-regular fa-lightbulb"></i>
             </button>
-            <button id="btn-sim-csi" class="csi-btn-secondary">
-              <i class="fa-solid fa-vial"></i> محاكاة تجريبية
+            <button type="button" class="suggestion-card" data-prompt="ساعدني في كتابة كود نظيف ومرتب مع شرح طريقة عمله.">
+              <span>برمجة وتطوير الأكواد</span>
+              <i class="fa-solid fa-code"></i>
+            </button>
+            <button type="button" class="suggestion-card" data-prompt="لخّص لي النقاط الأساسية في أي نص أو ملف أرفقه لك.">
+              <span>تلخيص وتحليل الملفات</span>
+              <i class="fa-regular fa-file-lines"></i>
+            </button>
+            <button type="button" class="suggestion-card" data-prompt="صِغ لي رسالة احترافية باللغة العربية بأسلوب واضح ومباشر.">
+              <span>صياغة الرسائل والمحتوى</span>
+              <i class="fa-solid fa-pen-nib"></i>
             </button>
           </div>
+        </div>
 
-          <!-- صف معايرة المكان وتفعيل الحراسة التلقائية -->
-          <div class="csi-guard-row">
-            <button id="btn-calibrate-room" type="button" class="btn-calibrate">
-              <i class="fa-solid fa-crosshairs"></i>
-              <span>معايرة المكان</span>
-            </button>
-            <button id="btn-arm-system" type="button" class="btn-arm">
-              <i class="fa-solid fa-shield"></i>
-              <span>تفعيل الحراسة</span>
-            </button>
-          </div>
-
-          <!-- لوحة تسجيل جلسات الـ Dataset وتصديرها ورفعها -->
-          <div class="csi-dataset-box">
-            <div class="dataset-box-header">
-              <span class="dataset-box-title">
-                <i class="fa-solid fa-database"></i> تسجيل وحفظ حركة (Dataset)
-              </span>
-              <span id="dataset-record-status" class="dataset-status-text">
-                جاهز • 0 حزمة
-              </span>
-            </div>
-
-            <div class="dataset-controls-grid">
-              <select id="csi-activity-label" class="dataset-select">
-                <option value="empty">🟢 مكان فارغ (هدوء)</option>
-                <option value="standing">🧍 وقوف أمام الرادار</option>
-                <option value="sitting">🪑 جلوس</option>
-                <option value="lying">🛌 استلقاء / نوم</option>
-                <option value="walking">🚶 مشي طبيعي</option>
-                <option value="running">🏃 جري خفيف</option>
-                <option value="fall">⚠️ سقوط مفاجئ</option>
-                <option value="bending">🙇 انحناء / التقاط</option>
-                <option value="stand_to_sit">⬇️ انتقال: وقوف إلى جلوس</option>
-                <option value="sit_to_stand">⬆️ انتقال: جلوس إلى وقوف</option>
-                <option value="hand_waving">👋 تلويح باليد</option>
-                <option value="clapping">👏 تصفيق</option>
-                <option value="exercising">🏋️ تمارين رياضية</option>
-                <option value="crawling">🐍 زحف / تسلل منخفض</option>
-                <option value="crouching">🧎 قرفصاء</option>
-                <option value="breathing">🫁 تنفس وسكون تام</option>
-                <option value="multi_person">👥 وجود أكثر من شخص</option>
-              </select>
-
-              <button id="btn-record-dataset" type="button" class="btn-record-main">
-                <i class="fa-solid fa-circle-dot"></i>
-                <span>بدء تسجيل Dataset</span>
-              </button>
-            </div>
-
-            <!-- أزرار الحفظ على الهاتف والرفع على Firebase -->
-            <div class="dataset-export-actions">
-              <button id="btn-export-csv" type="button" class="btn-action-phone">
-                <i class="fa-solid fa-file-csv"></i>
-                <span>حفظ CSV على الهاتف</span>
-              </button>
-
-              <button id="btn-upload-firebase" type="button" class="btn-action-firebase">
-                <i class="fa-solid fa-cloud-arrow-up"></i>
-                <span>رفع الحركة إلى Firebase</span>
-              </button>
-            </div>
-
-            <!-- زر استيراد ورفع ملفات CSV المحفوظة مسبقاً على الهاتف -->
-            <button id="btn-import-upload-csv" type="button" class="btn-action-phone" style="width: 100%; margin-top: 8px; justify-content: center;">
-              <i class="fa-solid fa-folder-open"></i>
-              <span>اختيار ملفات CSV محفوظة ورفعها إلى Firebase</span>
-            </button>
-            <input type="file" id="import-csv-file-input" multiple style="display: none;">
-
-            <!-- رسالة حالة الحفظ أو الرفع -->
-            <div id="dataset-action-feedback" class="action-feedback" style="display: none;"></div>
-          </div>
-
-          <p class="csi-hint">
-            <i class="fa-solid fa-circle-info"></i> تأكد من اتصال هاتفك وشريحة <strong>ESP32-S3</strong> بنفس شبكة الواي فاي المحلية لاستقبال حزم الـ CSI على المنفذ <code>5566</code>.
-          </p>
-        </section>
+        <!-- قائمة الرسائل -->
+        <div class="chat-messages" id="chat-messages"></div>
       </div>
+
+      <!-- شريط الإدخال السفلي (مشابه لـ Gemini) -->
+      <footer class="input-area">
+        <div class="input-wrapper-center">
+          <div id="attachment-preview" class="attachment-preview" style="display: none;">
+            <i class="fa-solid fa-file-circle-check"></i>
+            <span id="attachment-name">ملف مرفق</span>
+            <button type="button" id="remove-attachment-btn" title="إزالة المرفق">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
+
+          <form id="chat-form" class="prompt-box">
+            <button type="button" id="attach-btn" class="prompt-icon-btn" title="إرفاق صورة أو ملف">
+              <i class="fa-solid fa-plus"></i>
+            </button>
+            <input type="file" id="file-input" accept="image/*,.txt,.csv,.json,.js,.html,.css,.md,.py" style="display: none;">
+
+            <textarea id="prompt-input" rows="1" placeholder="اسأل Karam AI..."></textarea>
+
+            <button type="button" id="mic-btn" class="prompt-icon-btn" title="تحدث باللغة العربية">
+              <i class="fa-solid fa-microphone"></i>
+            </button>
+
+            <button type="submit" id="send-btn" class="send-btn" title="إرسال">
+              <i class="fa-solid fa-arrow-up"></i>
+            </button>
+          </form>
+          <div class="footer-note">قد يعرض Karam AI معلومات غير دقيقة أحياناً، لذا يُرجى مراجعة الإجابات المهمة.</div>
+        </div>
+      </footer>
     </main>
   </div>
 
-  <!-- لوحة نظام الذكاء الاصطناعي Karam AI -->
-  <div id="karam-ai-panel" class="karam-ai-panel">
-    <div class="karam-ai-container">
-      <div class="karam-ai-header">
-        <div class="karam-ai-header-title">
-          <i class="fa-solid fa-brain" style="color: #38bdf8;"></i>
-          <span>Karam AI</span>
-          <span id="karam-ai-conn-badge" class="karam-ai-conn-badge">غير مضبوط</span>
+  <!-- نافذة الإعدادات -->
+  <div id="settings-modal" class="modal-overlay">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-sliders"></i> إعدادات Karam AI</h3>
+        <button id="close-settings-btn" class="icon-btn" type="button">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="gas-url-input">رابط خادم Google Apps Script (Web App URL)</label>
+          <input id="gas-url-input" type="url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec">
         </div>
-        <div class="karam-ai-header-btns">
-          <button id="karam-ai-clear-chat" class="icon-btn" title="مسح المحادثة">
-            <i class="fa-solid fa-broom"></i>
-          </button>
-          <button id="karam-ai-settings-toggle" class="icon-btn" title="إعدادات السيرفر والنموذج">
-            <i class="fa-solid fa-gear"></i>
-          </button>
-          <button id="karam-ai-close-btn" class="icon-btn" title="إغلاق">
-            <i class="fa-solid fa-xmark"></i>
-          </button>
+
+        <div class="form-group">
+          <label for="settings-model-select">النموذج الافتراضي</label>
+          <select id="settings-model-select" dir="ltr">
+            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="system-prompt-input">التوجيه الأساسي (System Instruction - اختياري)</label>
+          <textarea id="system-prompt-input" rows="3" placeholder="مثال: أنت مساعد ذكي تتحدث العربية بطلاقة وتقدم إجابات عملية ومباشرة..."></textarea>
+        </div>
+
+        <div class="toggle-row">
+          <span>نطق ردود الذكاء الاصطناعي صوتياً</span>
+          <input id="voice-enabled-chk" type="checkbox" checked>
+        </div>
+
+        <div class="toggle-row">
+          <span>إرسال الرسالة الصوتية تلقائياً بعد التحدث</span>
+          <input id="voice-autosend-chk" type="checkbox" checked>
+        </div>
+
+        <div class="toggle-row">
+          <span>سرعة الصوت</span>
+          <select id="voice-rate-select" class="compact-select">
+            <option value="0.85">بطيئة (0.85x)</option>
+            <option value="1" selected>طبيعية (1.0x)</option>
+            <option value="1.15">سريعة (1.15x)</option>
+            <option value="1.3">سريعة جداً (1.3x)</option>
+          </select>
         </div>
       </div>
 
-      <!-- إعدادات Google Apps Script والنموذج -->
-      <div id="karam-ai-settings-box" class="karam-ai-settings-box">
-        <label>رابط نشر Google Apps Script (Web App URL):</label>
-        <input id="karam-ai-gas-url" type="url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec">
-
-        <label>النموذج:</label>
-        <select id="karam-ai-model-select" dir="ltr">
-          <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-        </select>
-
-        <label>التوجيه الأساسي للنظام (System Instruction - اختياري):</label>
-        <textarea id="karam-ai-system-prompt" rows="2" placeholder="اكتب شخصية أو دور الذكاء الاصطناعي هنا..."></textarea>
-
-        <button id="karam-ai-save-settings" type="button" class="karam-ai-save-btn">
-          حفظ الإعدادات
+      <div class="modal-footer">
+        <button id="save-settings-btn" type="button" class="btn-save-primary">
+          حفظ ومزامنة الإعدادات
         </button>
       </div>
-
-      <!-- أزرار تحليل سريعة -->
-      <div class="karam-ai-quick-bar">
-        <button type="button" class="karam-ai-quick-btn" data-prompt="حلل القراءة الحية الحالية للرادار ووضّح حالة الحركة والإشارة.">تحليل الحالة الآن</button>
-        <button type="button" class="karam-ai-quick-btn" data-prompt="حلل ملف الـ CSV المرفق واستخرج أبرز الأنماط والملاحظات.">تحليل ملف CSV</button>
-        <button type="button" class="karam-ai-quick-btn" data-prompt="هل يوجد مؤشر سقوط مفاجئ أو حركة غير طبيعية في القراءة الحالية؟">فحص السقوط والتسلل</button>
-      </div>
-
-      <!-- سجل المحادثة -->
-      <div id="karam-ai-chat-list" class="karam-ai-chat-list">
-        <div class="ai-msg system">نظام Karam AI جاهز. اضغط على أيقونة الترس بالأعلى لإدخال رابط Apps Script إن لم يكن محفوظاً.</div>
-      </div>
-
-      <!-- شريط الإدخال -->
-      <form id="karam-ai-form" class="karam-ai-footer">
-        <button id="karam-ai-attach-csv-btn" type="button" class="karam-ai-action-icon" title="إرفاق ملف CSV للتحليل">
-          <i class="fa-solid fa-paperclip"></i>
-        </button>
-        <input id="karam-ai-csv-input" type="file" accept=".csv,.txt" style="display: none;">
-        <input id="karam-ai-input" type="text" placeholder="اكتب رسالتك لنظام الذكاء الاصطناعي..." autocomplete="off">
-        <button id="karam-ai-send-btn" type="submit" class="karam-ai-send-btn" title="إرسال">
-          <i class="fa-solid fa-paper-plane"></i>
-        </button>
-      </form>
     </div>
   </div>
 
   <script type="module" src="app.js"></script>
-  <script src="csi-dashboard.js"></script>
   <script src="ai-engine.js"></script>
 </body>
 </html>
