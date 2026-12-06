@@ -51,12 +51,6 @@ button, select, input, textarea {
   touch-action: manipulation;
 }
 
-.hidden-control {
-  display: none !important;
-  visibility: hidden !important;
-  pointer-events: none !important;
-}
-
 /* شريط تمرير دقيق */
 ::-webkit-scrollbar {
   width: 5px;
@@ -974,7 +968,7 @@ button, select, input, textarea {
 }
 
 .modal-overlay.open {
-  display: none !important;
+  display: flex;
 }
 
 .modal-card {
@@ -1043,6 +1037,12 @@ button, select, input, textarea {
 .form-group select:focus,
 .form-group textarea:focus {
   border-color: var(--accent);
+}
+
+.form-group input[type="url"],
+.form-group select {
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
 }
 
 .settings-divider {
@@ -1124,6 +1124,14 @@ button, select, input, textarea {
   font-size: 0.9rem;
   cursor: pointer;
   transition: opacity 0.15s, transform 0.1s;
+}
+
+.btn-save-primary:hover {
+  opacity: 0.92;
+}
+
+.btn-save-primary:active {
+  transform: scale(0.99);
 }
 
 /* ================= استجابة الهواتف بجميع مقاساتها ================= */
