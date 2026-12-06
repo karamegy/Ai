@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل
+ * محرك Karam AI الكامل (مشابه لـ Gemini)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -66,7 +66,7 @@ class KaramAiAssistant {
 
     this.sessions = this.loadLocalChats();
     this.activeSessionId = null;
-    this.pendingAttachment = null;
+    this.pendingAttachment = null; // { type: 'image' | 'text', name, mimeType, data }
     this.isBusy = false;
 
     // الصوت العربي (TTS & STT)
@@ -205,13 +205,19 @@ class KaramAiAssistant {
     const text = (rawText || "").trim();
     if (!text && !this.pendingAttachment) return;
 
-    if (!this.gasUrl || !this.gasUrl.includes("/exec")) {
+    if (!this.gasUrl) {
       if (this.isAdminUser()) {
         document.getElementById("settings-modal")?.classList.add("open");
-        this.renderErrorBubble("يرجى التحقق من رابط Google Apps Script في الإعدادات (يجب أن ينتهي بـ /exec).");
-      } else {
-        this.renderErrorBubble("تعذر الاتصال بالخادم حالياً، يرجى المحاولة لاحقاً.");
       }
+      this.renderErrorBubble("يرجى إدخال رابط Google Apps Script في الإعدادات أولاً.");
+      return;
+    }
+
+    if (!this.gasUrl.includes("/exec")) {
+      if (this.isAdminUser()) {
+        document.getElementById("settings-modal")?.classList.add("open");
+      }
+      this.renderErrorBubble("الرابط المدخل غير صحيح. يجب استخدام رابط النشر الذي ينتهي بـ /exec وليس رابط /edit.");
       return;
     }
 
@@ -222,6 +228,7 @@ class KaramAiAssistant {
 
     document.getElementById("welcome-screen").style.display = "none";
 
+    // إنشاء جلسة جديدة إذا لم تكن هناك جلسة نشطة
     let session = this.getActiveSession();
     if (!session) {
       session = {
@@ -240,6 +247,7 @@ class KaramAiAssistant {
     const displayUserText = text || `تحليل الملف المرفق: ${currentAttachment.name}`;
     this.renderMessageBubble("user", displayUserText, currentAttachment?.name);
 
+    // تجهيز أجزاء الرسالة الحالية لـ Gemini API
     const currentParts = [];
     if (currentAttachment?.type === "image") {
       currentParts.push({
@@ -257,6 +265,7 @@ class KaramAiAssistant {
       currentParts.push({ text: displayUserText });
     }
 
+    // بناء سجل المحادثة للإرسال (آخر 6 رسائل لتسريع الاستجابة)
     const apiContents = session.messages.slice(-6).map((m) => ({
       role: m.role,
       parts: [{ text: m.text }]
@@ -274,6 +283,7 @@ class KaramAiAssistant {
 
     const typingNode = this.renderTypingIndicator();
 
+    // مهلة 25 ثانية لمنع التعليق اللانهائي على النقاط الثلاث
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 25000);
 
@@ -378,6 +388,7 @@ class KaramAiAssistant {
       body.className = "model-content-body";
       body.innerHTML = this.formatRichText(text);
 
+      // أزرار نسخ الكود
       body.querySelectorAll(".copy-code-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
           const codeText = btn.closest(".code-block-wrapper")?.querySelector("code")?.innerText || "";
@@ -749,7 +760,7 @@ class KaramAiAssistant {
 
   autoResizeTextarea(el) {
     el.style.height = "auto";
-    el.style.height = Math.min(el.scrollHeight, 136) + "px";
+    el.style.height = Math.min(el.scrollHeight, 140) + "px";
   }
 
   setBusyState(busy) {
@@ -766,18 +777,15 @@ class KaramAiAssistant {
     document.getElementById("toggle-sidebar-close")?.addEventListener("click", () => sidebar?.classList.remove("open"));
     document.getElementById("new-chat-btn")?.addEventListener("click", () => this.startNewChat());
 
-    // فتح الإعدادات حصرياً للمدير فقط
     document.getElementById("open-settings-btn")?.addEventListener("click", () => {
       if (!this.isAdminUser()) return;
       sidebar?.classList.remove("open");
       modal?.classList.add("open");
     });
-
     document.getElementById("header-settings-btn")?.addEventListener("click", () => {
       if (!this.isAdminUser()) return;
       modal?.classList.add("open");
     });
-
     document.getElementById("close-settings-btn")?.addEventListener("click", () => modal?.classList.remove("open"));
     modal?.addEventListener("click", (e) => {
       if (e.target === modal) modal.classList.remove("open");
@@ -829,7 +837,7 @@ class KaramAiAssistant {
           voiceRate: this.voiceRate
         });
         btn.disabled = false;
-        btn.innerText = "حفظ الإعدادات";
+        btn.innerText = "حفظ ومزامنة الإعدادات";
       }
 
       modal?.classList.remove("open");
