@@ -93,6 +93,20 @@ class KaramAiAssistant {
     }
   }
 
+  // ================= التحكم في القائمة الجانبية =================
+  closeSidebar() {
+    document.getElementById("sidebar")?.classList.remove("open");
+    document.getElementById("sidebar-backdrop")?.classList.remove("open");
+  }
+
+  toggleSidebar() {
+    const sidebar = document.getElementById("sidebar");
+    const backdrop = document.getElementById("sidebar-backdrop");
+    if (!sidebar) return;
+    const isOpen = sidebar.classList.toggle("open");
+    backdrop?.classList.toggle("open", isOpen);
+  }
+
   // ================= إدارة الجلسات =================
   loadLocalChats() {
     try {
@@ -119,7 +133,7 @@ class KaramAiAssistant {
     document.getElementById("chat-messages").innerHTML = "";
     document.getElementById("welcome-screen").style.display = "flex";
     this.renderSidebarHistory();
-    document.getElementById("sidebar")?.classList.remove("open");
+    this.closeSidebar();
   }
 
   openChatSession(sessionId) {
@@ -138,7 +152,7 @@ class KaramAiAssistant {
 
     this.renderSidebarHistory();
     this.scrollToBottom();
-    document.getElementById("sidebar")?.classList.remove("open");
+    this.closeSidebar();
   }
 
   async deleteChatSession(sessionId) {
@@ -202,13 +216,17 @@ class KaramAiAssistant {
     if (!text && !this.pendingAttachment) return;
 
     if (!this.gasUrl) {
-      document.getElementById("settings-modal")?.classList.add("open");
+      if (window.KaramFirebase?.isAdmin?.()) {
+        document.getElementById("settings-modal")?.classList.add("open");
+      }
       this.renderErrorBubble("يرجى إدخال رابط Google Apps Script في الإعدادات أولاً.");
       return;
     }
 
     if (!this.gasUrl.includes("/exec")) {
-      document.getElementById("settings-modal")?.classList.add("open");
+      if (window.KaramFirebase?.isAdmin?.()) {
+        document.getElementById("settings-modal")?.classList.add("open");
+      }
       this.renderErrorBubble("الرابط المدخل غير صحيح. يجب استخدام رابط النشر الذي ينتهي بـ /exec وليس رابط /edit.");
       return;
     }
@@ -761,19 +779,26 @@ class KaramAiAssistant {
   }
 
   bindEvents() {
-    const sidebar = document.getElementById("sidebar");
     const modal = document.getElementById("settings-modal");
     const input = document.getElementById("prompt-input");
 
-    document.getElementById("toggle-sidebar")?.addEventListener("click", () => sidebar?.classList.toggle("open"));
-    document.getElementById("toggle-sidebar-close")?.addEventListener("click", () => sidebar?.classList.remove("open"));
+    document.getElementById("toggle-sidebar")?.addEventListener("click", () => this.toggleSidebar());
+    document.getElementById("toggle-sidebar-close")?.addEventListener("click", () => this.closeSidebar());
     document.getElementById("new-chat-btn")?.addEventListener("click", () => this.startNewChat());
 
+    window.addEventListener("resize", () => {
+      if (window.innerWidth > 768) this.closeSidebar();
+    });
+
     document.getElementById("open-settings-btn")?.addEventListener("click", () => {
-      sidebar?.classList.remove("open");
+      if (!window.KaramFirebase?.isAdmin?.()) return;
+      this.closeSidebar();
       modal?.classList.add("open");
     });
-    document.getElementById("header-settings-btn")?.addEventListener("click", () => modal?.classList.add("open"));
+    document.getElementById("header-settings-btn")?.addEventListener("click", () => {
+      if (!window.KaramFirebase?.isAdmin?.()) return;
+      modal?.classList.add("open");
+    });
     document.getElementById("close-settings-btn")?.addEventListener("click", () => modal?.classList.remove("open"));
     modal?.addEventListener("click", (e) => {
       if (e.target === modal) modal.classList.remove("open");
@@ -793,6 +818,7 @@ class KaramAiAssistant {
     });
 
     document.getElementById("save-settings-btn")?.addEventListener("click", async () => {
+      if (!window.KaramFirebase?.isAdmin?.()) return;
       const btn = document.getElementById("save-settings-btn");
       const enteredUrl = (document.getElementById("gas-url-input")?.value || "").trim();
       this.gasUrl = resolveValidGasUrl(enteredUrl);
