@@ -23,11 +23,14 @@ import {
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
-const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec";
+const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
   "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec",
-  "https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec"
+  "https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec",
+  "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
 ];
+
+const DEFAULT_MODEL = "gemini-3.8-flash";
 
 function resolveValidGasUrl(candidateUrl) {
   const clean = (candidateUrl || "").trim();
@@ -35,6 +38,15 @@ function resolveValidGasUrl(candidateUrl) {
     return clean;
   }
   return DEFAULT_GAS_URL;
+}
+
+function resolveValidModel(candidateModel) {
+  const clean = (candidateModel || "").trim();
+  if (!clean) return DEFAULT_MODEL;
+  if (clean.startsWith("gemini-2.0") || clean.startsWith("gemini-1.5")) {
+    return clean.includes("pro") ? "gemini-3.8-pro" : DEFAULT_MODEL;
+  }
+  return clean;
 }
 
 const firebaseConfig = {
@@ -165,17 +177,16 @@ class KaramAiFirebaseManager {
       const cloudAi = this.userProfileData?.aiSettings;
       if (cloudAi) {
         const validGasUrl = resolveValidGasUrl(cloudAi.gasUrl);
-        const normalizedAi = { ...cloudAi, gasUrl: validGasUrl };
+        const validModel = resolveValidModel(cloudAi.model);
+        const normalizedAi = { ...cloudAi, gasUrl: validGasUrl, model: validModel };
 
         localStorage.setItem("karam_ai_gas_endpoint", validGasUrl);
-        if (normalizedAi.model) {
-          localStorage.setItem("karam_ai_selected_model", normalizedAi.model);
-        }
+        localStorage.setItem("karam_ai_selected_model", validModel);
         if (typeof normalizedAi.systemPrompt === "string") {
           localStorage.setItem("karam_ai_system_prompt", normalizedAi.systemPrompt);
         }
 
-        if (cloudAi.gasUrl !== validGasUrl) {
+        if (cloudAi.gasUrl !== validGasUrl || cloudAi.model !== validModel) {
           await this.saveAiSettings(normalizedAi);
         }
 
@@ -184,11 +195,13 @@ class KaramAiFirebaseManager {
         }));
       } else {
         const initialGasUrl = resolveValidGasUrl(localStorage.getItem("karam_ai_gas_endpoint"));
+        const initialModel = resolveValidModel(localStorage.getItem("karam_ai_selected_model"));
         localStorage.setItem("karam_ai_gas_endpoint", initialGasUrl);
+        localStorage.setItem("karam_ai_selected_model", initialModel);
 
         await this.saveAiSettings({
           gasUrl: initialGasUrl,
-          model: localStorage.getItem("karam_ai_selected_model") || "gemini-2.0-flash",
+          model: initialModel,
           systemPrompt: localStorage.getItem("karam_ai_system_prompt") || ""
         });
       }
@@ -202,7 +215,7 @@ class KaramAiFirebaseManager {
     try {
       const clean = {
         gasUrl: resolveValidGasUrl(aiSettings?.gasUrl),
-        model: (aiSettings?.model || "gemini-2.0-flash").trim(),
+        model: resolveValidModel(aiSettings?.model),
         systemPrompt: (aiSettings?.systemPrompt || "").trim(),
         voiceEnabled: aiSettings?.voiceEnabled !== false,
         voiceAutoSend: aiSettings?.voiceAutoSend !== false,
