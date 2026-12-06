@@ -23,8 +23,19 @@ import {
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
-const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec";
-const PREVIOUS_GAS_URL = "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec";
+const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec";
+const LEGACY_GAS_URLS = [
+  "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec",
+  "https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec"
+];
+
+function resolveValidGasUrl(candidateUrl) {
+  const clean = (candidateUrl || "").trim();
+  if (clean && clean.includes("/exec") && !LEGACY_GAS_URLS.includes(clean)) {
+    return clean;
+  }
+  return DEFAULT_GAS_URL;
+}
 
 const firebaseConfig = {
   apiKey: "AIzaSyDemCQ7uW5tdT61rgeNm00cDf0EnufxAoc",
@@ -153,13 +164,7 @@ class KaramAiFirebaseManager {
 
       const cloudAi = this.userProfileData?.aiSettings;
       if (cloudAi) {
-        const validGasUrl =
-          cloudAi.gasUrl &&
-          cloudAi.gasUrl.includes("/exec") &&
-          cloudAi.gasUrl !== PREVIOUS_GAS_URL
-            ? cloudAi.gasUrl.trim()
-            : DEFAULT_GAS_URL;
-
+        const validGasUrl = resolveValidGasUrl(cloudAi.gasUrl);
         const normalizedAi = { ...cloudAi, gasUrl: validGasUrl };
 
         localStorage.setItem("karam_ai_gas_endpoint", validGasUrl);
@@ -178,13 +183,9 @@ class KaramAiFirebaseManager {
           detail: { aiSettings: normalizedAi }
         }));
       } else {
-        const storedUrl = (localStorage.getItem("karam_ai_gas_endpoint") || "").trim();
-        const initialGasUrl =
-          storedUrl && storedUrl.includes("/exec") && storedUrl !== PREVIOUS_GAS_URL
-            ? storedUrl
-            : DEFAULT_GAS_URL;
-
+        const initialGasUrl = resolveValidGasUrl(localStorage.getItem("karam_ai_gas_endpoint"));
         localStorage.setItem("karam_ai_gas_endpoint", initialGasUrl);
+
         await this.saveAiSettings({
           gasUrl: initialGasUrl,
           model: localStorage.getItem("karam_ai_selected_model") || "gemini-2.0-flash",
@@ -200,7 +201,7 @@ class KaramAiFirebaseManager {
     if (!this.currentUser) return false;
     try {
       const clean = {
-        gasUrl: (aiSettings?.gasUrl || DEFAULT_GAS_URL).trim(),
+        gasUrl: resolveValidGasUrl(aiSettings?.gasUrl),
         model: (aiSettings?.model || "gemini-2.0-flash").trim(),
         systemPrompt: (aiSettings?.systemPrompt || "").trim(),
         voiceEnabled: aiSettings?.voiceEnabled !== false,
