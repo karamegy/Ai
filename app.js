@@ -31,6 +31,12 @@ const LEGACY_GAS_URLS = [
 ];
 
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+const FLASH_MODEL = "gemini-3-flash-preview";
+const OWNER_EMAIL = "haretg@gmail.com";
+
+function isOwnerEmail(email) {
+  return (email || "").trim().toLowerCase() === OWNER_EMAIL;
+}
 
 function resolveValidGasUrl(candidateUrl) {
   const clean = (candidateUrl || "").trim();
@@ -40,20 +46,12 @@ function resolveValidGasUrl(candidateUrl) {
   return DEFAULT_GAS_URL;
 }
 
-function resolveValidModel(candidateModel) {
+function resolveValidModel(candidateModel, isOwner = false) {
   const clean = (candidateModel || "").trim();
-  if (
-    !clean ||
-    clean === "gemini-3.8-flash" ||
-    clean === "gemini-3.8-pro" ||
-    clean === "gemini-3.1-pro-preview" ||
-    clean.startsWith("gemini-2.5") ||
-    clean.startsWith("gemini-2.0") ||
-    clean.startsWith("gemini-1.5")
-  ) {
-    return DEFAULT_MODEL;
+  if (isOwner && clean === FLASH_MODEL) {
+    return FLASH_MODEL;
   }
-  return clean;
+  return DEFAULT_MODEL;
 }
 
 const firebaseConfig = {
@@ -89,11 +87,21 @@ class KaramAiFirebaseManager {
       const loginBtn = document.getElementById("login-google-btn");
       const userProfile = document.getElementById("user-profile");
       const userName = document.getElementById("user-name");
+      const owner = isOwnerEmail(user?.email);
 
       if (user) {
         if (loginBtn) loginBtn.style.display = "none";
         if (userProfile) userProfile.style.display = "flex";
         if (userName) userName.innerText = user.displayName || user.email?.split("@")[0] || "مستخدم";
+
+        if (!owner) {
+          localStorage.setItem("karam_ai_selected_model", DEFAULT_MODEL);
+        }
+
+        // تحديث الواجهة فوراً بصلاحية الحساب قبل انتظار المزامنة السحابية
+        window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
+          detail: { loggedIn: true, uid: user.uid, email: user.email || "", isOwner: owner, chats: [] }
+        }));
 
         try {
           const [, chats] = await Promise.all([
@@ -102,21 +110,19 @@ class KaramAiFirebaseManager {
           ]);
 
           window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
-            detail: { loggedIn: true, uid: user.uid, chats }
+            detail: { loggedIn: true, uid: user.uid, email: user.email || "", isOwner: owner, chats }
           }));
         } catch (syncErr) {
           console.warn("Post-login sync warning:", syncErr?.message);
-          window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
-            detail: { loggedIn: true, uid: user.uid, chats: [] }
-          }));
         }
       } else {
         this.userProfileData = null;
+        localStorage.setItem("karam_ai_selected_model", DEFAULT_MODEL);
         if (loginBtn) loginBtn.style.display = "flex";
         if (userProfile) userProfile.style.display = "none";
 
         window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
-          detail: { loggedIn: false, chats: [] }
+          detail: { loggedIn: false, email: "", isOwner: false, chats: [] }
         }));
       }
     });
@@ -217,6 +223,7 @@ class KaramAiFirebaseManager {
   // مزامنة إعدادات الذكاء الاصطناعي ورابط Apps Script من وثيقة المستخدم
   async syncUserSettings(user) {
     try {
+      const owner = isOwnerEmail(user?.email);
       const userRef = doc(db, "users", user.uid);
       const snap = await getDoc(userRef);
 
@@ -235,7 +242,7 @@ class KaramAiFirebaseManager {
       const cloudAi = this.userProfileData?.aiSettings;
       if (cloudAi) {
         const validGasUrl = resolveValidGasUrl(cloudAi.gasUrl);
-        const validModel = resolveValidModel(cloudAi.model);
+        const validModel = resolveValidModel(cloudAi.model, owner);
         const normalizedAi = { ...cloudAi, gasUrl: validGasUrl, model: validModel };
 
         localStorage.setItem("karam_ai_gas_endpoint", validGasUrl);
@@ -253,7 +260,7 @@ class KaramAiFirebaseManager {
         }));
       } else {
         const initialGasUrl = resolveValidGasUrl(localStorage.getItem("karam_ai_gas_endpoint"));
-        const initialModel = resolveValidModel(localStorage.getItem("karam_ai_selected_model"));
+        const initialModel = resolveValidModel(localStorage.getItem("karam_ai_selected_model"), owner);
         localStorage.setItem("karam_ai_gas_endpoint", initialGasUrl);
         localStorage.setItem("karam_ai_selected_model", initialModel);
 
@@ -271,9 +278,10 @@ class KaramAiFirebaseManager {
   async saveAiSettings(aiSettings) {
     if (!this.currentUser) return false;
     try {
+      const owner = isOwnerEmail(this.currentUser?.email);
       const clean = {
         gasUrl: resolveValidGasUrl(aiSettings?.gasUrl),
-        model: resolveValidModel(aiSettings?.model),
+        model: resolveValidModel(aiSettings?.model, owner),
         systemPrompt: (aiSettings?.systemPrompt || "").trim(),
         voiceEnabled: aiSettings?.voiceEnabled !== false,
         voiceAutoSend: aiSettings?.voiceAutoSend !== false,
@@ -346,6 +354,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.KaramFirebase = {
     isLoggedIn: () => Boolean(manager.currentUser),
+    getUserEmail: () => manager.currentUser?.email || "",
+    isOwner: () => isOwnerEmail(manager.currentUser?.email),
     getAiSettings: () => manager.userProfileData?.aiSettings || null,
     saveAiSettings: (s) => manager.saveAiSettings(s),
     saveChatSession: (c) => manager.saveChatSession(c),
