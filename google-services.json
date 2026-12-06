@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "238809165647",
+    "project_id": "karam-b32b3",
+    "storage_bucket": "karam-b32b3.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:238809165647:android:1c5015eac4940d850c5f3a",
+        "android_client_info": {
+          "package_name": "io.github.karamegy.Karam"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "238809165647-4m1qbs0culufkcrmmnhu03ejdahvnd71.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "io.github.karamegy.Karam",
+            "certificate_hash": "36ffc4f65df80593d019a035fff26a4fc592502c"
+          }
+        },
+        {
+          "client_id": "238809165647-3a7gg4vg5ir81kt5vvme9qrhbaf8akv5.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCteoZvQdYyVN5KrGJ8m0PWXG5tWfgU_N0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "238809165647-3a7gg4vg5ir81kt5vvme9qrhbaf8akv5.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
