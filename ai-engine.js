@@ -10,6 +10,12 @@ const LEGACY_GAS_URLS = [
 ];
 
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+const FLASH_MODEL = "gemini-3-flash-preview";
+const OWNER_EMAIL = "haretg@gmail.com";
+
+function isOwnerEmail(email) {
+  return (email || "").trim().toLowerCase() === OWNER_EMAIL;
+}
 
 function resolveValidGasUrl(candidateUrl) {
   const clean = (candidateUrl || "").trim();
@@ -19,20 +25,12 @@ function resolveValidGasUrl(candidateUrl) {
   return DEFAULT_GAS_URL;
 }
 
-function resolveValidModel(candidateModel) {
+function resolveValidModel(candidateModel, isOwner = false) {
   const clean = (candidateModel || "").trim();
-  if (
-    !clean ||
-    clean === "gemini-3.8-flash" ||
-    clean === "gemini-3.8-pro" ||
-    clean === "gemini-3.1-pro-preview" ||
-    clean.startsWith("gemini-2.5") ||
-    clean.startsWith("gemini-2.0") ||
-    clean.startsWith("gemini-1.5")
-  ) {
-    return DEFAULT_MODEL;
+  if (isOwner && clean === FLASH_MODEL) {
+    return FLASH_MODEL;
   }
-  return clean;
+  return DEFAULT_MODEL;
 }
 
 class KaramAiAssistant {
@@ -47,6 +45,8 @@ class KaramAiAssistant {
       localChats: "karam_ai_local_chats"
     };
 
+    this.userEmail = window.KaramFirebase?.getUserEmail?.() || "";
+
     const savedUrl = (localStorage.getItem(this.keys.gasUrl) || "").trim();
     this.gasUrl = resolveValidGasUrl(savedUrl);
     if (this.gasUrl !== savedUrl) {
@@ -54,7 +54,7 @@ class KaramAiAssistant {
     }
 
     const savedModel = (localStorage.getItem(this.keys.model) || "").trim();
-    this.model = resolveValidModel(savedModel);
+    this.model = resolveValidModel(savedModel, this.isOwnerUser());
     if (this.model !== savedModel) {
       localStorage.setItem(this.keys.model, this.model);
     }
@@ -78,6 +78,10 @@ class KaramAiAssistant {
     this.sttConfirmed = "";
 
     this.init();
+  }
+
+  isOwnerUser() {
+    return isOwnerEmail(this.userEmail) || Boolean(window.KaramFirebase?.isOwner?.());
   }
 
   init() {
@@ -304,7 +308,7 @@ class KaramAiAssistant {
       const controller = new AbortController();
       timeoutId = setTimeout(() => controller.abort(), 55000);
 
-      const activeModel = resolveValidModel(this.model);
+      const activeModel = resolveValidModel(this.model, this.isOwnerUser());
       const baseProfile = (window.KARAM_AI_PROFILE || "").trim();
       const customPrompt = (this.systemPrompt || "").trim();
       const finalSystemInstruction =
@@ -751,7 +755,7 @@ class KaramAiAssistant {
       localStorage.setItem(this.keys.gasUrl, this.gasUrl);
     }
     if (s.model) {
-      this.model = resolveValidModel(s.model);
+      this.model = resolveValidModel(s.model, this.isOwnerUser());
       localStorage.setItem(this.keys.model, this.model);
     }
     if (typeof s.systemPrompt === "string") {
@@ -784,37 +788,30 @@ class KaramAiAssistant {
 
     if (gasEl) gasEl.value = this.gasUrl;
 
-    const ensureSelectModel = (sel) => {
+    const owner = this.isOwnerUser();
+    this.model = resolveValidModel(this.model, owner);
+
+    const buildModelOptions = (sel, isHeader) => {
       if (!sel) return;
-      Array.from(sel.options).forEach((opt) => {
-        if (
-          opt.value === "gemini-3.8-flash" ||
-          opt.value === "gemini-3.8-pro" ||
-          opt.value === "gemini-3.1-pro-preview" ||
-          opt.value.startsWith("gemini-2.5") ||
-          opt.value.startsWith("gemini-2.0") ||
-          opt.value.startsWith("gemini-1.5")
-        ) {
-          opt.value = DEFAULT_MODEL;
-          opt.textContent = "3.5 Lite";
-        }
-      });
-      const exists = Array.from(sel.options).some((opt) => opt.value === this.model);
-      if (!exists) {
-        const opt = document.createElement("option");
-        opt.value = this.model;
-        opt.textContent = this.model
-          .replace("gemini-", "")
-          .replace("-preview", "")
-          .replace("-flash-lite", " Lite")
-          .replace("-flash", " Flash");
-        sel.prepend(opt);
+      sel.innerHTML = "";
+
+      const liteOpt = document.createElement("option");
+      liteOpt.value = DEFAULT_MODEL;
+      liteOpt.textContent = isHeader ? "3.5 Lite" : DEFAULT_MODEL;
+      sel.appendChild(liteOpt);
+
+      if (owner) {
+        const flashOpt = document.createElement("option");
+        flashOpt.value = FLASH_MODEL;
+        flashOpt.textContent = isHeader ? "3 Flash" : FLASH_MODEL;
+        sel.appendChild(flashOpt);
       }
+
       sel.value = this.model;
     };
 
-    ensureSelectModel(modelHeadEl);
-    ensureSelectModel(modelSetEl);
+    buildModelOptions(modelHeadEl, true);
+    buildModelOptions(modelSetEl, false);
 
     if (sysEl) sysEl.value = this.systemPrompt;
     if (voiceChk) voiceChk.checked = this.voiceEnabled;
@@ -863,9 +860,20 @@ class KaramAiAssistant {
     });
 
     document.getElementById("header-model-select")?.addEventListener("change", (e) => {
-      this.model = resolveValidModel(e.target.value);
+      this.model = resolveValidModel(e.target.value, this.isOwnerUser());
       localStorage.setItem(this.keys.model, this.model);
       this.syncSettingsToInputs();
+
+      if (window.KaramFirebase?.isLoggedIn?.()) {
+        window.KaramFirebase.saveAiSettings({
+          gasUrl: this.gasUrl,
+          model: this.model,
+          systemPrompt: this.systemPrompt,
+          voiceEnabled: this.voiceEnabled,
+          voiceAutoSend: this.voiceAutoSend,
+          voiceRate: this.voiceRate
+        });
+      }
     });
 
     document.getElementById("voice-toggle-btn")?.addEventListener("click", () => {
@@ -879,7 +887,7 @@ class KaramAiAssistant {
       const btn = document.getElementById("save-settings-btn");
       const enteredUrl = (document.getElementById("gas-url-input")?.value || "").trim();
       this.gasUrl = resolveValidGasUrl(enteredUrl);
-      this.model = resolveValidModel(document.getElementById("settings-model-select")?.value);
+      this.model = resolveValidModel(document.getElementById("settings-model-select")?.value, this.isOwnerUser());
       this.systemPrompt = (document.getElementById("system-prompt-input")?.value || "").trim();
       this.voiceEnabled = Boolean(document.getElementById("voice-enabled-chk")?.checked);
       this.voiceAutoSend = Boolean(document.getElementById("voice-autosend-chk")?.checked);
@@ -957,6 +965,13 @@ class KaramAiAssistant {
     });
 
     window.addEventListener("karamAuthStateChanged", (e) => {
+      this.userEmail = e.detail?.email || "";
+      const owner = Boolean(e.detail?.isOwner) || this.isOwnerUser();
+      const storedModel = localStorage.getItem(this.keys.model) || this.model;
+      this.model = resolveValidModel(storedModel, owner);
+      localStorage.setItem(this.keys.model, this.model);
+      this.syncSettingsToInputs();
+
       const cloudChats = e.detail?.chats || [];
       if (cloudChats.length > 0) {
         const map = new Map();
