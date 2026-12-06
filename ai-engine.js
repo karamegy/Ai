@@ -2,7 +2,8 @@
  * ai-engine.js
  * محرك Karam AI الكامل (مشابه لـ Gemini)
  */
-const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec";
+const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec";
+const PREVIOUS_GAS_URL = "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec";
 
 class KaramAiAssistant {
   constructor() {
@@ -17,7 +18,13 @@ class KaramAiAssistant {
     };
 
     const savedUrl = (localStorage.getItem(this.keys.gasUrl) || "").trim();
-    this.gasUrl = savedUrl.includes("/exec") ? savedUrl : DEFAULT_GAS_URL;
+    if (savedUrl && savedUrl.includes("/exec") && savedUrl !== PREVIOUS_GAS_URL) {
+      this.gasUrl = savedUrl;
+    } else {
+      this.gasUrl = DEFAULT_GAS_URL;
+      localStorage.setItem(this.keys.gasUrl, DEFAULT_GAS_URL);
+    }
+
     this.model = localStorage.getItem(this.keys.model) || "gemini-2.0-flash";
     this.systemPrompt = localStorage.getItem(this.keys.systemPrompt) || "";
     this.voiceEnabled = localStorage.getItem(this.keys.voiceEnabled) !== "false";
@@ -604,7 +611,7 @@ class KaramAiAssistant {
   // ================= الإعدادات والأحداث =================
   applySettings(s) {
     if (!s) return;
-    if (typeof s.gasUrl === "string" && s.gasUrl.trim().includes("/exec")) {
+    if (typeof s.gasUrl === "string" && s.gasUrl.trim().includes("/exec") && s.gasUrl.trim() !== PREVIOUS_GAS_URL) {
       this.gasUrl = s.gasUrl.trim();
       localStorage.setItem(this.keys.gasUrl, this.gasUrl);
     }
