@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (مستقر ومحصّن للهواتف والويب)
+ * محرك Karam AI الكامل (يدعم الصور داخل المحادثة + الكاميرا + Karam Live)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -77,6 +77,15 @@ class KaramAiAssistant {
     this.sttPrefix = "";
     this.sttConfirmed = "";
 
+    // حالة وضع Karam Live (صوت وكاميرا حية)
+    this.isLiveActive = false;
+    this.liveMuted = false;
+    this.liveMicPaused = false;
+    this.liveShowCaptions = true;
+    this.liveCameraStream = null;
+    this.liveCameraFacing = "environment";
+    this.liveSilenceTimer = null;
+
     this.init();
   }
 
@@ -122,7 +131,22 @@ class KaramAiAssistant {
 
   saveLocalChats() {
     try {
-      localStorage.setItem(this.keys.localChats, JSON.stringify(this.sessions.slice(0, 30)));
+      // الاحتفاظ بالصور المصغرة لآخر 6 رسائل مصورة في كل محادثة لحماية مساحة التخزين
+      const trimmed = this.sessions.slice(0, 30).map((s) => {
+        let imgCount = 0;
+        const msgs = [...(s.messages || [])].reverse().map((m) => {
+          if (m.imageUrl) {
+            imgCount++;
+            if (imgCount > 6) {
+              const { imageUrl, ...rest } = m;
+              return rest;
+            }
+          }
+          return m;
+        }).reverse();
+        return { ...s, messages: msgs };
+      });
+      localStorage.setItem(this.keys.localChats, JSON.stringify(trimmed));
     } catch (_) {}
   }
 
@@ -155,7 +179,7 @@ class KaramAiAssistant {
     if (container) {
       container.innerHTML = "";
       (session.messages || []).forEach((msg) => {
-        this.renderMessageBubble(msg.role, msg.text, msg.attachmentName);
+        this.renderMessageBubble(msg.role, msg.text, msg.attachmentName, msg.imageUrl || "");
       });
     }
 
@@ -220,19 +244,15 @@ class KaramAiAssistant {
   }
 
   // ================= إرسال الرسائل إلى Gemini =================
-  async sendMessage(rawText) {
+  async sendMessage(rawText, options = {}) {
     const text = (rawText || "").trim();
-    if (!text && !this.pendingAttachment) return;
+    const liveFrameAttachment = options.liveAttachment || null;
+    const isFromLive = Boolean(options.fromLive);
 
-    if (!this.gasUrl) {
-      document.getElementById("settings-modal")?.classList.add("open");
-      this.renderErrorBubble("يرجى إدخال رابط Google Apps Script في الإعدادات أولاً.");
-      return;
-    }
+    if (!text && !this.pendingAttachment && !liveFrameAttachment) return;
 
-    if (!this.gasUrl.includes("/exec")) {
-      document.getElementById("settings-modal")?.classList.add("open");
-      this.renderErrorBubble("الرابط المدخل غير صحيح. يجب استخدام رابط النشر الذي ينتهي بـ /exec وليس رابط /edit.");
+    if (!this.gasUrl || !this.gasUrl.includes("/exec")) {
+      this.renderErrorBubble("يرجى ضبط رابط Google Apps Script الصحيح أولاً.");
       return;
     }
 
@@ -245,6 +265,11 @@ class KaramAiAssistant {
       this.isBusy = true;
       this.setBusyState(true);
       this.stopSpeaking();
+      this.closeAttachPopover();
+
+      if (isFromLive) {
+        this.updateLiveState("thinking", "جاري تحليل رسالتك...");
+      }
 
       const welcome = document.getElementById("welcome-screen");
       if (welcome) welcome.style.display = "none";
@@ -253,7 +278,7 @@ class KaramAiAssistant {
       if (!session) {
         session = {
           id: "chat_" + Date.now(),
-          title: (text || this.pendingAttachment?.name || "محادثة جديدة").slice(0, 42),
+          title: (text || this.pendingAttachment?.name || (isFromLive ? "محادثة Live" : "محادثة جديدة")).slice(0, 42),
           messages: [],
           updatedAtLocal: new Date().toISOString()
         };
@@ -265,11 +290,19 @@ class KaramAiAssistant {
         session.messages = [];
       }
 
-      const currentAttachment = this.pendingAttachment;
-      this.clearAttachment();
+      const currentAttachment = liveFrameAttachment || this.pendingAttachment;
+      if (!liveFrameAttachment) {
+        this.clearAttachment();
+      }
 
-      const displayUserText = text || `تحليل الملف المرفق: ${currentAttachment?.name || "ملف"}`;
-      this.renderMessageBubble("user", displayUserText, currentAttachment?.name);
+      const displayUserText =
+        text ||
+        (currentAttachment?.type === "image"
+          ? "صف وحلل هذه الصورة بالتفصيل."
+          : `تحليل الملف المرفق: ${currentAttachment?.name || "ملف"}`);
+
+      const bubbleImageUrl = currentAttachment?.type === "image" ? currentAttachment.previewUrl || "" : "";
+      this.renderMessageBubble("user", displayUserText, currentAttachment?.name || "", bubbleImageUrl);
 
       const currentParts = [];
       if (currentAttachment?.type === "image") {
@@ -297,7 +330,8 @@ class KaramAiAssistant {
       session.messages.push({
         role: "user",
         text: displayUserText,
-        attachmentName: currentAttachment?.name || ""
+        attachmentName: currentAttachment?.name || "",
+        imageUrl: bubbleImageUrl
       });
       session.updatedAtLocal = new Date().toISOString();
       this.saveLocalChats();
@@ -311,10 +345,14 @@ class KaramAiAssistant {
       const activeModel = resolveValidModel(this.model, this.isOwnerUser());
       const baseProfile = (window.KARAM_AI_PROFILE || "").trim();
       const customPrompt = (this.systemPrompt || "").trim();
+      const liveInstruction = isFromLive
+        ? "أنت الآن في وضع محادثة صوتية حية (Karam Live). أجب باللغة العربية بأسلوب طبيعي ومباشر ومختصر يناسب الاستماع الصوتي، وتجنب الرموز المعقدة أو الأكواد الطويلة إلا إذا طُلبت."
+        : "";
+
       const finalSystemInstruction =
-        [baseProfile, customPrompt]
+        [baseProfile, customPrompt, liveInstruction]
           .filter(Boolean)
-          .join("\n\n---\nتعليمات إضافية مخصصة:\n") ||
+          .join("\n\n---\n") ||
         "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية بوضوح وتنظيم واحترافية.";
 
       const response = await fetch(this.gasUrl, {
@@ -363,10 +401,21 @@ class KaramAiAssistant {
       this.saveLocalChats();
 
       this.renderMessageBubble("model", replyText);
-      this.speakArabic(replyText);
 
       if (window.KaramFirebase?.isLoggedIn?.()) {
         window.KaramFirebase.saveChatSession(session).catch(() => {});
+      }
+
+      if (isFromLive && this.isLiveActive) {
+        const modelCap = document.getElementById("live-model-transcript");
+        if (modelCap) modelCap.textContent = replyText;
+        this.speakArabic(replyText, true, () => {
+          if (this.isLiveActive && !this.liveMicPaused) {
+            this.startLiveListening();
+          }
+        });
+      } else {
+        this.speakArabic(replyText);
       }
     } catch (err) {
       if (timeoutId) clearTimeout(timeoutId);
@@ -378,6 +427,13 @@ class KaramAiAssistant {
         reason = "تعذر الاتصال بالخادم، تحقق من اتصال الإنترنت وأعد المحاولة.";
       }
       this.renderErrorBubble(`تعذر الحصول على رد: ${reason}`);
+
+      if (isFromLive && this.isLiveActive) {
+        this.updateLiveState("listening", reason);
+        setTimeout(() => {
+          if (this.isLiveActive && !this.liveMicPaused) this.startLiveListening();
+        }, 1200);
+      }
     } finally {
       this.isBusy = false;
       this.setBusyState(false);
@@ -385,7 +441,7 @@ class KaramAiAssistant {
   }
 
   // ================= عرض الفقاعات وتنسيق Markdown =================
-  renderMessageBubble(role, text, attachmentName = "") {
+  renderMessageBubble(role, text, attachmentName = "", imageUrl = "") {
     const container = document.getElementById("chat-messages");
     if (!container) return;
 
@@ -396,16 +452,26 @@ class KaramAiAssistant {
       const bubble = document.createElement("div");
       bubble.className = "msg-bubble-user";
 
-      if (attachmentName) {
+      if (imageUrl) {
+        const imgEl = document.createElement("img");
+        imgEl.className = "msg-bubble-image";
+        imgEl.src = imageUrl;
+        imgEl.alt = attachmentName || "صورة مرفقة";
+        imgEl.addEventListener("click", () => this.openLightbox(imageUrl));
+        bubble.appendChild(imgEl);
+      } else if (attachmentName) {
         const tag = document.createElement("div");
         tag.className = "msg-attachment-tag";
         tag.innerHTML = `<i class="fa-solid fa-paperclip"></i> <span>${this.escapeHtml(attachmentName)}</span>`;
         bubble.appendChild(tag);
       }
 
-      const textNode = document.createElement("div");
-      textNode.textContent = text;
-      bubble.appendChild(textNode);
+      if (text) {
+        const textNode = document.createElement("div");
+        textNode.textContent = text;
+        bubble.appendChild(textNode);
+      }
+
       row.appendChild(bubble);
     } else {
       const wrap = document.createElement("div");
@@ -468,6 +534,20 @@ class KaramAiAssistant {
 
     container.appendChild(row);
     this.scrollToBottom();
+  }
+
+  openLightbox(src) {
+    const lb = document.getElementById("image-lightbox");
+    const img = document.getElementById("lightbox-img");
+    if (lb && img && src) {
+      img.src = src;
+      lb.style.display = "flex";
+    }
+  }
+
+  closeLightbox() {
+    const lb = document.getElementById("image-lightbox");
+    if (lb) lb.style.display = "none";
   }
 
   renderTypingIndicator() {
@@ -538,51 +618,48 @@ class KaramAiAssistant {
     if (area) area.scrollTop = area.scrollHeight;
   }
 
-  // ================= المرفقات (صور مع ضغط تلقائي + ملفات نصية) =================
+  // ================= المرفقات (صور + كاميرا + ملفات نصية) =================
+  closeAttachPopover() {
+    const pop = document.getElementById("attach-popover");
+    if (pop) pop.style.display = "none";
+  }
+
   handleFileSelected(file) {
     if (!file) return;
+    this.closeAttachPopover();
     const reader = new FileReader();
 
     if (file.type.startsWith("image/")) {
       reader.onload = () => {
         const img = new Image();
         img.onload = () => {
-          const maxDim = 1280;
-          let { width, height } = img;
-          if (width > maxDim || height > maxDim) {
-            if (width > height) {
-              height = Math.round((height * maxDim) / width);
-              width = maxDim;
-            } else {
-              width = Math.round((width * maxDim) / height);
-              height = maxDim;
-            }
-          }
-          const canvas = document.createElement("canvas");
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext("2d");
-          ctx.drawImage(img, 0, 0, width, height);
-          const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
-          const base64 = dataUrl.split(",")[1] || "";
+          // 1) نسخة عالية الدقة لإرسالها إلى النموذج (حتى 1280px)
+          const fullUrl = this.resizeImageToDataUrl(img, 1280, 0.82);
+          const fullBase64 = fullUrl.split(",")[1] || "";
+
+          // 2) نسخة مصغرة خفيفة للعرض داخل المحادثة والحفظ في السجل (حتى 480px)
+          const previewUrl = this.resizeImageToDataUrl(img, 480, 0.68);
 
           this.pendingAttachment = {
             type: "image",
-            name: file.name,
+            name: file.name || `camera_${Date.now()}.jpg`,
             mimeType: "image/jpeg",
-            data: base64
+            data: fullBase64,
+            previewUrl
           };
-          this.showAttachmentPreview(file.name);
+          this.showAttachmentPreview(this.pendingAttachment.name, previewUrl);
         };
         img.onerror = () => {
-          const base64 = String(reader.result || "").split(",")[1] || "";
+          const rawUrl = String(reader.result || "");
+          const base64 = rawUrl.split(",")[1] || "";
           this.pendingAttachment = {
             type: "image",
             name: file.name,
             mimeType: file.type,
-            data: base64
+            data: base64,
+            previewUrl: rawUrl
           };
-          this.showAttachmentPreview(file.name);
+          this.showAttachmentPreview(file.name, rawUrl);
         };
         img.src = String(reader.result || "");
       };
@@ -596,25 +673,270 @@ class KaramAiAssistant {
           mimeType: file.type || "text/plain",
           data: content
         };
-        this.showAttachmentPreview(file.name);
+        this.showAttachmentPreview(file.name, "");
       };
       reader.readAsText(file);
     }
   }
 
-  showAttachmentPreview(name) {
+  resizeImageToDataUrl(img, maxDim, quality) {
+    let { width, height } = img;
+    if (width > maxDim || height > maxDim) {
+      if (width > height) {
+        height = Math.round((height * maxDim) / width);
+        width = maxDim;
+      } else {
+        width = Math.round((width * maxDim) / height);
+        height = maxDim;
+      }
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0, width, height);
+    return canvas.toDataURL("image/jpeg", quality);
+  }
+
+  showAttachmentPreview(name, thumbUrl = "") {
     const box = document.getElementById("attachment-preview");
     const nameEl = document.getElementById("attachment-name");
+    const thumbEl = document.getElementById("attachment-thumb");
+    const iconEl = document.getElementById("attachment-icon");
+
     if (nameEl) nameEl.textContent = name;
+    if (thumbEl && iconEl) {
+      if (thumbUrl) {
+        thumbEl.src = thumbUrl;
+        thumbEl.style.display = "block";
+        iconEl.style.display = "none";
+      } else {
+        thumbEl.style.display = "none";
+        iconEl.style.display = "inline-block";
+      }
+    }
     if (box) box.style.display = "flex";
   }
 
   clearAttachment() {
     this.pendingAttachment = null;
     const box = document.getElementById("attachment-preview");
-    const input = document.getElementById("file-input");
     if (box) box.style.display = "none";
-    if (input) input.value = "";
+    ["file-input", "image-input", "camera-input"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = "";
+    });
+  }
+
+  // ================= وضع Karam Live (صوت + كاميرا حية) =================
+  async openLiveMode() {
+    if (!this.recognition) {
+      this.renderErrorBubble("التعرف الصوتي المباشر غير مدعوم في هذا المتصفح.");
+      return;
+    }
+
+    this.stopSpeaking();
+    this.closeAttachPopover();
+    this.isLiveActive = true;
+    this.liveMicPaused = false;
+
+    const overlay = document.getElementById("live-overlay");
+    if (overlay) overlay.style.display = "flex";
+
+    const userCap = document.getElementById("live-user-transcript");
+    const modelCap = document.getElementById("live-model-transcript");
+    if (userCap) userCap.textContent = "";
+    if (modelCap) modelCap.textContent = "";
+
+    this.updateLiveMicButton();
+    this.startLiveListening();
+  }
+
+  closeLiveMode() {
+    this.isLiveActive = false;
+    this.liveMicPaused = false;
+    clearTimeout(this.liveSilenceTimer);
+    this.stopSpeaking();
+    this.stopLiveCamera();
+
+    try { this.recognition?.stop(); } catch (_) {}
+
+    const overlay = document.getElementById("live-overlay");
+    if (overlay) overlay.style.display = "none";
+  }
+
+  updateLiveState(mode, statusMsg) {
+    const orb = document.getElementById("live-orb");
+    const statusEl = document.getElementById("live-status-text");
+    const actionLabel = document.getElementById("live-action-label");
+
+    if (orb) {
+      orb.classList.remove("listening", "thinking", "speaking");
+      orb.classList.add(mode);
+    }
+    if (statusEl && statusMsg) {
+      statusEl.textContent = statusMsg;
+    }
+    if (actionLabel) {
+      if (mode === "speaking") actionLabel.textContent = "قاطِع للحديث";
+      else if (mode === "thinking") actionLabel.textContent = "يفكر...";
+      else actionLabel.textContent = this.liveMicPaused ? "متوقف مؤقتاً" : "إرسال الآن";
+    }
+  }
+
+  updateLiveMicButton() {
+    const btn = document.getElementById("live-mic-btn");
+    if (!btn) return;
+    btn.classList.toggle("active", !this.liveMicPaused);
+    btn.innerHTML = this.liveMicPaused
+      ? '<i class="fa-solid fa-microphone-slash"></i>'
+      : '<i class="fa-solid fa-microphone"></i>';
+  }
+
+  startLiveListening() {
+    if (!this.isLiveActive || this.liveMicPaused || this.isBusy || this.isSpeaking) return;
+    this.sttPrefix = "";
+    this.sttConfirmed = "";
+    this.updateLiveState("listening", this.liveCameraStream ? "تحدث الآن (الكاميرا نشطة)..." : "تحدث الآن، أنا أستمع إليك...");
+    try {
+      this.recognition.start();
+    } catch (_) {}
+  }
+
+  commitLiveTurn() {
+    clearTimeout(this.liveSilenceTimer);
+    const userCap = document.getElementById("live-user-transcript");
+    const spokenText = (this.sttConfirmed || userCap?.textContent || "").trim();
+
+    try { this.recognition?.stop(); } catch (_) {}
+
+    if (!spokenText) {
+      if (this.isLiveActive && !this.liveMicPaused) {
+        setTimeout(() => this.startLiveListening(), 250);
+      }
+      return;
+    }
+
+    this.sttConfirmed = "";
+    let liveAttachment = null;
+
+    // التقاط إطار حي من الكاميرا إن كانت مفتوحة
+    if (this.liveCameraStream) {
+      liveAttachment = this.captureLiveVideoFrame();
+    }
+
+    this.sendMessage(spokenText, { fromLive: true, liveAttachment });
+  }
+
+  async toggleLiveCamera() {
+    if (this.liveCameraStream) {
+      this.stopLiveCamera();
+    } else {
+      await this.startLiveCamera();
+    }
+  }
+
+  async startLiveCamera() {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.updateLiveState("listening", "الكاميرا غير مدعومة في هذا المتصفح.");
+      return;
+    }
+
+    this.stopLiveCamera();
+
+    try {
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: this.liveCameraFacing, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+      } catch (_) {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+
+      this.liveCameraStream = stream;
+      const video = document.getElementById("live-video");
+      const camStage = document.getElementById("live-camera-stage");
+      const orbStage = document.getElementById("live-orb-stage");
+      const camBtn = document.getElementById("live-cam-btn");
+
+      if (video) {
+        video.srcObject = stream;
+        await video.play().catch(() => {});
+      }
+      if (camStage) camStage.style.display = "block";
+      if (orbStage) orbStage.style.display = "none";
+      if (camBtn) camBtn.classList.add("active");
+
+      this.updateLiveState("listening", "الكاميرا جاهزة، اسألني عما تراه...");
+    } catch (_) {
+      this.updateLiveState("listening", "تعذر الوصول للكاميرا، تأكد من منح الإذن.");
+    }
+  }
+
+  stopLiveCamera() {
+    if (this.liveCameraStream) {
+      this.liveCameraStream.getTracks().forEach((t) => t.stop());
+      this.liveCameraStream = null;
+    }
+    const video = document.getElementById("live-video");
+    const camStage = document.getElementById("live-camera-stage");
+    const orbStage = document.getElementById("live-orb-stage");
+    const camBtn = document.getElementById("live-cam-btn");
+
+    if (video) video.srcObject = null;
+    if (camStage) camStage.style.display = "none";
+    if (orbStage) orbStage.style.display = "flex";
+    if (camBtn) camBtn.classList.remove("active");
+  }
+
+  async flipLiveCamera() {
+    this.liveCameraFacing = this.liveCameraFacing === "environment" ? "user" : "environment";
+    if (this.liveCameraStream) {
+      await this.startLiveCamera();
+    }
+  }
+
+  captureLiveVideoFrame() {
+    const video = document.getElementById("live-video");
+    if (!video || !video.videoWidth || !video.videoHeight) return null;
+
+    // نسخة عالية الدقة لإرسالها للنموذج
+    const maxDim = 1024;
+    let w = video.videoWidth;
+    let h = video.videoHeight;
+    if (w > maxDim || h > maxDim) {
+      if (w > h) {
+        h = Math.round((h * maxDim) / w);
+        w = maxDim;
+      } else {
+        w = Math.round((w * maxDim) / h);
+        h = maxDim;
+      }
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext("2d").drawImage(video, 0, 0, w, h);
+    const fullUrl = canvas.toDataURL("image/jpeg", 0.78);
+
+    // نسخة مصغرة للعرض في فقاعة المحادثة
+    const thumbScale = Math.min(1, 420 / Math.max(w, h));
+    const tCanvas = document.createElement("canvas");
+    tCanvas.width = Math.round(w * thumbScale);
+    tCanvas.height = Math.round(h * thumbScale);
+    tCanvas.getContext("2d").drawImage(video, 0, 0, tCanvas.width, tCanvas.height);
+    const previewUrl = tCanvas.toDataURL("image/jpeg", 0.65);
+
+    return {
+      type: "image",
+      name: `live_cam_${Date.now()}.jpg`,
+      mimeType: "image/jpeg",
+      data: fullUrl.split(",")[1] || "",
+      previewUrl
+    };
   }
 
   // ================= الصوت العربي (TTS & STT) =================
@@ -632,9 +954,19 @@ class KaramAiAssistant {
     window.speechSynthesis.onvoiceschanged = loadVoice;
   }
 
-  speakArabic(text, force = false) {
-    if (!force && !this.voiceEnabled) return;
-    if (!("speechSynthesis" in window)) return;
+  speakArabic(text, force = false, onComplete = null) {
+    if (this.isLiveActive && this.liveMuted) {
+      if (typeof onComplete === "function") onComplete();
+      return;
+    }
+    if (!force && !this.voiceEnabled) {
+      if (typeof onComplete === "function") onComplete();
+      return;
+    }
+    if (!("speechSynthesis" in window)) {
+      if (typeof onComplete === "function") onComplete();
+      return;
+    }
 
     this.stopSpeaking();
     const clean = text
@@ -645,9 +977,16 @@ class KaramAiAssistant {
       .replace(/\s+/g, " ")
       .trim();
 
-    if (!clean) return;
+    if (!clean) {
+      if (typeof onComplete === "function") onComplete();
+      return;
+    }
+
     const chunks = clean.match(/[^.،؟!\n]{1,150}(?:[.،؟!\n]|$)/g) || [clean];
     this.isSpeaking = true;
+    if (this.isLiveActive) {
+      this.updateLiveState("speaking", "Karam AI يتحدث...");
+    }
 
     setTimeout(() => {
       if (!this.isSpeaking) return;
@@ -655,6 +994,7 @@ class KaramAiAssistant {
       const speakNext = () => {
         if (!this.isSpeaking || idx >= chunks.length) {
           this.isSpeaking = false;
+          if (typeof onComplete === "function") onComplete();
           return;
         }
         const u = new SpeechSynthesisUtterance(chunks[idx].trim());
@@ -667,6 +1007,7 @@ class KaramAiAssistant {
         };
         u.onerror = () => {
           this.isSpeaking = false;
+          if (typeof onComplete === "function") onComplete();
         };
         window.speechSynthesis.speak(u);
       };
@@ -703,22 +1044,58 @@ class KaramAiAssistant {
         if (e.results[i].isFinal) finalStr += t;
         else interimStr += t;
       }
-      if (finalStr.trim()) this.sttConfirmed = `${this.sttConfirmed} ${finalStr}`.trim();
+      if (finalStr.trim()) {
+        this.sttConfirmed = `${this.sttConfirmed} ${finalStr}`.trim();
+      }
       const spoken = (this.sttConfirmed || interimStr).trim();
+
+      if (this.isLiveActive) {
+        const userCap = document.getElementById("live-user-transcript");
+        if (userCap && spoken) userCap.textContent = spoken;
+
+        clearTimeout(this.liveSilenceTimer);
+        if (spoken) {
+          this.liveSilenceTimer = setTimeout(() => {
+            if (this.isLiveActive && !this.isBusy) {
+              this.sttConfirmed = spoken;
+              this.commitLiveTurn();
+            }
+          }, 1350);
+        }
+        return;
+      }
+
       if (input && spoken) {
         input.value = this.sttPrefix ? `${this.sttPrefix} ${spoken}`.trim() : spoken;
         this.autoResizeTextarea(input);
       }
     };
 
-    rec.onerror = () => {
+    rec.onerror = (e) => {
       this.isListening = false;
       document.getElementById("mic-btn")?.classList.remove("listening");
+
+      if (this.isLiveActive && !this.liveMicPaused && !this.isBusy && !this.isSpeaking) {
+        const err = e?.error || "";
+        if (err === "no-speech" || err === "aborted") {
+          setTimeout(() => this.startLiveListening(), 350);
+        }
+      }
     };
 
     rec.onend = () => {
       this.isListening = false;
       document.getElementById("mic-btn")?.classList.remove("listening");
+
+      if (this.isLiveActive) {
+        if (this.sttConfirmed && !this.isBusy) {
+          this.commitLiveTurn();
+        } else if (!this.liveMicPaused && !this.isBusy && !this.isSpeaking) {
+          setTimeout(() => this.startLiveListening(), 300);
+        }
+        return;
+      }
+
       const input = document.getElementById("prompt-input");
       const fullText = (input?.value || "").trim();
       if (this.voiceAutoSend && this.sttConfirmed && fullText && !this.isBusy) {
@@ -849,11 +1226,6 @@ class KaramAiAssistant {
     document.getElementById("toggle-sidebar-close")?.addEventListener("click", () => sidebar?.classList.remove("open"));
     document.getElementById("new-chat-btn")?.addEventListener("click", () => this.startNewChat());
 
-    document.getElementById("open-settings-btn")?.addEventListener("click", () => {
-      sidebar?.classList.remove("open");
-      modal?.classList.add("open");
-    });
-    document.getElementById("header-settings-btn")?.addEventListener("click", () => modal?.classList.add("open"));
     document.getElementById("close-settings-btn")?.addEventListener("click", () => modal?.classList.remove("open"));
     modal?.addEventListener("click", (e) => {
       if (e.target === modal) modal.classList.remove("open");
@@ -920,23 +1292,112 @@ class KaramAiAssistant {
       modal?.classList.remove("open");
     });
 
-    document.querySelectorAll(".suggestion-card").forEach((card) => {
+    // بطاقات الاقتراحات
+    document.querySelectorAll(".suggestion-card[data-prompt]").forEach((card) => {
       card.addEventListener("click", () => {
         const prompt = card.getAttribute("data-prompt");
         if (prompt) this.sendMessage(prompt);
       });
     });
 
-    document.getElementById("attach-btn")?.addEventListener("click", () => {
+    document.getElementById("welcome-live-card")?.addEventListener("click", () => this.openLiveMode());
+
+    // قائمة المرفقات (كاميرا / صور / ملفات)
+    document.getElementById("attach-menu-btn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const pop = document.getElementById("attach-popover");
+      if (pop) {
+        pop.style.display = pop.style.display === "none" ? "flex" : "none";
+      }
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("#attach-popover") && !e.target.closest("#attach-menu-btn")) {
+        this.closeAttachPopover();
+      }
+    });
+
+    document.getElementById("open-camera-btn")?.addEventListener("click", () => {
+      this.closeAttachPopover();
+      document.getElementById("camera-input")?.click();
+    });
+
+    document.getElementById("open-gallery-btn")?.addEventListener("click", () => {
+      this.closeAttachPopover();
+      document.getElementById("image-input")?.click();
+    });
+
+    document.getElementById("open-file-btn")?.addEventListener("click", () => {
+      this.closeAttachPopover();
       document.getElementById("file-input")?.click();
     });
 
-    document.getElementById("file-input")?.addEventListener("change", (e) => {
-      this.handleFileSelected(e.target.files?.[0]);
+    ["camera-input", "image-input", "file-input"].forEach((id) => {
+      document.getElementById(id)?.addEventListener("change", (e) => {
+        this.handleFileSelected(e.target.files?.[0]);
+      });
     });
 
     document.getElementById("remove-attachment-btn")?.addEventListener("click", () => {
       this.clearAttachment();
+    });
+
+    // عارض تكبير الصور
+    document.getElementById("lightbox-close")?.addEventListener("click", () => this.closeLightbox());
+    document.getElementById("image-lightbox")?.addEventListener("click", (e) => {
+      if (e.target.id === "image-lightbox") this.closeLightbox();
+    });
+
+    // أحداث وضع Karam Live
+    document.getElementById("live-mode-btn")?.addEventListener("click", () => this.openLiveMode());
+    document.getElementById("header-live-btn")?.addEventListener("click", () => this.openLiveMode());
+    document.getElementById("live-close-btn")?.addEventListener("click", () => this.closeLiveMode());
+
+    document.getElementById("live-mic-btn")?.addEventListener("click", () => {
+      this.liveMicPaused = !this.liveMicPaused;
+      this.updateLiveMicButton();
+      if (this.liveMicPaused) {
+        clearTimeout(this.liveSilenceTimer);
+        try { this.recognition?.stop(); } catch (_) {}
+        this.updateLiveState("listening", "الميكروفون متوقف مؤقتاً");
+      } else {
+        this.startLiveListening();
+      }
+    });
+
+    document.getElementById("live-action-pill")?.addEventListener("click", () => {
+      if (this.isSpeaking) {
+        // مقاطعة المساعد فوراً للاستماع للمستخدم
+        this.stopSpeaking();
+        this.liveMicPaused = false;
+        this.updateLiveMicButton();
+        this.startLiveListening();
+      } else if (!this.isBusy) {
+        this.commitLiveTurn();
+      }
+    });
+
+    document.getElementById("live-cam-btn")?.addEventListener("click", () => this.toggleLiveCamera());
+    document.getElementById("live-flip-cam-btn")?.addEventListener("click", () => this.flipLiveCamera());
+
+    document.getElementById("live-mute-btn")?.addEventListener("click", (e) => {
+      this.liveMuted = !this.liveMuted;
+      const btn = e.currentTarget;
+      btn.classList.toggle("active", this.liveMuted);
+      btn.innerHTML = this.liveMuted
+        ? '<i class="fa-solid fa-volume-xmark"></i>'
+        : '<i class="fa-solid fa-volume-high"></i>';
+      if (this.liveMuted && this.isSpeaking) {
+        this.stopSpeaking();
+        if (!this.liveMicPaused) this.startLiveListening();
+      }
+    });
+
+    document.getElementById("live-captions-btn")?.addEventListener("click", (e) => {
+      this.liveShowCaptions = !this.liveShowCaptions;
+      e.currentTarget.classList.toggle("active", this.liveShowCaptions);
+      const box = document.getElementById("live-caption-box");
+      if (box) box.style.display = this.liveShowCaptions ? "flex" : "none";
     });
 
     document.getElementById("mic-btn")?.addEventListener("click", () => this.toggleMic());
