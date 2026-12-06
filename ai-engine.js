@@ -128,7 +128,7 @@ class KaramAiAssistant {
     return [
       `الوقت الحالي للمستخدم: ${localDate} (ISO: ${nowIso}).`,
       "لديك صلاحية تنفيذ أوامر مباشرة في تطبيقات جوجل الخاصة بالمستخدم (Google Calendar, Google Docs, Google Sheets).",
-      "إذا طلب المستخدم صراحةً إضافة موعد في التقويم، أو عرض مواعيده القادمة، أو إنشاء مستند Google Docs، أو إنشاء جدول بيانات Google Sheets؛ أضف في نهاية ردك سطراً واحداً بالصيغة التالية دون أي نص بعده:",
+      "إذا طلب المستخدم صراحةً إضافة موعد في التقويم، أو عرض مواعيده القادمة، أو إنشاء مستند Google Docs، أو إنشاء جدول بيانات Google Sheets؛ أضف في نهاية ردك سطراً واحداً بصيغة JSON صالحة تماماً بدون أي فواصل زائدة وبدون أي نص بعده:",
       '[[WORKSPACE_ACTION:{"tool":"اسم_الأداة","params":{...}}]]',
       "الأدوات المتاحة:",
       '1) إضافة موعد في التقويم: {"tool":"create_calendar_event","params":{"title":"عنوان الموعد","startTime":"YYYY-MM-DDTHH:mm:ss+02:00","endTime":"YYYY-MM-DDTHH:mm:ss+02:00","description":"وصف اختياري"}}',
@@ -139,16 +139,102 @@ class KaramAiAssistant {
     ].join("\n");
   }
 
-  async processWorkspaceDirectives(rawReply) {
-    const match = rawReply.match(/\[\[WORKSPACE_ACTION:([\s\S]*?)\]\]/);
-    let cleanText = rawReply.replace(/\[\[WORKSPACE_ACTION:[\s\S]*?\]\]/g, "").trim();
+  sanitizeJsonString(raw) {
+    let out = "";
+    let inStr = false;
+    let esc = false;
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (esc) {
+        out += ch;
+        esc = false;
+        continue;
+      }
+      if (ch === "\\") {
+        out += ch;
+        esc = true;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = !inStr;
+        out += ch;
+        continue;
+      }
+      if (inStr) {
+        if (ch === "\n") out += "\\n";
+        else if (ch === "\r") out += "\\r";
+        else if (ch === "\t") out += "\\t";
+        else out += ch;
+      } else {
+        if (ch === ",") {
+          let j = i + 1;
+          while (j < raw.length && /\s/.test(raw[j])) j++;
+          if (raw[j] === "}" || raw[j] === "]") {
+            continue;
+          }
+        }
+        out += ch;
+      }
+    }
+    return out;
+  }
 
-    if (!match || !window.KaramWorkspace) {
+  async processWorkspaceDirectives(rawReply) {
+    const marker = "[[WORKSPACE_ACTION:";
+    const startIdx = rawReply.indexOf(marker);
+    if (startIdx === -1 || !window.KaramWorkspace) {
+      return rawReply.replace(/\[\[WORKSPACE_ACTION:[\s\S]*$/g, "").trim();
+    }
+
+    const jsonStart = rawReply.indexOf("{", startIdx + marker.length);
+    let jsonEnd = -1;
+    let depth = 0;
+    let inString = false;
+    let escapeNext = false;
+
+    if (jsonStart !== -1) {
+      for (let i = jsonStart; i < rawReply.length; i++) {
+        const ch = rawReply[i];
+        if (escapeNext) {
+          escapeNext = false;
+          continue;
+        }
+        if (ch === "\\") {
+          escapeNext = true;
+          continue;
+        }
+        if (ch === '"') {
+          inString = !inString;
+          continue;
+        }
+        if (!inString) {
+          if (ch === "{") depth++;
+          else if (ch === "}") {
+            depth--;
+            if (depth === 0) {
+              jsonEnd = i;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    let endIdx = rawReply.length;
+    if (jsonEnd !== -1) {
+      const closeBrackets = rawReply.indexOf("]]", jsonEnd);
+      endIdx = closeBrackets !== -1 ? closeBrackets + 2 : jsonEnd + 1;
+    }
+
+    let cleanText = (rawReply.slice(0, startIdx) + rawReply.slice(endIdx)).trim();
+
+    if (jsonStart === -1 || jsonEnd === -1) {
       return cleanText;
     }
 
     try {
-      const jsonStr = match[1].replace(/```json|```/gi, "").trim();
+      const rawJsonStr = rawReply.slice(jsonStart, jsonEnd + 1);
+      const jsonStr = this.sanitizeJsonString(rawJsonStr);
       const directive = JSON.parse(jsonStr);
       const tool = directive.tool;
       const params = directive.params || {};
