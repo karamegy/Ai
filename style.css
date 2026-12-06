@@ -15,8 +15,6 @@
   --border-strong: rgba(255, 255, 255, 0.13);
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
-  --safe-left: env(safe-area-inset-left, 0px);
-  --safe-right: env(safe-area-inset-right, 0px);
   --font-sans: 'IBM Plex Sans Arabic', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -34,20 +32,13 @@ html, body {
   color: var(--text-primary);
   height: 100vh;
   height: 100dvh;
-  width: 100%;
-  max-width: 100vw;
+  width: 100vw;
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
-  -webkit-text-size-adjust: 100%;
 }
 
-/* إخفاء أيقونة وزر الإعدادات عن الجميع إلا المدير */
-.admin-only {
-  display: none !important;
-}
-
-body.is-admin .admin-only {
-  display: flex !important;
+body {
+  padding-top: var(--safe-top);
 }
 
 /* شريط تمرير دقيق */
@@ -71,7 +62,6 @@ body.is-admin .admin-only {
   height: 100%;
   width: 100%;
   position: relative;
-  overflow: hidden;
 }
 
 .sidebar-backdrop {
@@ -84,7 +74,7 @@ body.is-admin .admin-only {
   background-color: var(--bg-sidebar);
   display: flex;
   flex-direction: column;
-  padding: calc(14px + var(--safe-top)) calc(12px + var(--safe-right)) calc(16px + var(--safe-bottom)) 12px;
+  padding: 14px 12px;
   gap: 14px;
   border-left: 1px solid var(--border-subtle);
   transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
@@ -97,12 +87,10 @@ body.is-admin .admin-only {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-shrink: 0;
 }
 
 .new-chat-btn {
   flex: 1;
-  min-width: 0;
   background-color: var(--bg-surface);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
@@ -133,12 +121,10 @@ body.is-admin .admin-only {
 
 .history-section {
   flex: 1;
-  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  -webkit-overflow-scrolling: touch;
 }
 
 .section-label {
@@ -167,7 +153,7 @@ body.is-admin .admin-only {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 9px 10px;
+  padding: 8px 10px;
   border-radius: 10px;
   cursor: pointer;
   font-size: 0.85rem;
@@ -198,11 +184,10 @@ body.is-admin .admin-only {
   border: none;
   color: var(--text-muted);
   cursor: pointer;
-  padding: 5px 6px;
-  font-size: 0.78rem;
+  padding: 4px 5px;
+  font-size: 0.76rem;
   border-radius: 6px;
-  opacity: 0.75;
-  flex-shrink: 0;
+  opacity: 0.7;
   transition: opacity 0.15s, color 0.15s, background 0.15s;
 }
 
@@ -218,7 +203,6 @@ body.is-admin .admin-only {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  flex-shrink: 0;
 }
 
 .sidebar-action-btn {
@@ -226,7 +210,7 @@ body.is-admin .admin-only {
   background: transparent;
   color: var(--text-secondary);
   border: none;
-  padding: 10px 10px;
+  padding: 9px 10px;
   border-radius: 10px;
   font-size: 0.85rem;
   font-weight: 500;
@@ -248,7 +232,7 @@ body.is-admin .admin-only {
   background-color: var(--bg-surface);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
-  padding: 10px 14px;
+  padding: 9px 14px;
   border-radius: 10px;
   font-weight: 600;
   font-size: 0.84rem;
@@ -273,7 +257,6 @@ body.is-admin .admin-only {
   border: 1px solid var(--border-subtle);
   padding: 7px 10px;
   border-radius: 12px;
-  gap: 6px;
 }
 
 .user-info {
@@ -281,7 +264,6 @@ body.is-admin .admin-only {
   align-items: center;
   gap: 9px;
   overflow: hidden;
-  min-width: 0;
 }
 
 .user-avatar {
@@ -301,7 +283,6 @@ body.is-admin .admin-only {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  min-width: 0;
 }
 
 .user-name {
@@ -327,7 +308,6 @@ body.is-admin .admin-only {
   border-radius: 50%;
   background: #34d399;
   display: inline-block;
-  flex-shrink: 0;
 }
 
 /* ================= الواجهة الرئيسية ================= */
@@ -336,55 +316,46 @@ body.is-admin .admin-only {
   display: flex;
   flex-direction: column;
   height: 100%;
-  width: 100%;
   background-color: var(--bg-main);
   overflow: hidden;
   min-width: 0;
 }
 
 .chat-header {
-  min-height: calc(56px + var(--safe-top));
-  padding: var(--safe-top) max(14px, var(--safe-right)) 0 max(14px, var(--safe-left));
+  height: 56px;
+  padding: 0 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
   border-bottom: 1px solid var(--border-subtle);
-  background: rgba(14, 15, 18, 0.9);
+  background: rgba(14, 15, 18, 0.85);
   backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   flex-shrink: 0;
-  z-index: 20;
 }
 
 .header-left {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
+  gap: 10px;
 }
 
 .brand-title-group {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  gap: 10px;
 }
 
 .app-title {
-  font-size: 1.02rem;
+  font-size: 1.05rem;
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--text-primary);
-  white-space: nowrap;
 }
 
 .select-pill-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
-  min-width: 0;
 }
 
 .model-pill-select {
@@ -393,15 +364,13 @@ body.is-admin .admin-only {
   background: var(--bg-surface);
   color: var(--text-secondary);
   border: 1px solid var(--border-strong);
-  padding: 5px 10px 5px 24px;
+  padding: 4px 12px 4px 26px;
   border-radius: 8px;
   font-family: var(--font-mono);
   font-size: 0.74rem;
   font-weight: 500;
   outline: none;
   cursor: pointer;
-  max-width: 130px;
-  text-overflow: ellipsis;
   transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
 
@@ -412,7 +381,7 @@ body.is-admin .admin-only {
 
 .select-chevron {
   position: absolute;
-  left: 8px;
+  left: 9px;
   font-size: 0.62rem;
   color: var(--text-muted);
   pointer-events: none;
@@ -422,22 +391,20 @@ body.is-admin .admin-only {
   display: flex;
   align-items: center;
   gap: 4px;
-  flex-shrink: 0;
 }
 
 .icon-btn {
   background: transparent;
   border: none;
   color: var(--text-secondary);
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 0.95rem;
-  flex-shrink: 0;
   transition: background 0.15s, color 0.15s, transform 0.1s;
 }
 
@@ -463,10 +430,8 @@ body.is-admin .admin-only {
 /* ================= منطقة المحادثة والترحيب ================= */
 .chat-scroll-area {
   flex: 1;
-  min-height: 0;
   overflow-y: auto;
-  overflow-x: hidden;
-  padding: 16px max(16px, var(--safe-right)) 24px max(16px, var(--safe-left));
+  padding: 16px 16px 24px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -479,8 +444,8 @@ body.is-admin .admin-only {
   margin: auto 0;
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  padding: 12px 2px;
+  gap: 28px;
+  padding: 16px 4px;
 }
 
 .brand-mark-lg {
@@ -490,7 +455,7 @@ body.is-admin .admin-only {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-strong);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  margin-bottom: 12px;
+  margin-bottom: 14px;
   background-repeat: no-repeat;
   background-position: center;
   background-size: 20px 20px;
@@ -558,7 +523,6 @@ body.is-admin .admin-only {
   color: var(--accent);
   font-size: 0.88rem;
   opacity: 0.9;
-  flex-shrink: 0;
 }
 
 .suggestion-card .card-desc {
@@ -573,7 +537,7 @@ body.is-admin .admin-only {
   max-width: 720px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 22px;
 }
 
 .msg-row {
@@ -581,7 +545,6 @@ body.is-admin .admin-only {
   flex-direction: column;
   gap: 6px;
   width: 100%;
-  min-width: 0;
   animation: msgAppear 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -600,12 +563,11 @@ body.is-admin .admin-only {
   color: var(--text-primary);
   padding: 11px 16px;
   border-radius: 16px 16px 4px 16px;
-  max-width: 86%;
+  max-width: 85%;
   font-size: 0.95rem;
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
-  overflow-wrap: anywhere;
   unicode-bidi: plaintext;
 }
 
@@ -619,9 +581,6 @@ body.is-admin .admin-only {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .msg-row.model {
@@ -630,12 +589,11 @@ body.is-admin .admin-only {
 
 .model-msg-container {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: flex-start;
-  width: 100%;
-  min-width: 0;
 }
 
+/* شعار هندسي ثابت يغني عن أيقونة fa-sparkles غير المتاحة في النسخة المجانية */
 .model-avatar {
   width: 28px;
   height: 28px;
@@ -661,7 +619,6 @@ body.is-admin .admin-only {
   line-height: 1.78;
   color: var(--text-primary);
   word-break: break-word;
-  overflow-wrap: anywhere;
   unicode-bidi: plaintext;
 }
 
@@ -693,7 +650,6 @@ body.is-admin .admin-only {
   background: #121418;
   direction: ltr;
   text-align: left;
-  max-width: 100%;
 }
 
 .code-block-header {
@@ -717,7 +673,7 @@ body.is-admin .admin-only {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 6px;
+  padding: 2px 6px;
   border-radius: 5px;
   transition: color 0.15s, background 0.15s;
 }
@@ -730,9 +686,8 @@ body.is-admin .admin-only {
 .code-block-wrapper pre {
   padding: 12px 14px;
   overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
   font-family: var(--font-mono);
-  font-size: 0.82rem;
+  font-size: 0.83rem;
   line-height: 1.55;
   color: #e2e8f0;
 }
@@ -744,7 +699,6 @@ body.is-admin .admin-only {
 .model-msg-actions {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
   margin-top: 10px;
 }
@@ -753,9 +707,9 @@ body.is-admin .admin-only {
   background: transparent;
   border: 1px solid var(--border-subtle);
   color: var(--text-muted);
-  padding: 5px 10px;
+  padding: 4px 10px;
   border-radius: 8px;
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -777,8 +731,6 @@ body.is-admin .admin-only {
   border-radius: 12px;
   font-size: 0.86rem;
   line-height: 1.5;
-  overflow-wrap: anywhere;
-  word-break: break-word;
 }
 
 /* مؤشر الكتابة */
@@ -806,7 +758,7 @@ body.is-admin .admin-only {
 
 /* ================= شريط الإدخال السفلي ================= */
 .input-area {
-  padding: 8px max(12px, var(--safe-right)) calc(14px + var(--safe-bottom)) max(12px, var(--safe-left));
+  padding: 8px 16px calc(12px + var(--safe-bottom));
   background: var(--bg-main);
   display: flex;
   justify-content: center;
@@ -818,13 +770,11 @@ body.is-admin .admin-only {
   max-width: 720px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  min-width: 0;
+  gap: 7px;
 }
 
 .attachment-preview {
   align-self: flex-start;
-  max-width: 100%;
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   padding: 5px 11px;
@@ -836,19 +786,12 @@ body.is-admin .admin-only {
   gap: 8px;
 }
 
-.attachment-preview span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .attachment-preview button {
   background: none;
   border: none;
   color: var(--text-secondary);
   cursor: pointer;
   padding: 2px;
-  flex-shrink: 0;
 }
 
 .prompt-box {
@@ -870,12 +813,11 @@ body.is-admin .admin-only {
 
 .prompt-box textarea {
   flex: 1;
-  min-width: 0;
   background: transparent;
   border: none;
   color: var(--text-primary);
-  font-size: 0.96rem;
-  line-height: 1.5;
+  font-size: 0.95rem;
+  line-height: 1.55;
   max-height: 140px;
   padding: 7px 6px;
   resize: none;
@@ -887,8 +829,8 @@ body.is-admin .admin-only {
 }
 
 .prompt-icon-btn {
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
   border: none;
   background: transparent;
@@ -897,7 +839,7 @@ body.is-admin .admin-only {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.96rem;
+  font-size: 0.95rem;
   flex-shrink: 0;
   transition: background 0.15s, color 0.15s;
 }
@@ -920,8 +862,8 @@ body.is-admin .admin-only {
 }
 
 .send-btn {
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   border-radius: 11px;
   border: none;
   background: var(--accent);
@@ -930,7 +872,7 @@ body.is-admin .admin-only {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   flex-shrink: 0;
   transition: opacity 0.15s, transform 0.1s;
 }
@@ -950,10 +892,8 @@ body.is-admin .admin-only {
 
 .footer-note {
   text-align: center;
-  font-size: 0.69rem;
+  font-size: 0.7rem;
   color: var(--text-muted);
-  line-height: 1.35;
-  padding: 0 4px;
 }
 
 /* ================= نافذة الإعدادات ================= */
@@ -962,12 +902,11 @@ body.is-admin .admin-only {
   inset: 0;
   background: rgba(5, 6, 8, 0.76);
   backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
   z-index: 100;
   display: none;
   align-items: center;
   justify-content: center;
-  padding: calc(12px + var(--safe-top)) max(12px, var(--safe-right)) calc(14px + var(--safe-bottom)) max(12px, var(--safe-left));
+  padding: 16px;
 }
 
 .modal-overlay.open {
@@ -977,7 +916,6 @@ body.is-admin .admin-only {
 .modal-card {
   width: 100%;
   max-width: 460px;
-  max-height: calc(100dvh - 26px - var(--safe-top) - var(--safe-bottom));
   background: var(--bg-sidebar);
   border: 1px solid var(--border-strong);
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
@@ -988,12 +926,11 @@ body.is-admin .admin-only {
 }
 
 .modal-header {
-  padding: 13px 16px;
+  padding: 14px 18px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-shrink: 0;
 }
 
 .modal-header h3 {
@@ -1005,14 +942,12 @@ body.is-admin .admin-only {
 }
 
 .modal-body {
-  padding: 14px 16px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 13px;
-  flex: 1;
-  min-height: 0;
+  gap: 14px;
+  max-height: 72dvh;
   overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
 }
 
 .form-group {
@@ -1030,13 +965,12 @@ body.is-admin .admin-only {
 .form-group input,
 .form-group select,
 .form-group textarea {
-  width: 100%;
   background: var(--bg-input);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
-  padding: 10px 12px;
-  font-size: 0.9rem;
+  padding: 9px 12px;
+  font-size: 0.88rem;
   outline: none;
   transition: border-color 0.15s;
 }
@@ -1067,15 +1001,14 @@ body.is-admin .admin-only {
   font-size: 0.85rem;
   color: var(--text-primary);
   cursor: pointer;
-  min-height: 32px;
 }
 
 /* مفتاح تبديل حديث بدل مربع الاختيار التقليدي */
 .switch-input {
   appearance: none;
   -webkit-appearance: none;
-  width: 42px;
-  height: 24px;
+  width: 40px;
+  height: 22px;
   background: var(--bg-input);
   border: 1px solid var(--border-strong);
   border-radius: 999px;
@@ -1090,8 +1023,8 @@ body.is-admin .admin-only {
   position: absolute;
   top: 2px;
   right: 2px;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: var(--text-secondary);
   transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background 0.2s;
@@ -1112,16 +1045,15 @@ body.is-admin .admin-only {
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
   border-radius: 8px;
-  padding: 6px 10px;
+  padding: 5px 10px;
   font-family: var(--font-mono);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   outline: none;
 }
 
 .modal-footer {
-  padding: 12px 16px;
+  padding: 12px 18px;
   border-top: 1px solid var(--border-subtle);
-  flex-shrink: 0;
 }
 
 .btn-save-primary {
@@ -1129,10 +1061,10 @@ body.is-admin .admin-only {
   background: var(--accent);
   color: var(--accent-contrast);
   border: none;
-  padding: 12px;
+  padding: 11px;
   border-radius: 11px;
   font-weight: 700;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   cursor: pointer;
   transition: opacity 0.15s, transform 0.1s;
 }
@@ -1145,7 +1077,6 @@ body.is-admin .admin-only {
   transform: scale(0.99);
 }
 
-/* ================= التوافق مع جميع الهواتف ================= */
 @media (max-width: 768px) {
   .mobile-only {
     display: flex;
@@ -1155,118 +1086,45 @@ body.is-admin .admin-only {
     position: fixed;
     right: 0;
     top: 0;
-    bottom: 0;
-    height: 100dvh;
-    width: min(280px, 84vw);
-    padding-top: max(36px, calc(14px + var(--safe-top)));
-    padding-bottom: max(48px, calc(16px + var(--safe-bottom)));
+    height: 100%;
     transform: translateX(100%);
-    box-shadow: -8px 0 32px rgba(0, 0, 0, 0.78);
+    box-shadow: -8px 0 32px rgba(0, 0, 0, 0.75);
   }
 
   .sidebar.open {
     transform: translateX(0);
   }
 
+  .sidebar.open ~ .chat-main::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.55);
+    z-index: 50;
+  }
+
+  .sidebar-backdrop {
+    display: none;
+  }
+
+  .sidebar.open + .sidebar-backdrop,
   .app-container:has(.sidebar.open) .sidebar-backdrop {
     display: block;
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.58);
+    background: rgba(0, 0, 0, 0.55);
     z-index: 55;
   }
 
-  .input-area {
-    padding-bottom: max(18px, calc(14px + var(--safe-bottom)));
-  }
-
-  .modal-overlay {
-    padding-top: max(28px, calc(12px + var(--safe-top)));
-    padding-bottom: max(48px, calc(14px + var(--safe-bottom)));
-  }
-
-  .modal-card {
-    max-height: calc(100dvh - 80px);
-  }
-
-  /* منع تكبير الشاشة التلقائي في iOS عند التركيز على الحقول */
-  .prompt-box textarea,
-  .form-group input,
-  .form-group textarea {
-    font-size: 16px;
-  }
-
   .welcome-greeting h1 {
-    font-size: 1.45rem;
+    font-size: 1.5rem;
   }
 
   .welcome-greeting p {
-    font-size: 0.9rem;
+    font-size: 0.92rem;
   }
 
   .suggestion-grid {
     grid-template-columns: 1fr;
-    gap: 8px;
   }
-
-  .suggestion-card {
-    padding: 12px 14px;
   }
-
-  .msg-bubble-user {
-    max-width: 90%;
-    font-size: 0.94rem;
-  }
-
-  .model-content-body {
-    font-size: 0.94rem;
-  }
-}
-
-/* الشاشات الصغيرة جداً (320px - 380px) */
-@media (max-width: 380px) {
-  .chat-header {
-    padding-left: 8px;
-    padding-right: 8px;
-    gap: 4px;
-  }
-
-  .header-left {
-    gap: 4px;
-  }
-
-  .brand-title-group {
-    gap: 5px;
-  }
-
-  .app-title {
-    font-size: 0.92rem;
-  }
-
-  .model-pill-select {
-    font-size: 0.68rem;
-    padding: 4px 8px 4px 20px;
-    max-width: 104px;
-  }
-
-  .icon-btn {
-    width: 34px;
-    height: 34px;
-    font-size: 0.9rem;
-  }
-
-  .prompt-box {
-    padding: 5px 6px;
-    gap: 2px;
-  }
-
-  .prompt-icon-btn,
-  .send-btn {
-    width: 35px;
-    height: 35px;
-  }
-
-  .footer-note {
-    font-size: 0.64rem;
-  }
-}
