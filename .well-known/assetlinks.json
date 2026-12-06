@@ -5,7 +5,7 @@
     ],
     "target": {
       "namespace": "android_app",
-      "package_name": "io.github.karamegy.Karam",
+      "package_name": "io.github.karamegy.ai",
       "sha256_cert_fingerprints": [
         "F6:25:68:72:63:F6:36:92:93:34:CF:17:A7:1C:E5:F8:16:D3:C8:64:88:EB:61:72:FD:D3:31:EE:E7:74:F9:BC"
       ]
