@@ -4,6 +4,7 @@ import {
   signInWithRedirect,
   signInWithPopup,
   signInWithCredential,
+  reauthenticateWithPopup,
   getRedirectResult,
   GoogleAuthProvider,
   signOut,
@@ -33,6 +34,32 @@ const LEGACY_GAS_URLS = [
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const FLASH_MODEL = "gemini-3-flash-preview";
 const OWNER_EMAIL = "haretg@gmail.com";
+const WORKSPACE_TOKEN_KEY = "karam_google_workspace_token";
+
+function saveWorkspaceToken(token) {
+  if (!token) return;
+  sessionStorage.setItem(WORKSPACE_TOKEN_KEY, token);
+  if (window.KaramWorkspace?.setToken) {
+    window.KaramWorkspace.setToken(token);
+  }
+}
+
+function clearWorkspaceToken() {
+  sessionStorage.removeItem(WORKSPACE_TOKEN_KEY);
+  if (window.KaramWorkspace?.clearToken) {
+    window.KaramWorkspace.clearToken();
+  }
+}
+
+function createWorkspaceGoogleProvider() {
+  const provider = new GoogleAuthProvider();
+  provider.addScope("email");
+  provider.addScope("profile");
+  provider.addScope("https://www.googleapis.com/auth/calendar.events");
+  provider.addScope("https://www.googleapis.com/auth/drive.file");
+  provider.setCustomParameters({ prompt: "select_account" });
+  return provider;
+}
 
 function isOwnerEmail(email) {
   return (email || "").trim().toLowerCase() === OWNER_EMAIL;
@@ -78,9 +105,18 @@ class KaramAiFirebaseManager {
   }
 
   initAuthObserver() {
-    getRedirectResult(auth).catch((err) => {
-      console.warn("Redirect Auth Info:", err?.code || err?.message);
-    });
+    getRedirectResult(auth)
+      .then((result) => {
+        if (result) {
+          const credential = GoogleAuthProvider.credentialFromResult(result);
+          if (credential?.accessToken) {
+            saveWorkspaceToken(credential.accessToken);
+          }
+        }
+      })
+      .catch((err) => {
+        console.warn("Redirect Auth Info:", err?.code || err?.message);
+      });
 
     onAuthStateChanged(auth, async (user) => {
       this.currentUser = user;
@@ -116,6 +152,7 @@ class KaramAiFirebaseManager {
         }
       } else {
         this.userProfileData = null;
+        clearWorkspaceToken();
         localStorage.setItem("karam_ai_selected_model", DEFAULT_MODEL);
         if (loginBtn) loginBtn.style.display = "flex";
         if (userProfile) userProfile.style.display = "none";
@@ -160,7 +197,16 @@ class KaramAiFirebaseManager {
     try {
       if (isCapacitorNative && window.Capacitor.Plugins?.FirebaseAuthentication) {
         try {
-          const result = await window.Capacitor.Plugins.FirebaseAuthentication.signInWithGoogle();
+          const result = await window.Capacitor.Plugins.FirebaseAuthentication.signInWithGoogle({
+            scopes: [
+              "https://www.googleapis.com/auth/calendar.events",
+              "https://www.googleapis.com/auth/drive.file"
+            ]
+          });
+          const accessToken = result?.credential?.accessToken || result?.accessToken;
+          if (accessToken) {
+            saveWorkspaceToken(accessToken);
+          }
           const idToken = result?.credential?.idToken || result?.idToken;
           if (idToken) {
             const credential = GoogleAuthProvider.credential(idToken);
@@ -172,13 +218,14 @@ class KaramAiFirebaseManager {
         }
       }
 
-      const provider = new GoogleAuthProvider();
-      provider.addScope("email");
-      provider.addScope("profile");
-      provider.setCustomParameters({ prompt: "select_account" });
+      const provider = createWorkspaceGoogleProvider();
 
       try {
-        await signInWithPopup(auth, provider);
+        const result = await signInWithPopup(auth, provider);
+        const credential = GoogleAuthProvider.credentialFromResult(result);
+        if (credential?.accessToken) {
+          saveWorkspaceToken(credential.accessToken);
+        }
       } catch (popupErr) {
         const code = popupErr?.code || "";
         if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
@@ -208,8 +255,25 @@ class KaramAiFirebaseManager {
     }
   }
 
+  async refreshWorkspaceToken() {
+    if (!this.currentUser) return "";
+    try {
+      const provider = createWorkspaceGoogleProvider();
+      const result = await reauthenticateWithPopup(this.currentUser, provider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (credential?.accessToken) {
+        saveWorkspaceToken(credential.accessToken);
+        return credential.accessToken;
+      }
+    } catch (err) {
+      console.warn("Workspace token refresh warning:", err?.message);
+    }
+    return "";
+  }
+
   async logoutUser() {
     try {
+      clearWorkspaceToken();
       if (window.Capacitor?.isNativePlatform?.() && window.Capacitor.Plugins?.FirebaseAuthentication) {
         await window.Capacitor.Plugins.FirebaseAuthentication.signOut().catch(() => {});
       }
@@ -378,7 +442,8 @@ document.addEventListener("DOMContentLoaded", () => {
     saveAiSettings: (s) => manager.saveAiSettings(s),
     saveChatSession: (c) => manager.saveChatSession(c),
     loadChatSessions: () => manager.loadChatSessions(),
-    deleteChatSession: (id) => manager.deleteChatSession(id)
+    deleteChatSession: (id) => manager.deleteChatSession(id),
+    refreshWorkspaceToken: () => manager.refreshWorkspaceToken()
   };
 
   if ("serviceWorker" in navigator) {
