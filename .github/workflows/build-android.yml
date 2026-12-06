@@ -44,6 +44,127 @@ jobs:
           cp -r *.html *.js *.css manifest.json *.png *.svg *.ico *.webp .well-known assets icons www/ 2>/dev/null || true
           rm -f www/package.json www/package-lock.json www/capacitor.config.json www/google-services.json
 
+          # حقن جسر الصوت (SpeechSynthesis + SpeechSynthesisUtterance) في بداية صفحات HTML
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const ttsBridge = `<script>
+            (function() {
+              if (typeof window.SpeechSynthesisUtterance === "undefined") {
+                window.SpeechSynthesisUtterance = function(text) {
+                  this.text = text || "";
+                  this.lang = "ar-EG";
+                  this.rate = 1.0;
+                  this.pitch = 1.0;
+                  this.volume = 1.0;
+                  this.voice = null;
+                  this.onstart = null;
+                  this.onend = null;
+                  this.onerror = null;
+                };
+              }
+
+              var activeUtterance = null;
+              var synthState = {
+                speaking: false,
+                paused: false,
+                pending: false,
+                onvoiceschanged: null,
+                getVoices: function() {
+                  return [{
+                    name: "Arabic Egypt (Google)",
+                    lang: "ar-EG",
+                    default: true,
+                    localService: true,
+                    voiceURI: "ar-EG"
+                  }];
+                },
+                speak: function(utterance) {
+                  var text = (typeof utterance === "string") ? utterance : (utterance && utterance.text ? utterance.text : "");
+                  var lang = (utterance && utterance.lang) ? utterance.lang : "ar-EG";
+                  var rate = (utterance && utterance.rate) ? utterance.rate : 1.0;
+                  var pitch = (utterance && utterance.pitch) ? utterance.pitch : 1.0;
+                  if (!text || !text.trim()) return;
+
+                  activeUtterance = (typeof utterance === "object") ? utterance : null;
+                  synthState.speaking = true;
+                  synthState.paused = false;
+
+                  function invokeNative(attempts) {
+                    var nativeTTS = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeTTS;
+                    if (nativeTTS) {
+                      if (activeUtterance && typeof activeUtterance.onstart === "function") {
+                        try { activeUtterance.onstart(); } catch (e) {}
+                      }
+                      nativeTTS.speak({ text: text, lang: lang, rate: rate, pitch: pitch }).catch(function() {
+                        synthState.speaking = false;
+                        if (activeUtterance && typeof activeUtterance.onerror === "function") {
+                          try { activeUtterance.onerror(); } catch (e) {}
+                        }
+                      });
+                    } else if (attempts < 20) {
+                      setTimeout(function() { invokeNative(attempts + 1); }, 150);
+                    }
+                  }
+                  invokeNative(0);
+                },
+                cancel: function() {
+                  synthState.speaking = false;
+                  synthState.paused = false;
+                  var nativeTTS = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeTTS;
+                  if (nativeTTS) {
+                    nativeTTS.stop().catch(function() {});
+                  }
+                  if (activeUtterance && typeof activeUtterance.onend === "function") {
+                    try { activeUtterance.onend(); } catch (e) {}
+                  }
+                  activeUtterance = null;
+                },
+                pause: function() { this.cancel(); },
+                resume: function() {}
+              };
+
+              try {
+                Object.defineProperty(window, "speechSynthesis", {
+                  value: synthState,
+                  writable: true,
+                  configurable: true
+                });
+              } catch (e) {
+                window.speechSynthesis = synthState;
+              }
+
+              function attachNativeListener() {
+                var nativeTTS = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeTTS;
+                if (nativeTTS && typeof nativeTTS.addListener === "function") {
+                  nativeTTS.addListener("ttsDone", function() {
+                    synthState.speaking = false;
+                    if (activeUtterance && typeof activeUtterance.onend === "function") {
+                      try { activeUtterance.onend(); } catch (e) {}
+                    }
+                    activeUtterance = null;
+                  });
+                } else {
+                  setTimeout(attachNativeListener, 400);
+                }
+              }
+              attachNativeListener();
+            })();
+            </script>`;
+
+            const htmlFiles = fs.readdirSync("www").filter(f => f.endsWith(".html"));
+            for (const file of htmlFiles) {
+              const filePath = path.join("www", file);
+              let html = fs.readFileSync(filePath, "utf8");
+              if (html.includes("<head>")) {
+                html = html.replace("<head>", "<head>\n" + ttsBridge);
+              } else {
+                html = ttsBridge + "\n" + html;
+              }
+              fs.writeFileSync(filePath, html, "utf8");
+            }
+          '
+
           if [ ! -f "package.json" ]; then
             npm init -y
           fi
@@ -168,21 +289,29 @@ jobs:
           }
           EOF
 
-          # كتابة MainActivity.java مع محرك النطق الصوتي المدمج NativeTTS
+          # كتابة MainActivity.java مع محرك Google TTS وتقسيم النصوص الطويلة
           rm -rf android/app/src/main/java/io/github/karamegy/Karam
           JAVA_DIR="android/app/src/main/java/io/github/karamegy/ai"
           mkdir -p "$JAVA_DIR"
           cat << 'EOF' > "$JAVA_DIR/MainActivity.java"
           package io.github.karamegy.ai;
 
+          import android.content.Context;
+          import android.media.AudioAttributes;
+          import android.media.AudioManager;
           import android.os.Bundle;
           import android.speech.tts.TextToSpeech;
+          import android.speech.tts.UtteranceProgressListener;
+          import android.util.Log;
           import android.webkit.WebSettings;
           import com.getcapacitor.BridgeActivity;
+          import com.getcapacitor.JSObject;
           import com.getcapacitor.Plugin;
           import com.getcapacitor.PluginCall;
           import com.getcapacitor.PluginMethod;
           import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.util.ArrayList;
+          import java.util.List;
           import java.util.Locale;
 
           public class MainActivity extends BridgeActivity {
@@ -198,41 +327,140 @@ jobs:
 
               @CapacitorPlugin(name = "NativeTTS")
               public static class NativeTTSPlugin extends Plugin implements TextToSpeech.OnInitListener {
+                  private static final String TAG = "KaramNativeTTS";
                   private TextToSpeech tts;
                   private boolean isReady = false;
+                  private int initAttempts = 0;
                   private String pendingText = null;
                   private float pendingRate = 1.0f;
                   private float pendingPitch = 1.0f;
                   private String pendingLang = "ar-EG";
+                  private String lastUtteranceId = "";
 
                   @Override
                   public void load() {
-                      tts = new TextToSpeech(getContext(), this);
+                      initAttempts = 0;
+                      initTTS(true);
+                  }
+
+                  private void initTTS(boolean preferGoogle) {
+                      isReady = false;
+                      initAttempts++;
+                      if (tts != null) {
+                          try {
+                              tts.stop();
+                              tts.shutdown();
+                          } catch (Exception ignored) {}
+                          tts = null;
+                      }
+                      if (preferGoogle) {
+                          tts = new TextToSpeech(getContext(), this, "com.google.android.tts");
+                      } else {
+                          tts = new TextToSpeech(getContext(), this);
+                      }
                   }
 
                   @Override
                   public void onInit(int status) {
-                      if (status == TextToSpeech.SUCCESS) {
+                      if (status == TextToSpeech.SUCCESS && tts != null) {
+                          AudioAttributes attrs = new AudioAttributes.Builder()
+                              .setUsage(AudioAttributes.USAGE_MEDIA)
+                              .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                              .build();
+                          tts.setAudioAttributes(attrs);
+
+                          tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                              @Override
+                              public void onStart(String utteranceId) {}
+
+                              @Override
+                              public void onDone(String utteranceId) {
+                                  if (utteranceId != null && utteranceId.equals(lastUtteranceId)) {
+                                      notifyListeners("ttsDone", new JSObject());
+                                  }
+                              }
+
+                              @Override
+                              public void onError(String utteranceId) {
+                                  notifyListeners("ttsDone", new JSObject());
+                              }
+                          });
+
+                          int langRes = applyLanguage(pendingLang);
+                          if ((langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) && initAttempts < 2) {
+                              initTTS(false);
+                              return;
+                          }
+
                           isReady = true;
-                          applyLanguage(pendingLang);
-                          if (pendingText != null && !pendingText.isEmpty()) {
+                          if (pendingText != null && !pendingText.trim().isEmpty()) {
                               String textToSpeak = pendingText;
                               pendingText = null;
-                              tts.setSpeechRate(pendingRate);
-                              tts.setPitch(pendingPitch);
-                              tts.speak(textToSpeak, TextToSpeech.QUEUE_FLUSH, null, "karam_tts");
+                              speakInternal(textToSpeak, pendingRate, pendingPitch, pendingLang);
+                          }
+                      } else {
+                          Log.e(TAG, "TTS init failed: " + status);
+                          if (initAttempts < 2) {
+                              initTTS(false);
                           }
                       }
                   }
 
-                  private void applyLanguage(String lang) {
-                      if (tts == null) return;
+                  private int applyLanguage(String lang) {
+                      if (tts == null) return TextToSpeech.LANG_NOT_SUPPORTED;
                       Locale locale = (lang != null && lang.contains("-"))
                           ? new Locale(lang.split("-")[0], lang.split("-")[1])
                           : new Locale(lang != null ? lang : "ar");
                       int res = tts.setLanguage(locale);
                       if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                          tts.setLanguage(new Locale("ar"));
+                          res = tts.setLanguage(new Locale("ar"));
+                      }
+                      if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                          res = tts.setLanguage(Locale.US);
+                      }
+                      return res;
+                  }
+
+                  private void speakInternal(String rawText, float rate, float pitch, String lang) {
+                      if (tts == null) return;
+                      try {
+                          AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+                          if (am != null) {
+                              am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+                          }
+                      } catch (Exception ignored) {}
+
+                      applyLanguage(lang);
+                      tts.setSpeechRate(rate);
+                      tts.setPitch(pitch);
+
+                      String cleanText = rawText.replaceAll("[*#`_~]", " ").trim();
+                      if (cleanText.isEmpty()) return;
+
+                      int maxLen = 3500;
+                      List<String> chunks = new ArrayList<>();
+                      int idx = 0;
+                      while (idx < cleanText.length()) {
+                          int end = Math.min(idx + maxLen, cleanText.length());
+                          if (end < cleanText.length()) {
+                              int lastSpace = cleanText.lastIndexOf(' ', end);
+                              if (lastSpace > idx) end = lastSpace;
+                          }
+                          chunks.add(cleanText.substring(idx, end).trim());
+                          idx = end;
+                      }
+
+                      for (int i = 0; i < chunks.size(); i++) {
+                          String chunk = chunks.get(i);
+                          if (chunk.isEmpty()) continue;
+                          int queueMode = (i == 0) ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
+                          String uId = "karam_tts_" + System.currentTimeMillis() + "_" + i;
+                          if (i == chunks.size() - 1) {
+                              lastUtteranceId = uId;
+                          }
+                          Bundle params = new Bundle();
+                          params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
+                          tts.speak(chunk, queueMode, params, uId);
                       }
                   }
 
@@ -257,16 +485,14 @@ jobs:
                           pendingPitch = pitch;
                           pendingLang = lang;
                           if (tts == null) {
-                              tts = new TextToSpeech(getContext(), this);
+                              initAttempts = 0;
+                              initTTS(true);
                           }
                           call.resolve();
                           return;
                       }
 
-                      applyLanguage(lang);
-                      tts.setSpeechRate(rate);
-                      tts.setPitch(pitch);
-                      tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "karam_tts");
+                      speakInternal(text, rate, pitch, lang);
                       call.resolve();
                   }
 
@@ -274,7 +500,7 @@ jobs:
                   public void stop(PluginCall call) {
                       pendingText = null;
                       if (tts != null) {
-                          tts.stop();
+                          try { tts.stop(); } catch (Exception ignored) {}
                       }
                       call.resolve();
                   }
@@ -282,8 +508,10 @@ jobs:
                   @Override
                   protected void handleOnDestroy() {
                       if (tts != null) {
-                          tts.stop();
-                          tts.shutdown();
+                          try {
+                              tts.stop();
+                              tts.shutdown();
+                          } catch (Exception ignored) {}
                       }
                       super.handleOnDestroy();
                   }
@@ -291,7 +519,10 @@ jobs:
           }
           EOF
 
-          # إضافة الصلاحيات وتصريح محرك الصوت TTS_SERVICE في AndroidManifest.xml
+          # حماية NativeTTSPlugin من الحذف في نسخة Release
+          echo "-keep class io.github.karamegy.ai.** { *; }" >> android/app/proguard-rules.pro
+
+          # إضافة الصلاحيات وتصريح محرك الصوت Google TTS في AndroidManifest.xml
           node -e '
             const fs = require("fs");
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
@@ -310,8 +541,8 @@ jobs:
             if (tags) {
               xml = xml.replace("<application", `${tags}\n\n    <application`);
             }
-            if (!xml.includes("android.intent.action.TTS_SERVICE")) {
-              const ttsQuery = `    <queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n    </queries>\n\n`;
+            if (!xml.includes("com.google.android.tts")) {
+              const ttsQuery = `    <queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n        <package android:name="com.google.android.tts" />\n    </queries>\n\n`;
               xml = xml.replace("<application", `${ttsQuery}    <application`);
             }
             fs.writeFileSync(manifestPath, xml, "utf8");
