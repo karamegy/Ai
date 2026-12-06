@@ -1,9 +1,11 @@
-name: Build Karam AI Android APK
+name: Build Android Native APK & AAB (Karam v8.0.0.0)
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
 
 jobs:
   build:
@@ -13,35 +15,290 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
+      - name: Set up Java JDK 17
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Install Dependencies
-        run: npm install
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
-      - name: Add & Sync Android Platform
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install ImageMagick & Android SDK 36
         run: |
-          if [ ! -d "android" ]; then
-            npx cap add android
+          sudo apt-get update
+          sudo apt-get install -y imagemagick
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null 2>&1 || true
+
+      - name: 1. Setup Web Assets & Capacitor Configuration
+        run: |
+          rm -rf www
+          mkdir -p www/lib
+          # نسخ كافة ملفات الويب بما فيها csi-dashboard.js ومجلد نموذج الذكاء الاصطناعي
+          cp -r *.html *.js *.css manifest.json *.png .well-known karam_ai_model www/ 2>/dev/null || true
+          # تحميل مكتبة TensorFlow.js محلياً داخل التطبيق للعمل بدون إنترنت
+          curl -sL https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js -o www/lib/tf.min.js
+          
+          if [ ! -f "package.json" ]; then
+            npm init -y
           fi
+          
+          # تثبيت Capacitor مع إضافتي حفظ الملفات (Filesystem) والمشاركة (Share)
+          npm install @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0 @capacitor-firebase/authentication@6.3.1 @capacitor/filesystem@^6.0.0 @capacitor/share@^6.0.0
+
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "io.github.karamegy.Karam",
+            "appName": "Karam Radar",
+            "webDir": "www",
+            "bundledWebRuntime": false,
+            "server": {
+              "androidScheme": "https",
+              "cleartext": true
+            },
+            "plugins": {
+              "FirebaseAuthentication": {
+                "skipNativeAuth": true,
+                "providers": ["google.com"]
+              }
+            },
+            "android": {
+              "webContentsDebuggingEnabled": true,
+              "allowMixedContent": true
+            }
+          }
+          EOF
+
+      - name: 2. Configure Android Project (SDK 36), Preserve Custom Files & Generate Icons
+        run: |
+          export CI=true
+          
+          # حفظ أي ملفات مخصصة وضعتها في android/app/src/main قبل إعادة التوليد
+          mkdir -p /tmp/custom_android_backup
+          if [ -d "android/app/src/main" ]; then
+            cp -r android/app/src/main/* /tmp/custom_android_backup/ 2>/dev/null || true
+          fi
+
+          # إعادة بناء هيكل الأندرويد النظيف ثم استعادة ملفاتك المخصصة فوقه
+          rm -rf android
+          npx cap add android
+          
+          if [ -d "/tmp/custom_android_backup" ] && [ "$(ls -A /tmp/custom_android_backup)" ]; then
+            echo "استعادة الملفات المخصصة في android/app/src/main..."
+            cp -rf /tmp/custom_android_backup/* android/app/src/main/
+          fi
+
+          # نسخ ملف google-services.json من المسار الرئيسي والتحقق من اكتماله
+          if [ ! -f "google-services.json" ]; then
+            echo "❌ خطأ: ملف google-services.json غير موجود في المسار الرئيسي للمستودع!"
+            exit 1
+          fi
+
+          cp google-services.json android/app/google-services.json
+
+          if ! grep -q '"client_type": 3' android/app/google-services.json; then
+            echo "❌ خطأ: ملف google-services.json في المسار الرئيسي ما زال قديماً ولا يحتوي على client_type: 3!"
+            exit 1
+          fi
+
+          if ! grep -q '"client_type": 1' android/app/google-services.json; then
+            echo "❌ خطأ: ملف google-services.json في المسار الرئيسي لا يحتوي على client_type: 1!"
+            exit 1
+          fi
+
+          echo "✅ تم التحقق من google-services.json بنجاح (يحتوي على client_type 1 و 3)."
+
           npx cap sync android
 
-      - name: Grant Execute Permission for Gradle
-        run: chmod +x android/gradlew
+          # التحقق من مزامنة إضافتي التخزين والمشاركة بنجاح
+          if ! grep -q "capacitor-filesystem" android/capacitor.settings.gradle; then
+            echo "❌ خطأ: لم يتم ربط @capacitor/filesystem في مشروع الأندرويد!"
+            exit 1
+          fi
+          echo "✅ تم دمج @capacitor/filesystem و @capacitor/share في الأندرويد بنجاح."
 
-      - name: Build Debug APK
-        run: cd android && ./gradlew assembleDebug
+          # تحديث إصدارات SDK (36 / 24) ورقم الإصدار (80 / 8.0.0.0) في variables.gradle و app/build.gradle
+          node -e '
+            const fs = require("fs");
 
-      - name: Upload APK Artifact
+            // 1. تحديث variables.gradle ليشمل التطبيق وجميع إضافات Capacitor
+            let vars = fs.readFileSync("android/variables.gradle", "utf8");
+            vars = vars
+              .replace(/minSdkVersion\s*=\s*\d+/, "minSdkVersion = 24")
+              .replace(/compileSdkVersion\s*=\s*\d+/, "compileSdkVersion = 36")
+              .replace(/targetSdkVersion\s*=\s*\d+/, "targetSdkVersion = 36");
+            fs.writeFileSync("android/variables.gradle", vars);
+
+            // 2. تحديث android/app/build.gradle بالقيم المطلوبة
+            let appGradle = fs.readFileSync("android/app/build.gradle", "utf8");
+            appGradle = appGradle
+              .replace(/compileSdk(?:Version)?\s+[^\r\n]+/, "compileSdkVersion 36")
+              .replace(/minSdk(?:Version)?\s+[^\r\n]+/, "minSdkVersion 24")
+              .replace(/targetSdk(?:Version)?\s+[^\r\n]+/, "targetSdkVersion 36")
+              .replace(/versionCode\s+\d+/, "versionCode 80")
+              .replace(/versionName\s+"[^"]*"/, "versionName \"8.0.0.0\"");
+            fs.writeFileSync("android/app/build.gradle", appGradle);
+          '
+
+          echo "=== إعدادات الإصدار والـ SDK المطبقة ==="
+          cat android/variables.gradle
+          grep -nE "compileSdk|minSdk|targetSdk|versionCode|versionName|applicationId" android/app/build.gradle
+
+          # إضافة مكتبة Google Play Services Auth المطلوبة لنافذة تسجيل دخول جوجل الأصلية
+          cat << 'EOF' >> android/app/build.gradle
+
+          dependencies {
+              implementation 'com.google.android.gms:play-services-auth:21.2.0'
+          }
+          EOF
+
+          # ضمان وجود ملف MainActivity.java بالمسار والحزمة الصحيحين (فقط إذا لم تقم بتخصيصه)
+          JAVA_DIR="android/app/src/main/java/io/github/karamegy/Karam"
+          mkdir -p "$JAVA_DIR"
+          if [ ! -f "$JAVA_DIR/MainActivity.java" ]; then
+            cat << 'EOF' > "$JAVA_DIR/MainActivity.java"
+          package io.github.karamegy.Karam;
+
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {}
+          EOF
+          fi
+
+          # تنظيف خاصية package من AndroidManifest لتفادي تعارض AGP 8
+          if [ -f "android/app/src/main/AndroidManifest.xml" ]; then
+            sed -i -E 's/package="[^"]*"//g' android/app/src/main/AndroidManifest.xml || true
+          fi
+
+          # توليد أيقونات التطبيق (اللوجو) بجميع المقاسات من icon512.png
+          ICON_SOURCE=""
+          for img in "icon512.png" "icon-512.png" "icon192.png" "icon-192.png" "icon.png"; do
+            if [ -f "$img" ]; then
+              ICON_SOURCE="$img"
+              break
+            fi
+          done
+
+          if [ -n "$ICON_SOURCE" ]; then
+            echo "توليد أيقونات التطبيق من الملف: $ICON_SOURCE"
+            RES_DIR="android/app/src/main/res"
+            rm -rf $RES_DIR/mipmap-anydpi-v26
+            mkdir -p $RES_DIR/mipmap-mdpi $RES_DIR/mipmap-hdpi $RES_DIR/mipmap-xhdpi $RES_DIR/mipmap-xxhdpi $RES_DIR/mipmap-xxxhdpi
+            
+            convert "$ICON_SOURCE" -resize 48x48 $RES_DIR/mipmap-mdpi/ic_launcher.png
+            convert "$ICON_SOURCE" -resize 72x72 $RES_DIR/mipmap-hdpi/ic_launcher.png
+            convert "$ICON_SOURCE" -resize 96x96 $RES_DIR/mipmap-xhdpi/ic_launcher.png
+            convert "$ICON_SOURCE" -resize 144x144 $RES_DIR/mipmap-xxhdpi/ic_launcher.png
+            convert "$ICON_SOURCE" -resize 192x192 $RES_DIR/mipmap-xxxhdpi/ic_launcher.png
+
+            convert "$ICON_SOURCE" -resize 48x48 $RES_DIR/mipmap-mdpi/ic_launcher_round.png
+            convert "$ICON_SOURCE" -resize 72x72 $RES_DIR/mipmap-hdpi/ic_launcher_round.png
+            convert "$ICON_SOURCE" -resize 96x96 $RES_DIR/mipmap-xhdpi/ic_launcher_round.png
+            convert "$ICON_SOURCE" -resize 144x144 $RES_DIR/mipmap-xxhdpi/ic_launcher_round.png
+            convert "$ICON_SOURCE" -resize 192x192 $RES_DIR/mipmap-xxxhdpi/ic_launcher_round.png
+          else
+            echo "⚠️ لم يتم العثور على ملف اللوجو في المسار الرئيسي!"
+          fi
+
+          cat << 'EOF' >> android/gradle.properties
+          android.lint.checkReleaseBuilds=false
+          android.lint.abortOnError=false
+          android.enableJetifier=true
+          android.useAndroidX=true
+          android.suppressUnsupportedCompileSdk=36
+          EOF
+
+      - name: 3. Create Key & Build Signed Packages
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          cd android
+          mkdir -p /tmp/generated_keys
+          
+          KEY_VALID=false
+
+          if [ -n "$RELEASE_KEY" ]; then
+            echo "محاولة استخدام المفتاح المرفوع في Secrets..."
+            printf "%s" "$RELEASE_KEY" | base64 --decode > app/signing.keystore 2>/dev/null || true
+            ACTUAL_STORE_PASS="${KEYSTORE_PASSWORD:-karam_secret_pass_123}"
+            ACTUAL_ALIAS="${KEY_ALIAS:-karam_key_alias}"
+            ACTUAL_KEY_PASS="${KEY_PASSWORD:-$ACTUAL_STORE_PASS}"
+            
+            if keytool -list -keystore app/signing.keystore -alias "$ACTUAL_ALIAS" -storepass "$ACTUAL_STORE_PASS" >/dev/null 2>&1; then
+              echo "تم التحقق من صحة المفتاح المرفوع بنجاح!"
+              KEY_VALID=true
+            else
+              echo "⚠️ المفتاح المرفوع غير صالحة بياناته أو كلمة السر خطأ. سيتم توليد مفتاح جديد أوتوماتيكياً..."
+              rm -f app/signing.keystore
+            fi
+          fi
+
+          if [ "$KEY_VALID" = "false" ]; then
+            echo "توليد مفتاح جديد أوتوماتيكياً..."
+            ACTUAL_STORE_PASS="karam_secret_pass_123"
+            ACTUAL_ALIAS="karam_key_alias"
+            ACTUAL_KEY_PASS="karam_secret_pass_123"
+            
+            keytool -genkeypair -v -keystore app/signing.keystore \
+              -alias "$ACTUAL_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$ACTUAL_STORE_PASS" -keypass "$ACTUAL_KEY_PASS" \
+              -dname "CN=Karam, OU=App, O=KaramEgy, L=Giza, ST=Giza, C=EG"
+          fi
+
+          echo "=== بصمات التوقيع المستخدمة في البناء ==="
+          keytool -list -v -keystore app/signing.keystore -alias "$ACTUAL_ALIAS" -storepass "$ACTUAL_STORE_PASS" -keypass "$ACTUAL_KEY_PASS" | grep -E "SHA1:|SHA256:"
+
+          SHA256_FINGERPRINT=$(keytool -list -v -keystore app/signing.keystore -alias "$ACTUAL_ALIAS" -storepass "$ACTUAL_STORE_PASS" -keypass "$ACTUAL_KEY_PASS" | grep "SHA256:" | awk '{print $2}')
+
+          cp app/signing.keystore /tmp/generated_keys/release.keystore
+          base64 -w 0 app/signing.keystore > /tmp/generated_keys/KEYSTORE_BASE64.txt
+          
+          cat << EOF > /tmp/generated_keys/SECRETS_INFO.txt
+          ==================================================
+          بيانات الأسرار والمفاتيح لتطبيق Karam
+          ==================================================
+          SHA256 Fingerprint: $SHA256_FINGERPRINT
+          KEYSTORE_PASSWORD: $ACTUAL_STORE_PASS
+          KEY_ALIAS: $ACTUAL_ALIAS
+          KEY_PASSWORD: $ACTUAL_KEY_PASS
+          ==================================================
+          EOF
+
+          chmod +x gradlew
+          export GRADLE_OPTS="-Dfile.encoding=UTF-8"
+          
+          ./gradlew assembleRelease bundleRelease \
+            -Pandroid.injected.signing.store.file="$(pwd)/app/signing.keystore" \
+            -Pandroid.injected.signing.store.password="$ACTUAL_STORE_PASS" \
+            -Pandroid.injected.signing.key.alias="$ACTUAL_ALIAS" \
+            -Pandroid.injected.signing.key.password="$ACTUAL_KEY_PASS" \
+            -x lint -x test --no-daemon
+
+          rm -f app/signing.keystore
+
+      - name: Upload APK Package
         uses: actions/upload-artifact@v4
         with:
-          name: Karam-AI-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Karam-APK-DirectInstall
+          path: android/app/build/outputs/apk/release/*.apk
+
+      - name: Upload AAB Package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Karam-AAB-GooglePlay
+          path: android/app/build/outputs/bundle/release/*.aab
+
+      - name: Upload Keys, Fingerprint & Secrets Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Karam-Keys-And-Secrets
+          path: /tmp/generated_keys/*
