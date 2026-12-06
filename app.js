@@ -23,6 +23,8 @@ import {
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
+const ADMIN_EMAIL = "haretg@gmail.com";
+
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
   "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec",
@@ -74,8 +76,31 @@ class KaramAiFirebaseManager {
   constructor() {
     this.currentUser = null;
     this.userProfileData = null;
+    this.isAdmin = false;
+    this.updateAdminVisibility(null);
     this.initAuthObserver();
     this.bindAuthButtons();
+  }
+
+  updateAdminVisibility(user) {
+    const email = (user?.email || "").trim().toLowerCase();
+    this.isAdmin = Boolean(email && email === ADMIN_EMAIL);
+
+    document.body.classList.toggle("is-admin", this.isAdmin);
+
+    const headerSettingsBtn = document.getElementById("header-settings-btn");
+    const sidebarSettingsBtn = document.getElementById("open-settings-btn");
+    const settingsModal = document.getElementById("settings-modal");
+
+    if (headerSettingsBtn) {
+      headerSettingsBtn.style.display = this.isAdmin ? "flex" : "none";
+    }
+    if (sidebarSettingsBtn) {
+      sidebarSettingsBtn.style.display = this.isAdmin ? "flex" : "none";
+    }
+    if (!this.isAdmin && settingsModal) {
+      settingsModal.classList.remove("open");
+    }
   }
 
   initAuthObserver() {
@@ -83,6 +108,8 @@ class KaramAiFirebaseManager {
 
     onAuthStateChanged(auth, async (user) => {
       this.currentUser = user;
+      this.updateAdminVisibility(user);
+
       const loginBtn = document.getElementById("login-google-btn");
       const userProfile = document.getElementById("user-profile");
       const userName = document.getElementById("user-name");
@@ -98,7 +125,7 @@ class KaramAiFirebaseManager {
         ]);
 
         window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
-          detail: { loggedIn: true, uid: user.uid, chats }
+          detail: { loggedIn: true, isAdmin: this.isAdmin, uid: user.uid, chats }
         }));
       } else {
         this.userProfileData = null;
@@ -106,7 +133,7 @@ class KaramAiFirebaseManager {
         if (userProfile) userProfile.style.display = "none";
 
         window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
-          detail: { loggedIn: false, chats: [] }
+          detail: { loggedIn: false, isAdmin: false, chats: [] }
         }));
       }
     });
@@ -220,7 +247,7 @@ class KaramAiFirebaseManager {
   }
 
   async saveAiSettings(aiSettings) {
-    if (!this.currentUser) return false;
+    if (!this.currentUser || !this.isAdmin) return false;
     try {
       const clean = {
         gasUrl: resolveValidGasUrl(aiSettings?.gasUrl),
@@ -297,6 +324,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.KaramFirebase = {
     isLoggedIn: () => Boolean(manager.currentUser),
+    isAdmin: () => Boolean(manager.isAdmin),
     getAiSettings: () => manager.userProfileData?.aiSettings || null,
     saveAiSettings: (s) => manager.saveAiSettings(s),
     saveChatSession: (c) => manager.saveChatSession(c),
