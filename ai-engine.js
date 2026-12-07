@@ -218,14 +218,53 @@ class KaramAiAssistant {
     return clean.trim();
   }
 
-  async searchGoogleWeb(query) {
+  async searchGoogleWeb(query, type = "web") {
     const cleanQuery = String(query || "").trim();
     if (!cleanQuery) {
       return { status: "error", message: "يرجى تحديد عبارة البحث." };
     }
 
+    // 1) جلب الصور الحقيقية مباشرة من الإنترنت بدون لمس Apps Script
+    if (type === "image") {
+      try {
+        const wikiUrl =
+          `https://commons.wikimedia.org/w/api.php?action=query&generator=search` +
+          `&gsrsearch=filetype:bitmap%20${encodeURIComponent(cleanQuery)}` +
+          `&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url&iiurlwidth=800&format=json&origin=*`;
+
+        const res = await fetch(wikiUrl, { cache: "no-store" });
+        const data = await res.json();
+        const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
+
+        const items = pages
+          .filter((p) => p.imageinfo && p.imageinfo[0])
+          .map((p) => ({
+            title: (p.title || "").replace(/^File:/i, "").replace(/\.[^.]+$/, ""),
+            link: p.imageinfo[0].thumburl || p.imageinfo[0].url,
+            snippet: "صورة من الإنترنت"
+          }));
+
+        return {
+          searchQuery: cleanQuery,
+          mediaType: "image",
+          items
+        };
+      } catch (err) {
+        return {
+          status: "error",
+          message: err?.message || "تعذر جلب الصور من الإنترنت."
+        };
+      }
+    }
+
+    // 2) البحث عن الفيديوهات (يوتيوب) أو البحث النصي عبر Apps Script الحالي كما هو
+    const effectiveQuery =
+      type === "video" && !/youtube\.com|youtu\.be/i.test(cleanQuery)
+        ? `${cleanQuery} site:youtube.com`
+        : cleanQuery;
+
     try {
-      const searchUrl = `${this.gasUrl}?q=${encodeURIComponent(cleanQuery)}`;
+      const searchUrl = `${this.gasUrl}?q=${encodeURIComponent(effectiveQuery)}`;
       const res = await fetch(searchUrl, {
         method: "GET",
         redirect: "follow",
@@ -255,6 +294,7 @@ class KaramAiAssistant {
 
       return {
         searchQuery: cleanQuery,
+        mediaType: type,
         items: Array.isArray(data.items) ? data.items : []
       };
     } catch (err) {
@@ -276,7 +316,10 @@ class KaramAiAssistant {
     const lines = [
       `الوقت الحالي للمستخدم: ${localDate} (ISO المحلي: ${localIso}).`,
       "مهم جداً: لا تكتب أبداً أكواد JSON داخل ```json أو كنص عادي للمستخدم. لتنفيذ أي أداة، اكتب الوسم [[WORKSPACE_ACTION:...]] فقط في نهاية ردك.",
-      'للبحث في الإنترنت: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث"}}]]'
+      "لديك صلاحية كاملة لعرض الصور ومقاطع الفيديو الحقيقية من الإنترنت داخل المحادثة، ولا تقل أبداً أنك مساعد نصي لا يمكنك عرض الصور أو الفيديوهات.",
+      '1) للبحث النصي في الإنترنت: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث","type":"web"}}]]',
+      '2) لعرض صور من الإنترنت (اكتب query بالإنجليزية دائماً لأدق النتائج): [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"english keywords","type":"image"}}]]',
+      '3) لعرض فيديوهات يوتيوب من الإنترنت: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث","type":"video"}}]]'
     ];
 
     if (hasWorkspace) {
@@ -307,8 +350,35 @@ class KaramAiAssistant {
 
     if (Array.isArray(res.items)) {
       if (res.items.length === 0) {
-        return `🔍 لم يتم العثور على نتائج بحث مطابقة لعبارة: **${res.searchQuery || ""}**`;
+        return `🔍 لم يتم العثور على نتائج مطابقة لعبارة: **${res.searchQuery || ""}**`;
       }
+
+      // عرض الصور مباشرة داخل المحادثة
+      if (res.mediaType === "image") {
+        const imgs = res.items
+          .filter((item) => item.link)
+          .slice(0, 3)
+          .map((item) => `![${(item.title || res.searchQuery || "صورة").replace(/[\[\]]/g, "")}](${item.link})`);
+        return imgs.join("\n");
+      }
+
+      // عرض فيديوهات يوتيوب قابلة للتشغيل مباشرة داخل المحادثة
+      if (res.mediaType === "video") {
+        const ytRegex = /(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{11})/i;
+        const videoBlocks = [];
+        for (const item of res.items) {
+          const match = (item.link || "").match(ytRegex);
+          if (match && match[1]) {
+            const title = item.title || "فيديو يوتيوب";
+            videoBlocks.push(`🎬 **${title}**\n[video](https://www.youtube.com/watch?v=${match[1]})`);
+          }
+          if (videoBlocks.length >= 2) break;
+        }
+        if (videoBlocks.length > 0) {
+          return videoBlocks.join("\n\n");
+        }
+      }
+
       const lines = res.items.slice(0, 5).map((item, i) => {
         const title = item.title || item.link || "نتيجة بحث";
         const snippet = item.snippet ? `\n   ${item.snippet}` : "";
@@ -528,8 +598,8 @@ class KaramAiAssistant {
       let res = null;
 
       if (toolName === "googleSearch") {
-        res = await this.searchGoogleWeb(params.query || params.q || "");
-        if (/(?:أعتذر|لا أستطيع|عدم توفر اتصال)/i.test(cleanText)) {
+        res = await this.searchGoogleWeb(params.query || params.q || "", params.type || "web");
+        if (/(?:أعتذر|لا أستطيع|لا يمكنني|عدم توفر اتصال|مساعد ذكي نصي)/i.test(cleanText)) {
           cleanText = "";
         }
       } else if (window.KaramWorkspaceTools || window.KaramWorkspace) {
@@ -1140,7 +1210,18 @@ class KaramAiAssistant {
     processed = processed
       .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>')
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;text-decoration:underline;font-weight:600;">$1</a>')
+      .replace(
+        /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g,
+        '<img class="chat-media-img" src="$2" alt="$1" loading="lazy" onclick="window.KaramAI?.openLightbox(this.src)" onerror="this.style.display=\'none\'">'
+      )
+      .replace(
+        /\[video\]\((?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{11})(?:[^\s)]*)\)/gi,
+        '<div class="chat-video-box"><iframe src="[https://www.youtube.com/embed/$1](https://www.youtube.com/embed/$1)" title="YouTube video" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe></div>'
+      )
+      .replace(
+        /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+        '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;text-decoration:underline;font-weight:600;">$1</a>'
+      )
       .replace(/\n/g, "<br>");
 
     codeBlocks.forEach((block, i) => {
@@ -1502,6 +1583,8 @@ class KaramAiAssistant {
     this.stopSpeaking();
     const clean = text
       .replace(/```[\s\S]*?```/g, " كود برمجي ")
+      .replace(/!\[([^\]]*)\]\(https?:\/\/[^\s)]+\)/g, " ")
+      .replace(/\[video\]\(https?:\/\/[^\s)]+\)/gi, " ")
       .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1")
       .replace(/https?:\/\/\S+/g, "رابط")
       .replace(/[*#_`~>|[\]()]/g, " ")
