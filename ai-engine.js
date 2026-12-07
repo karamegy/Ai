@@ -173,27 +173,24 @@ class KaramAiAssistant {
     const clean = String(text || "").trim();
     if (!clean) return null;
 
-    // استثناء الأسئلة البرمجية المتعلقة بالأكواد أو السكربت
     if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|api|gs|js|html|github)/i.test(clean)) {
       return null;
     }
 
-    const isVideoReq = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|اليوتيوب|youtube|شغل\s+لي|اسمع)(?=$|[\s،؟!.:"'()\-])/i.test(clean);
+    const isVideoReq = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|اغنيه|أغنيه|أغاني|اغاني|فيديو|فديوهات|فديو|فيديوهات|مقطع|كليب|يوتيوب|اليوتيوب|يتيوب|تيوب|youtube|شغل\s+لي|اسمع)(?=$|[\s،؟!.:"'()\-])/i.test(clean);
     if (!isVideoReq) return null;
 
-    // تنظيف التحيات وعبارات الطلب لاستخراج موضوع الفيديو بدقة
     let topic = clean
       .replace(/site:(?:www\.|m\.)?youtube\.com/gi, "")
       .replace(/(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/\S*/gi, "")
       .replace(/(?:مرحبا|أهلا|اهلا|السلام\s+عليكم|صديقي|يا\s+صديقي|يا\s+صاحبي|كيف\s+حالك|عامل\s+ايه|ازيك|من\s+فضلك|لو\s+سمحت)[،!؟.\s]*/gi, " ")
-      .replace(/(?:أنا\s+|انا\s+)?(?:ممكن|ممطن|عايز|عاوز|محتاج|هات|هاتلي|ابعت|ابعتلي|اعرض|وريني|شوف|شوفلي|شغل|شغل\s+لي|ابحث\s+عن|دور\s+على|جيب|جيبلي|اريد|أريد)\s*/gi, " ")
-      .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|youtube)\s*/gi, " ")
+      .replace(/(?:أنا\s+|انا\s+)?(?:ممكن|ممطن|عايز|عاوز|محتاج|هات|هاتلي|ابعت|ابعتلي|اعرض|وريني|شوف|شوفلي|شغل|شغل\s+لي|ابحث\s+عن|دور\s+على|جيب|جيبلي|اريد|أريد|اردي|اردى|مشاهدة|مشاهده|سماع)\s*/gi, " ")
+      .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|يتيوب|تيوب|youtube)\s*/gi, " ")
       .replace(/\b(?:يكون|عايزه|عاوزه)\b/gi, " ")
       .replace(/\s+/g, " ")
       .trim();
 
-    // إذا كان الطلب عاماً بدون اسم محدد (مثل: "فيديو" أو "ممكن فيديو" أو "أغنية حلوة")
-    const genericOnlyRegex = /^(?:فيديو|فيديوهات|مقطع|كليب|أغنية|اغنية|أغاني|اغاني|حاجة|شيء|جميل|حلو|حلوة|مميز|ممتع|مسلي|رائع|هادئ|للسماع|للمشاهدة|جديد|كويس|تحفة|منوعات|و|\s)+$/i;
+    const genericOnlyRegex = /^(?:فيديو|فيديوهات|فديو|فديوهات|مقطع|كليب|أغنية|اغنية|اغنيه|أغنيه|أغاني|اغاني|حاجة|شيء|جميل|حلو|حلوة|حلوه|مميز|ممتع|مسلي|رائع|هادئ|للسماع|للمشاهدة|للمشاهده|جديد|كويس|تحفة|منوعات|او|أو|و|\s)+$/i;
     if (!topic || genericOnlyRegex.test(topic)) {
       topic = "أجمل الأغاني العربية الطربية";
     }
@@ -206,8 +203,7 @@ class KaramAiAssistant {
     const clean = String(text || "").trim();
     if (!clean) return false;
 
-    // استثناء طلبات الفيديوهات والأغاني والصور لتذهب لأداة الوسائط مباشرة
-    const mediaBoundaryRegex = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|youtube|صورة|صور|صوره)(?=$|[\s،؟!.:"'()\-])/i;
+    const mediaBoundaryRegex = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|اغنيه|أغنيه|أغاني|اغاني|فيديو|فيديوهات|فديو|فديوهات|مقطع|كليب|يوتيوب|اليوتيوب|يتيوب|تيوب|youtube|صورة|صور|صوره)(?=$|[\s،؟!.:"'()\-])/i;
     if (mediaBoundaryRegex.test(clean)) {
       return false;
     }
@@ -254,6 +250,16 @@ class KaramAiAssistant {
     return clean.trim();
   }
 
+  decodeHtmlEntities(str) {
+    return String(str || "")
+      .replace(/&amp;/g, "&")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&#x27;/g, "'")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">");
+  }
+
   async searchGoogleWeb(query, type = "web") {
     const cleanQuery = String(query || "").trim();
     if (!cleanQuery) {
@@ -293,20 +299,21 @@ class KaramAiAssistant {
       }
     }
 
-    // 2) البحث في يوتيوب عبر Google Apps Script (type=video)
+    // 2) البحث في يوتيوب (عبر Apps Script مع اتصال مباشر احتياطي بـ YouTube API)
     if (type === "video") {
       let pureVideoQuery = cleanQuery
         .replace(/site:youtube\.com/gi, "")
-        .replace(/(?:ممكن|ممطن|عايز|عاوز|محتاج|هات|شغل|ابعت)\s*/gi, " ")
-        .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|youtube)/gi, "")
+        .replace(/(?:ممكن|ممطن|عايز|عاوز|محتاج|هات|شغل|ابعت|اريد|أريد|اردي|مشاهدة|مشاهده)\s*/gi, " ")
+        .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|يتيوب|تيوب|youtube)/gi, "")
         .replace(/\s+/g, " ")
         .trim();
 
-      const vagueVideoRegex = /^(?:فيديو|فيديوهات|مقطع|كليب|أغنية|اغنية|أغاني|اغاني|حاجة|شيء|جميل|حلو|حلوة|مميز|ممتع|مسلي|رائع|هادئ|للسماع|للمشاهدة|جديد|كويس|تحفة|منوعات|و|\s)+$/i;
+      const vagueVideoRegex = /^(?:فيديو|فيديوهات|فديو|فديوهات|مقطع|كليب|أغنية|اغنية|اغنيه|أغنيه|أغاني|اغاني|حاجة|شيء|جميل|حلو|حلوة|مميز|ممتع|مسلي|رائع|هادئ|للسماع|للمشاهدة|جديد|كويس|تحفة|منوعات|او|أو|و|\s)+$/i;
       if (!pureVideoQuery || vagueVideoRegex.test(pureVideoQuery)) {
         pureVideoQuery = "أجمل الأغاني العربية الطربية";
       }
 
+      // محاولة 1: عبر Google Apps Script
       try {
         const searchUrl = `${this.gasUrl}?type=video&q=${encodeURIComponent(pureVideoQuery)}`;
         const res = await fetch(searchUrl, {
@@ -314,37 +321,51 @@ class KaramAiAssistant {
           redirect: "follow",
           cache: "no-store"
         });
+        const data = JSON.parse(await res.text());
+        if (res.ok && !data.error && Array.isArray(data.items) && data.items.length > 0) {
+          return {
+            searchQuery: pureVideoQuery,
+            mediaType: "video",
+            items: data.items
+          };
+        }
+      } catch (_) {}
 
-        const rawText = await res.text();
-        let data;
-        try {
-          data = JSON.parse(rawText);
-        } catch (_) {
+      // محاولة 2: اتصال مباشر بـ YouTube Data API v3 لضمان التشغيل الفوري
+      try {
+        const ytApiKey = "AIzaSyB2Xcz7hnv-LJzlz5cALvdBPhCivPQ_PWE";
+        const directYtUrl =
+          `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true` +
+          `&maxResults=5&regionCode=EG&relevanceLanguage=ar` +
+          `&q=${encodeURIComponent(pureVideoQuery)}&key=${encodeURIComponent(ytApiKey)}`;
+
+        const ytRes = await fetch(directYtUrl, { cache: "no-store" });
+        const ytData = await ytRes.json();
+
+        if (!ytRes.ok || ytData.error) {
           return {
             status: "error",
-            message: "تعذر قراءة نتائج يوتيوب من الخادم."
+            message: ytData.error?.message || "مفتاح YouTube API يحتاج تفعيل YouTube Data API v3 في Google Cloud."
           };
         }
 
-        if (!res.ok || data.error) {
-          return {
-            status: "error",
-            message:
-              typeof data.error === "string"
-                ? data.error
-                : data.error?.message || "حدث خطأ أثناء البحث في يوتيوب."
-          };
-        }
+        const ytItems = (ytData.items || [])
+          .filter((it) => it?.id?.videoId)
+          .map((it) => ({
+            title: this.decodeHtmlEntities(it.snippet?.title || "فيديو يوتيوب"),
+            link: `https://www.youtube.com/watch?v=${it.id.videoId}`,
+            snippet: this.decodeHtmlEntities(it.snippet?.description || "")
+          }));
 
         return {
           searchQuery: pureVideoQuery,
           mediaType: "video",
-          items: Array.isArray(data.items) ? data.items : []
+          items: ytItems
         };
       } catch (err) {
         return {
           status: "error",
-          message: err?.message || "تعذر الاتصال بخدمة البحث عن الفيديو."
+          message: err?.message || "تعذر الاتصال بخدمة يوتيوب."
         };
       }
     }
