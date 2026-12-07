@@ -2,9 +2,8 @@
 window.KaramWorkspace = (() => {
   const TOKEN_KEY = "karam_google_workspace_token";
   const TOKEN_TIME_KEY = "karam_google_workspace_token_time";
-  const TOKEN_TTL_MS = 50 * 60 * 1000;
+  const TOKEN_MAX_AGE_MS = 50 * 60 * 1000; // 50 دقيقة
 
-  // الصلاحيات الأساسية الآمنة لحسابات Gmail العادية و Workspace دون تعطيل تسجيل الدخول
   const REQUIRED_SCOPES = [
     "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/drive.file",
@@ -15,7 +14,6 @@ window.KaramWorkspace = (() => {
     "https://www.googleapis.com/auth/drive.activity.readonly"
   ];
 
-  // خريطة الصلاحيات الإضافية للخدمات المتقدمة والمؤسسية (تُطلب عند الحاجة)
   const EXTENDED_SCOPES = {
     script: "https://www.googleapis.com/auth/script.projects",
     chat: "https://www.googleapis.com/auth/chat.messages.create",
@@ -31,20 +29,21 @@ window.KaramWorkspace = (() => {
   };
 
   function setToken(token) {
-    if (token) {
-      localStorage.setItem(TOKEN_KEY, token);
-      localStorage.setItem(TOKEN_TIME_KEY, String(Date.now()));
-      sessionStorage.setItem(TOKEN_KEY, token);
-    }
+    if (!token) return;
+    localStorage.setItem(TOKEN_KEY, token);
+    localStorage.setItem(TOKEN_TIME_KEY, String(Date.now()));
+    sessionStorage.setItem(TOKEN_KEY, token);
   }
 
   function getToken() {
-    const localTok = localStorage.getItem(TOKEN_KEY) || "";
+    const token = localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY) || "";
+    if (!token) return "";
     const savedAt = Number(localStorage.getItem(TOKEN_TIME_KEY) || 0);
-    if (localTok && (!savedAt || Date.now() - savedAt < TOKEN_TTL_MS)) {
-      return localTok;
+    if (savedAt && (Date.now() - savedAt) > TOKEN_MAX_AGE_MS) {
+      clearToken();
+      return "";
     }
-    return sessionStorage.getItem(TOKEN_KEY) || "";
+    return token;
   }
 
   function clearToken() {
@@ -76,25 +75,6 @@ window.KaramWorkspace = (() => {
     ];
   }
 
-  function detectScopesForUrl(url) {
-    if (url.includes("webrisk.googleapis.com") || url.includes("vision.googleapis.com")) {
-      return [EXTENDED_SCOPES.cloudPlatform];
-    }
-    if (url.includes("androidpublisher.googleapis.com")) {
-      return [EXTENDED_SCOPES.androidPublisher];
-    }
-    if (url.includes("script.googleapis.com")) {
-      return [EXTENDED_SCOPES.script];
-    }
-    if (url.includes("chat.googleapis.com")) {
-      return [EXTENDED_SCOPES.chat, EXTENDED_SCOPES.chatSpaces];
-    }
-    if (url.includes("classroom.googleapis.com")) {
-      return [EXTENDED_SCOPES.classroom, EXTENDED_SCOPES.classroomWork];
-    }
-    return [];
-  }
-
   async function ensureToken(forceRefresh = false, extraScopes = []) {
     let token = forceRefresh ? "" : getToken();
 
@@ -102,24 +82,22 @@ window.KaramWorkspace = (() => {
       token = await window.KaramFirebase.refreshWorkspaceToken(extraScopes);
     }
 
-    if (!token && window.KaramFirebase?.connectWorkspace) {
-      token = await window.KaramFirebase.connectWorkspace();
-    }
-
     if (!token && window.KaramFirebase?.signInWithGoogle) {
       await window.KaramFirebase.signInWithGoogle();
       token = getToken();
+      if (!token && window.KaramFirebase?.refreshWorkspaceToken) {
+        token = await window.KaramFirebase.refreshWorkspaceToken(extraScopes);
+      }
     }
 
     if (!token) {
-      throw new Error("يرجى اختيار حساب جوجل أو تسجيل الدخول أولاً لمنح صلاحية الربط.");
+      throw new Error("يرجى الموافقة على صلاحيات Google Workspace لإتمام هذا الطلب.");
     }
     return token;
   }
 
   async function googleFetch(url, method = "POST", body = null, retry = true) {
-    const neededScopes = detectScopesForUrl(url);
-    const token = await ensureToken(false, neededScopes);
+    const token = await ensureToken(false);
 
     const res = await fetch(url, {
       method,
@@ -130,7 +108,6 @@ window.KaramWorkspace = (() => {
       body: body ? JSON.stringify(body) : null
     });
 
-    // تجديد التوكن تلقائياً عند انتهاء صلاحيته أو نقص الصلاحيات وإعادة المحاولة مرة واحدة
     if ((res.status === 401 || res.status === 403) && retry) {
       const errPreview = await res.clone().json().catch(() => ({}));
       const rawMsg = errPreview?.error?.message || "";
@@ -138,7 +115,7 @@ window.KaramWorkspace = (() => {
 
       if (!isApiDisabled) {
         clearToken();
-        const refreshed = await ensureToken(true, neededScopes).catch(() => "");
+        const refreshed = await ensureToken(true).catch(() => "");
         if (refreshed) {
           return googleFetch(url, method, body, false);
         }
@@ -151,30 +128,32 @@ window.KaramWorkspace = (() => {
       if (/has not been used in project|it is disabled/i.test(apiMsg)) {
         throw new Error("الواجهة مفعّلة حديثاً وتحتاج دقيقة واحدة لتعميم التفعيل في خوادم جوجل، أعد المحاولة بعد قليل.");
       }
-      if (/insufficient authentication scopes/i.test(apiMsg)) {
-        throw new Error("الحساب الحالي يحتاج لتجديد الصلاحيات، سجل الخروج وأعد تسجيل الدخول لاختيار الحساب ومنح الصلاحيات.");
-      }
       throw new Error(apiMsg || "تعذر تنفيذ العملية في خدمات جوجل.");
     }
     return data;
   }
 
   // ================= 1. تقويم جوجل (Google Calendar) =================
-  async function createCalendarEvent({ title, startTime, endTime, description = "" }) {
-    const start = new Date(startTime);
+  async function createCalendarEvent(params = {}) {
+    const title = params.title || params.summary || "موعد جديد - Karam AI";
+    const startRaw = params.startTime || params.start;
+    const endRaw = params.endTime || params.end;
+    const description = params.description || "تمت الإضافة عبر Karam AI";
+
+    const start = new Date(startRaw);
     if (isNaN(start.getTime())) {
       throw new Error("صيغة وقت بداية الموعد غير صحيحة.");
     }
-    const end = endTime
-      ? new Date(endTime)
+    const end = endRaw
+      ? new Date(endRaw)
       : new Date(start.getTime() + 60 * 60 * 1000);
 
     const event = await googleFetch(
       "https://www.googleapis.com/calendar/v3/calendars/primary/events",
       "POST",
       {
-        summary: title || "موعد جديد - Karam AI",
-        description: description || "تمت الإضافة عبر Karam AI",
+        summary: title,
+        description,
         start: { dateTime: start.toISOString() },
         end: { dateTime: end.toISOString() }
       }
@@ -189,8 +168,11 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  async function listUpcomingEvents(maxResults = 5) {
+  async function listUpcomingEvents(params = 10) {
+    const rawLimit = typeof params === "object" && params !== null ? params.maxResults : params;
+    const maxResults = Math.min(Math.max(Number(rawLimit) || 10, 1), 50);
     const now = new Date().toISOString();
+
     const data = await googleFetch(
       `https://www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=${encodeURIComponent(now)}&maxResults=${maxResults}&singleEvents=true&orderBy=startTime`,
       "GET"
@@ -200,17 +182,20 @@ window.KaramWorkspace = (() => {
       id: ev.id || "",
       title: ev.summary || "بدون عنوان",
       start: ev.start?.dateTime || ev.start?.date || "",
+      end: ev.end?.dateTime || ev.end?.date || "",
       link: ev.htmlLink || ""
     }));
 
     return {
       status: "success",
       service: "Google Calendar",
+      count: events.length,
       events
     };
   }
 
-  async function deleteCalendarEvent(eventId) {
+  async function deleteCalendarEvent(params) {
+    const eventId = typeof params === "object" && params !== null ? params.eventId : params;
     if (!eventId) {
       throw new Error("يرجى تحديد معرّف الموعد المطلوب حذفه.");
     }
@@ -226,10 +211,11 @@ window.KaramWorkspace = (() => {
   }
 
   // ================= 2. مستندات جوجل (Google Docs) =================
-  async function createGoogleDoc({ title, content = "" }) {
-    const doc = await googleFetch("https://docs.googleapis.com/v1/documents", "POST", {
-      title: title || "مستند Karam AI"
-    });
+  async function createGoogleDoc(params = {}) {
+    const title = params.title || "مستند Karam AI";
+    const content = params.content ?? params.text ?? "";
+
+    const doc = await googleFetch("https://docs.googleapis.com/v1/documents", "POST", { title });
 
     if (content) {
       await googleFetch(
@@ -250,7 +236,9 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  async function appendToGoogleDoc({ documentId, text }) {
+  async function appendToGoogleDoc(params = {}) {
+    const documentId = params.documentId;
+    const text = params.text ?? params.content ?? "";
     if (!documentId || !text) {
       throw new Error("يرجى تحديد معرّف المستند والنص المراد إضافته.");
     }
@@ -279,14 +267,18 @@ window.KaramWorkspace = (() => {
   }
 
   // ================= 3. جداول بيانات جوجل (Google Sheets) =================
-  async function createGoogleSheet({ title, headers = [], rows = [] }) {
+  async function createGoogleSheet(params = {}) {
+    const title = params.title || "جدول Karam AI";
+    const headers = Array.isArray(params.headers) ? params.headers : [];
+    const rows = Array.isArray(params.rows) ? params.rows : [];
+
     const sheet = await googleFetch("https://sheets.googleapis.com/v4/spreadsheets", "POST", {
-      properties: { title: title || "جدول Karam AI" }
+      properties: { title }
     });
 
     const values = [];
-    if (Array.isArray(headers) && headers.length) values.push(headers);
-    if (Array.isArray(rows) && rows.length) values.push(...rows);
+    if (headers.length) values.push(headers);
+    if (rows.length) values.push(...rows);
 
     if (values.length) {
       await googleFetch(
@@ -300,12 +292,14 @@ window.KaramWorkspace = (() => {
       status: "success",
       service: "Google Sheets",
       spreadsheetId: sheet.spreadsheetId,
-      message: `تم إنشاء جدول "${title || "جدول Karam AI"}" بنجاح.`,
+      message: `تم إنشاء جدول "${title}" بنجاح.`,
       url: sheet.spreadsheetUrl
     };
   }
 
-  async function appendSheetRow({ spreadsheetId, rowValues }) {
+  async function appendSheetRow(params = {}) {
+    const spreadsheetId = params.spreadsheetId;
+    const rowValues = params.rowValues || params.values || params.row;
     if (!spreadsheetId || !Array.isArray(rowValues)) {
       throw new Error("يرجى تحديد معرّف الجدول وقيم الصف.");
     }
@@ -322,7 +316,9 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  async function readSheetRows({ spreadsheetId, range = "A1:Z100" }) {
+  async function readSheetRows(params = {}) {
+    const spreadsheetId = params.spreadsheetId;
+    const range = params.range || "A1:Z100";
     if (!spreadsheetId) {
       throw new Error("يرجى تحديد معرّف الجدول.");
     }
@@ -338,13 +334,15 @@ window.KaramWorkspace = (() => {
   }
 
   // ================= 4. ملفات جوجل درايف (Google Drive) =================
-  async function listDriveFiles({ query = "", pageSize = 10 } = {}) {
+  async function listDriveFiles(params = {}) {
+    const query = params.query ?? params.q ?? "";
+    const pageSize = Math.min(Number(params.pageSize) || 10, 50);
     const qParts = ["trashed = false"];
     if (query) {
       const safeQ = String(query).replace(/'/g, "\\'");
       qParts.push(`name contains '${safeQ}'`);
     }
-    const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(qParts.join(" and "))}&pageSize=${Math.min(Number(pageSize) || 10, 50)}&fields=files(id,name,mimeType,webViewLink,modifiedTime)&orderBy=modifiedTime desc`;
+    const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(qParts.join(" and "))}&pageSize=${pageSize}&fields=files(id,name,mimeType,webViewLink,modifiedTime)&orderBy=modifiedTime desc`;
     const data = await googleFetch(url, "GET");
     return {
       status: "success",
@@ -354,14 +352,16 @@ window.KaramWorkspace = (() => {
   }
 
   // ================= 5. مهام جوجل (Google Tasks) =================
-  async function createTask({ title, notes = "", due = null, tasklist = "@default" }) {
+  async function createTask(params = {}) {
+    const title = params.title;
     if (!title) {
       throw new Error("يرجى تحديد عنوان المهمة.");
     }
+    const tasklist = params.tasklist || "@default";
     const payload = { title: String(title) };
-    if (notes) payload.notes = String(notes);
-    if (due) {
-      const dueDate = new Date(due);
+    if (params.notes) payload.notes = String(params.notes);
+    if (params.due) {
+      const dueDate = new Date(params.due);
       if (!isNaN(dueDate.getTime())) payload.due = dueDate.toISOString();
     }
 
@@ -379,9 +379,13 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  async function listTasks({ maxResults = 10, showCompleted = false, tasklist = "@default" } = {}) {
+  async function listTasks(params = {}) {
+    const maxResults = Math.min(Number(params.maxResults) || 10, 100);
+    const showCompleted = Boolean(params.showCompleted);
+    const tasklist = params.tasklist || "@default";
+
     const data = await googleFetch(
-      `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(tasklist)}/tasks?maxResults=${Math.min(Number(maxResults) || 10, 100)}&showCompleted=${Boolean(showCompleted)}`,
+      `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(tasklist)}/tasks?maxResults=${maxResults}&showCompleted=${showCompleted}`,
       "GET"
     );
 
@@ -398,7 +402,9 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  async function completeTask({ taskId, tasklist = "@default" }) {
+  async function completeTask(params = {}) {
+    const taskId = typeof params === "object" && params !== null ? params.taskId : params;
+    const tasklist = (typeof params === "object" && params?.tasklist) || "@default";
     if (!taskId) {
       throw new Error("يرجى تحديد معرّف المهمة لإتمامها.");
     }
@@ -416,10 +422,12 @@ window.KaramWorkspace = (() => {
   }
 
   // ================= 6. عروض جوجل التقديمية (Google Slides) =================
-  async function createGoogleSlide({ title, firstSlideTitle = "", firstSlideBody = "" }) {
-    const pres = await googleFetch("https://slides.googleapis.com/v1/presentations", "POST", {
-      title: title || "عرض تقديمي - Karam AI"
-    });
+  async function createGoogleSlide(params = {}) {
+    const title = params.title || "عرض تقديمي - Karam AI";
+    const firstSlideTitle = params.firstSlideTitle || "";
+    const firstSlideBody = params.firstSlideBody || "";
+
+    const pres = await googleFetch("https://slides.googleapis.com/v1/presentations", "POST", { title });
 
     if (firstSlideTitle || firstSlideBody) {
       await addSlidePage({
@@ -438,7 +446,10 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  async function addSlidePage({ presentationId, title = "", bodyText = "" }) {
+  async function addSlidePage(params = {}) {
+    const presentationId = params.presentationId;
+    const title = params.title || "";
+    const bodyText = params.bodyText || params.text || "";
     if (!presentationId) {
       throw new Error("يرجى تحديد معرّف العرض التقديمي.");
     }
@@ -483,7 +494,8 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  async function getPresentationInfo(presentationId) {
+  async function getPresentationInfo(params) {
+    const presentationId = typeof params === "object" && params !== null ? params.presentationId : params;
     if (!presentationId) {
       throw new Error("يرجى تحديد معرّف العرض التقديمي.");
     }
@@ -502,9 +514,10 @@ window.KaramWorkspace = (() => {
   }
 
   // ================= 7. سجل نشاط درايف (Google Drive Activity) =================
-  async function listDriveActivity({ pageSize = 10, itemName = "" } = {}) {
-    const body = { pageSize: Math.min(Number(pageSize) || 10, 50) };
-    if (itemName) body.itemName = String(itemName);
+  async function listDriveActivity(params = {}) {
+    const pageSize = Math.min(Number(params.pageSize) || 10, 50);
+    const body = { pageSize };
+    if (params.itemName) body.itemName = String(params.itemName);
 
     const data = await googleFetch(
       "https://driveactivity.googleapis.com/v2/activity:query",
@@ -520,9 +533,9 @@ window.KaramWorkspace = (() => {
   }
 
   // ================= 8. برمجيات جوجل (Google Apps Script) =================
-  async function createAppsScriptProject({ title, parentId = "" }) {
-    const body = { title: title || "مشروع أتمتة Karam AI" };
-    if (parentId) body.parentId = String(parentId);
+  async function createAppsScriptProject(params = {}) {
+    const body = { title: params.title || "مشروع أتمتة Karam AI" };
+    if (params.parentId) body.parentId = String(params.parentId);
 
     const project = await googleFetch(
       "https://script.googleapis.com/v1/projects",
@@ -539,7 +552,8 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  async function runAppsScript({ scriptId, functionName, parameters = [], devMode = false }) {
+  async function runAppsScript(params = {}) {
+    const { scriptId, functionName, parameters = [], devMode = false } = params;
     if (!scriptId || !functionName) {
       throw new Error("يرجى تحديد معرّف السكربت واسم الدالة المطلوب تنفيذها.");
     }
@@ -561,9 +575,11 @@ window.KaramWorkspace = (() => {
   }
 
   // ================= 9. محادثات جوجل (Google Chat) =================
-  async function listChatSpaces(pageSize = 10) {
+  async function listChatSpaces(params = 10) {
+    const rawSize = typeof params === "object" && params !== null ? params.pageSize : params;
+    const pageSize = Math.min(Number(rawSize) || 10, 50);
     const data = await googleFetch(
-      `https://chat.googleapis.com/v1/spaces?pageSize=${Math.min(Number(pageSize) || 10, 50)}`,
+      `https://chat.googleapis.com/v1/spaces?pageSize=${pageSize}`,
       "GET"
     );
     return {
@@ -573,7 +589,8 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  async function sendChatMessage({ spaceName, text }) {
+  async function sendChatMessage(params = {}) {
+    const { spaceName, text } = params;
     if (!spaceName || !text) {
       throw new Error("يرجى تحديد مساحة المحادثة ونص الرسالة.");
     }
@@ -592,9 +609,11 @@ window.KaramWorkspace = (() => {
   }
 
   // ================= 10. فصول جوجل الدراسية (Google Classroom) =================
-  async function listClassroomCourses(pageSize = 10) {
+  async function listClassroomCourses(params = 10) {
+    const rawSize = typeof params === "object" && params !== null ? params.pageSize : params;
+    const pageSize = Math.min(Number(rawSize) || 10, 50);
     const data = await googleFetch(
-      `https://classroom.googleapis.com/v1/courses?pageSize=${Math.min(Number(pageSize) || 10, 50)}`,
+      `https://classroom.googleapis.com/v1/courses?pageSize=${pageSize}`,
       "GET"
     );
     return {
@@ -604,12 +623,14 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  async function listCourseWork({ courseId, pageSize = 10 }) {
+  async function listCourseWork(params = {}) {
+    const courseId = params.courseId;
+    const pageSize = Math.min(Number(params.pageSize) || 10, 50);
     if (!courseId) {
       throw new Error("يرجى تحديد معرّف الفصل الدراسي.");
     }
     const data = await googleFetch(
-      `https://classroom.googleapis.com/v1/courses/${encodeURIComponent(courseId)}/courseWork?pageSize=${Math.min(Number(pageSize) || 10, 50)}`,
+      `https://classroom.googleapis.com/v1/courses/${encodeURIComponent(courseId)}/courseWork?pageSize=${pageSize}`,
       "GET"
     );
     return {
@@ -619,15 +640,17 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  // ================= 11. خدمات Workspace المؤسسية (Cloud Search / Groups / Alerts / Vault) =================
-  async function searchWorkspaceCloud({ query, pageSize = 10 }) {
+  // ================= 11. خدمات Workspace المؤسسية =================
+  async function searchWorkspaceCloud(params = {}) {
+    const query = params.query;
+    const pageSize = Math.min(Number(params.pageSize) || 10, 50);
     if (!query) {
       throw new Error("يرجى إدخال عبارة البحث السحابي.");
     }
     const data = await googleFetch(
       "https://cloudsearch.googleapis.com/v1/query/search",
       "POST",
-      { query: String(query), pageSize: Math.min(Number(pageSize) || 10, 50) }
+      { query: String(query), pageSize }
     );
     return {
       status: "success",
@@ -636,7 +659,8 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  async function getGroupSettings(groupEmail) {
+  async function getGroupSettings(params) {
+    const groupEmail = typeof params === "object" && params !== null ? params.groupEmail : params;
     if (!groupEmail) {
       throw new Error("يرجى تحديد البريد الإلكتروني للمجموعة.");
     }
@@ -651,9 +675,11 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  async function listWorkspaceAlerts(pageSize = 10) {
+  async function listWorkspaceAlerts(params = 10) {
+    const rawSize = typeof params === "object" && params !== null ? params.pageSize : params;
+    const pageSize = Math.min(Number(rawSize) || 10, 50);
     const data = await googleFetch(
-      `https://alertcenter.googleapis.com/v1beta1/alerts?pageSize=${Math.min(Number(pageSize) || 10, 50)}`,
+      `https://alertcenter.googleapis.com/v1beta1/alerts?pageSize=${pageSize}`,
       "GET"
     );
     return {
@@ -663,9 +689,11 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  async function listVaultMatters(pageSize = 10) {
+  async function listVaultMatters(params = 10) {
+    const rawSize = typeof params === "object" && params !== null ? params.pageSize : params;
+    const pageSize = Math.min(Number(rawSize) || 10, 50);
     const data = await googleFetch(
-      `https://vault.googleapis.com/v1/matters?pageSize=${Math.min(Number(pageSize) || 10, 50)}`,
+      `https://vault.googleapis.com/v1/matters?pageSize=${pageSize}`,
       "GET"
     );
     return {
@@ -675,10 +703,12 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  // ================= 12. أدوات المطورين والذكاء الاصطناعي (Play Console / Vision / Web Risk) =================
-  async function listPlayAppReviews({ packageName = "io.github.karamegy.Ton2", maxResults = 10 } = {}) {
+  // ================= 12. أدوات المطورين والذكاء الاصطناعي =================
+  async function listPlayAppReviews(params = {}) {
+    const packageName = params.packageName || "io.github.karamegy.Ton2";
+    const maxResults = Math.min(Number(params.maxResults) || 10, 50);
     const data = await googleFetch(
-      `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/reviews?maxResults=${Math.min(Number(maxResults) || 10, 50)}`,
+      `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/reviews?maxResults=${maxResults}`,
       "GET"
     );
     return {
@@ -689,7 +719,9 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  async function analyzeImageText({ base64Image, featureType = "TEXT_DETECTION" }) {
+  async function analyzeImageText(params = {}) {
+    const base64Image = params.base64Image;
+    const featureType = params.featureType || "TEXT_DETECTION";
     if (!base64Image) {
       throw new Error("يرجى تمرير الصورة بصيغة Base64 لتحليلها.");
     }
@@ -715,7 +747,8 @@ window.KaramWorkspace = (() => {
     };
   }
 
-  async function checkUrlSafety(uri) {
+  async function checkUrlSafety(params) {
+    const uri = typeof params === "object" && params !== null ? (params.uri || params.url) : params;
     if (!uri) {
       throw new Error("يرجى تحديد الرابط المطلوب فحصه.");
     }
@@ -732,8 +765,88 @@ window.KaramWorkspace = (() => {
     };
   }
 
+  // ================= المنفّذ الموحّد للأدوات + معالج ردود النموذج =================
+  const TOOL_REGISTRY = {
+    createCalendarEvent,
+    listUpcomingEvents,
+    deleteCalendarEvent,
+    createGoogleDoc,
+    appendToGoogleDoc,
+    createGoogleSheet,
+    appendSheetRow,
+    readSheetRows,
+    listDriveFiles,
+    createTask,
+    listTasks,
+    completeTask,
+    createGoogleSlide,
+    addSlidePage,
+    getPresentationInfo,
+    listDriveActivity,
+    createAppsScriptProject,
+    runAppsScript,
+    listChatSpaces,
+    sendChatMessage,
+    listClassroomCourses,
+    listCourseWork,
+    searchWorkspaceCloud,
+    getGroupSettings,
+    listWorkspaceAlerts,
+    listVaultMatters,
+    listPlayAppReviews,
+    analyzeImageText,
+    checkUrlSafety
+  };
+
+  async function executeTool(toolName, params = {}) {
+    const fn = TOOL_REGISTRY[toolName];
+    if (typeof fn !== "function") {
+      throw new Error(`الأداة غير معروفة: ${toolName}`);
+    }
+    return await fn(params);
+  }
+
+  function extractToolCall(rawReply) {
+    if (!rawReply || typeof rawReply !== "string") return null;
+
+    // 1. محاولة استخراج كائن JSON مكتمل
+    const fullMatch = rawReply.match(/\{[\s\S]*?"tool"\s*:\s*"([^"]+)"[\s\S]*\}/);
+    if (fullMatch) {
+      try {
+        const parsed = JSON.parse(fullMatch[0]);
+        if (parsed && parsed.tool && TOOL_REGISTRY[parsed.tool]) {
+          return { tool: parsed.tool, params: parsed.params || {} };
+        }
+      } catch (_) {}
+    }
+
+    // 2. إنقاذ الكود إذا قطعه النموذج في المنتصف مثل {"tool":"listUpcomingEvents","params":
+    const partialToolMatch = rawReply.match(/"tool"\s*:\s*"([^"]+)"/);
+    if (partialToolMatch && TOOL_REGISTRY[partialToolMatch[1]]) {
+      return { tool: partialToolMatch[1], params: {} };
+    }
+
+    return null;
+  }
+
+  async function processModelReply(rawReply, sendFollowUpToAI) {
+    const call = extractToolCall(rawReply);
+    if (!call) return rawReply;
+
+    try {
+      const result = await executeTool(call.tool, call.params);
+      if (typeof sendFollowUpToAI === "function") {
+        return await sendFollowUpToAI(
+          `نتيجة تنفيذ الأداة (${call.tool}):\n${JSON.stringify(result)}\nاعرض هذه البيانات الحقيقية للمستخدم باللغة العربية بشكل واضح ومنظم بدون كتابة أي كود JSON.`
+        );
+      }
+      return result.message || JSON.stringify(result);
+    } catch (err) {
+      return `⚠️ تعذر تنفيذ العملية في خدمات جوجل: ${err.message}`;
+    }
+  }
+
   return {
-    // إدارة الجلسة والصلاحيات (الأصلية + الموسّعة)
     setToken,
     getToken,
     clearToken,
@@ -741,56 +854,36 @@ window.KaramWorkspace = (() => {
     getRequiredScopes,
     getExtendedScopes,
     getAllActiveScopes,
+    executeTool,
+    extractToolCall,
+    processModelReply,
 
-    // 1. Calendar (الأصلية)
     createCalendarEvent,
     listUpcomingEvents,
     deleteCalendarEvent,
-
-    // 2. Docs (الأصلية)
     createGoogleDoc,
     appendToGoogleDoc,
-
-    // 3. Sheets (الأصلية)
     createGoogleSheet,
     appendSheetRow,
     readSheetRows,
-
-    // 4. Drive (الأصلية)
     listDriveFiles,
-
-    // 5. Tasks (جديد)
     createTask,
     listTasks,
     completeTask,
-
-    // 6. Slides (جديد)
     createGoogleSlide,
     addSlidePage,
     getPresentationInfo,
-
-    // 7. Drive Activity (جديد)
     listDriveActivity,
-
-    // 8. Apps Script (جديد)
     createAppsScriptProject,
     runAppsScript,
-
-    // 9. Chat (جديد)
     listChatSpaces,
     sendChatMessage,
-
-    // 10. Classroom (جديد)
     listClassroomCourses,
     listCourseWork,
-
-    // 11. Workspace Enterprise (جديد)
     searchWorkspaceCloud,
     getGroupSettings,
     listWorkspaceAlerts,
     listVaultMatters,
-
-    // 12. Play Developer & Cloud AI (جديد)
     listPlayAppReviews,
     analyzeImageText,
     checkUrlSafety
