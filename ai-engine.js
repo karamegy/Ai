@@ -199,11 +199,9 @@ class KaramAiAssistant {
       .trim();
 
     const msgs = session?.messages || [];
-    // استبعاد الرسالة الحالية (آخر رسالة مضافة) وأخذ رسالة المستخدم التي تسبقها
     const priorUserMsgs = msgs.slice(0, -1).filter((m) => m.role === "user");
     const lastUserText = priorUserMsgs.length > 0 ? priorUserMsgs[priorUserMsgs.length - 1].text : "";
 
-    // إذا كانت الرسالة الحالية متابعة قصيرة (مثل: "مقابل الجنيه المصري") ندمجها مع السؤال السابق
     if (clean.length < 32 && lastUserText && !lastUserText.startsWith("صف وحلل")) {
       const cleanPrev = lastUserText
         .replace(/^(?:ابحث|بحث)\s+(?:في\s+جوجل|في\s+الويب|على\s+جوجل)?\s*(?:عن\s+)?/i, "")
@@ -213,7 +211,6 @@ class KaramAiAssistant {
       }
     }
 
-    // إضافة كلمة "اليوم" لأسئلة الأسعار والصرف لتحسين دقة نتائج جوجل
     if (/(?:سعر|أسعار|اسعار|صرف|الدولار|الذهب|اليورو|الريال)/i.test(clean) && !/(?:اليوم|202\d)/i.test(clean)) {
       clean += " اليوم";
     }
@@ -278,22 +275,22 @@ class KaramAiAssistant {
 
     const lines = [
       `الوقت الحالي للمستخدم: ${localDate} (ISO المحلي: ${localIso}).`,
-      "مهم جداً: لا تقل أبداً للمستخدم إنك لا تملك اتصالاً بالإنترنت أو إن محرك البحث متوقف. إذا احتجت لمعلومات حديثة ولم تُرفق لك نتائج بحث في الرسالة، أضف في نهاية ردك هذا الوسم بالضبط:",
-      '[[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث"}}]]'
+      "مهم جداً: لا تكتب أبداً أكواد JSON داخل ```json أو كنص عادي للمستخدم. لتنفيذ أي أداة، اكتب الوسم [[WORKSPACE_ACTION:...]] فقط في نهاية ردك.",
+      'للبحث في الإنترنت: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث"}}]]'
     ];
 
     if (hasWorkspace) {
       const sampleStart = this.formatDateWithOffset(new Date(now.getTime() + 24 * 60 * 60 * 1000), tzOffset);
       const sampleEnd = this.formatDateWithOffset(new Date(now.getTime() + 25 * 60 * 60 * 1000), tzOffset);
       lines.push(
-        `أدوات Google Workspace المتاحة (استخدم الأرقام الإنجليزية فقط 0-9 وصيغة ISO 8601 الكاملة مع فرق التوقيت ${tzOffset} مثل ${sampleStart}):`,
-        `1) التقويم: {"tool":"createCalendarEvent","params":{"title":"عنوان الموعد","startTime":"${sampleStart}","endTime":"${sampleEnd}","description":"وصف"}} | {"tool":"listUpcomingEvents","params":{"maxResults":5}} | {"tool":"deleteCalendarEvent","params":{"eventId":"ID"}}`,
-        '2) المستندات: {"tool":"createGoogleDoc","params":{"title":"عنوان المستند","content":"المحتوى"}} | {"tool":"appendToGoogleDoc","params":{"documentId":"ID","text":"النص"}}',
-        '3) الجداول: {"tool":"createGoogleSheet","params":{"title":"اسم الجدول","headers":["عمود1","عمود2"],"rows":[["قيمة1","قيمة2"]]}} | {"tool":"appendSheetRow","params":{"spreadsheetId":"ID","rowValues":["قيمة1","قيمة2"]}} | {"tool":"readSheetRows","params":{"spreadsheetId":"ID","range":"A1:Z50"}}',
-        '4) درايف: {"tool":"listDriveFiles","params":{"query":"كلمة البحث","pageSize":10}} | {"tool":"listDriveActivity","params":{"pageSize":10}}',
-        `5) المهام: {"tool":"createTask","params":{"title":"عنوان المهمة","notes":"ملاحظات","due":"${sampleStart}"}} | {"tool":"listTasks","params":{"maxResults":10}} | {"tool":"completeTask","params":{"taskId":"ID"}}`,
-        '6) العروض التقديمية: {"tool":"createGoogleSlide","params":{"title":"عنوان العرض","firstSlideTitle":"عنوان الشريحة","firstSlideBody":"نص الشريحة"}} | {"tool":"addSlidePage","params":{"presentationId":"ID","title":"العنوان","bodyText":"النص"}}',
-        '7) مراجعات متجر بلاي وفحص الروابط: {"tool":"listPlayAppReviews","params":{"packageName":"io.github.karamegy.Ton2","maxResults":10}} | {"tool":"checkUrlSafety","params":{"uri":"https://..."}}'
+        `أدوات Google Workspace المتاحة (استخدم الأرقام الإنجليزية 0-9 وصيغة ISO 8601 الكاملة مع فرق التوقيت ${tzOffset}):`,
+        `1) التقويم: [[WORKSPACE_ACTION:{"tool":"createCalendarEvent","params":{"title":"عنوان الموعد","startTime":"${sampleStart}","endTime":"${sampleEnd}","description":"وصف"}}]] | [[WORKSPACE_ACTION:{"tool":"listUpcomingEvents","params":{"maxResults":5}}]] | [[WORKSPACE_ACTION:{"tool":"deleteCalendarEvent","params":{"eventId":"ID"}}]]`,
+        '2) المستندات: [[WORKSPACE_ACTION:{"tool":"createGoogleDoc","params":{"title":"عنوان المستند","content":"المحتوى"}}]] | [[WORKSPACE_ACTION:{"tool":"appendToGoogleDoc","params":{"documentId":"ID","text":"النص"}}]]',
+        '3) الجداول: [[WORKSPACE_ACTION:{"tool":"createGoogleSheet","params":{"title":"اسم الجدول","headers":["عمود1","عمود2"],"rows":[["قيمة1","قيمة2"]]}}]] | [[WORKSPACE_ACTION:{"tool":"appendSheetRow","params":{"spreadsheetId":"ID","rowValues":["قيمة1","قيمة2"]}}]] | [[WORKSPACE_ACTION:{"tool":"readSheetRows","params":{"spreadsheetId":"ID","range":"A1:Z50"}}]]',
+        '4) درايف: [[WORKSPACE_ACTION:{"tool":"listDriveFiles","params":{"query":"كلمة البحث","pageSize":10}}]] | [[WORKSPACE_ACTION:{"tool":"listDriveActivity","params":{"pageSize":10}}]]',
+        `5) المهام: [[WORKSPACE_ACTION:{"tool":"createTask","params":{"title":"عنوان المهمة","notes":"ملاحظات","due":"${sampleStart}"}}]] | [[WORKSPACE_ACTION:{"tool":"listTasks","params":{"maxResults":10}}]] | [[WORKSPACE_ACTION:{"tool":"completeTask","params":{"taskId":"ID"}}]]`,
+        '6) العروض التقديمية: [[WORKSPACE_ACTION:{"tool":"createGoogleSlide","params":{"title":"عنوان العرض","firstSlideTitle":"عنوان الشريحة","firstSlideBody":"نص الشريحة"}}]] | [[WORKSPACE_ACTION:{"tool":"addSlidePage","params":{"presentationId":"ID","title":"العنوان","bodyText":"النص"}}]]',
+        '7) متجر بلاي وفحص الروابط: [[WORKSPACE_ACTION:{"tool":"listPlayAppReviews","params":{"packageName":"io.github.karamegy.Ton2","maxResults":10}}]] | [[WORKSPACE_ACTION:{"tool":"checkUrlSafety","params":{"uri":"https://..."}}]]'
       );
     }
 
@@ -438,88 +435,96 @@ class KaramAiAssistant {
   }
 
   async processWorkspaceDirectives(rawReply) {
+    if (!rawReply || typeof rawReply !== "string") return "";
+
+    const legacyMap = {
+      google_search: "googleSearch",
+      web_search: "googleSearch",
+      search_google: "googleSearch",
+      create_calendar_event: "createCalendarEvent",
+      list_upcoming_events: "listUpcomingEvents",
+      delete_calendar_event: "deleteCalendarEvent",
+      create_google_doc: "createGoogleDoc",
+      append_to_google_doc: "appendToGoogleDoc",
+      create_google_sheet: "createGoogleSheet",
+      append_sheet_row: "appendSheetRow",
+      read_sheet_rows: "readSheetRows",
+      list_drive_files: "listDriveFiles",
+      list_drive_activity: "listDriveActivity",
+      create_task: "createTask",
+      list_tasks: "listTasks",
+      complete_task: "completeTask",
+      create_google_slide: "createGoogleSlide",
+      add_slide_page: "addSlidePage",
+      list_play_app_reviews: "listPlayAppReviews",
+      check_url_safety: "checkUrlSafety"
+    };
+
     const marker = "[[WORKSPACE_ACTION:";
-    const startIdx = rawReply.indexOf(marker);
+    let startIdx = rawReply.indexOf(marker);
+    let searchFrom = startIdx !== -1 ? startIdx + marker.length : 0;
+
+    // التقاط أوامر JSON المباشرة أو داخل ```json حتى لو نسي النموذج الوسم [[WORKSPACE_ACTION:
     if (startIdx === -1) {
-      return rawReply.replace(/\[\[WORKSPACE_ACTION:[\s\S]*$/g, "").trim();
-    }
-
-    const jsonStart = rawReply.indexOf("{", startIdx + marker.length);
-    let jsonEnd = -1;
-    let depth = 0;
-    let inString = false;
-    let escapeNext = false;
-
-    if (jsonStart !== -1) {
-      for (let i = jsonStart; i < rawReply.length; i++) {
-        const ch = rawReply[i];
-        if (escapeNext) {
-          escapeNext = false;
-          continue;
-        }
-        if (ch === "\\") {
-          escapeNext = true;
-          continue;
-        }
-        if (ch === '"') {
-          inString = !inString;
-          continue;
-        }
-        if (!inString) {
-          if (ch === "{") depth++;
-          else if (ch === "}") {
-            depth--;
-            if (depth === 0) {
-              jsonEnd = i;
-              break;
-            }
-          }
+      const fencedMatch = rawReply.match(/```(?:json)?\s*\{[\s\S]*?"tool"\s*:\s*"[^"]+"[\s\S]*?(?:```|$)/i);
+      if (fencedMatch) {
+        startIdx = fencedMatch.index;
+        searchFrom = startIdx;
+      } else {
+        const rawJsonMatch = rawReply.match(/\{[\s\S]*?"tool"\s*:\s*"[^"]+"/);
+        if (rawJsonMatch) {
+          startIdx = rawJsonMatch.index;
+          searchFrom = startIdx;
         }
       }
     }
 
-    let endIdx = rawReply.length;
-    if (jsonEnd !== -1) {
-      const closeBrackets = rawReply.indexOf("]]", jsonEnd);
-      endIdx = closeBrackets !== -1 ? closeBrackets + 2 : jsonEnd + 1;
+    if (startIdx === -1) {
+      return rawReply.replace(/\[\[WORKSPACE_ACTION:[\s\S]*$/g, "").trim(); }      const jsonStart = rawReply.indexOf("{", searchFrom); let jsonEnd = -1; let depth = 0; let inString = false; let escapeNext = false;      if (jsonStart !== -1) { for (let i = jsonStart; i < rawReply.length; i++) { const ch = rawReply[i]; if (escapeNext) { escapeNext = false; continue; } if (ch === "\\") { escapeNext = true; continue; } if (ch === '"') { inString = !inString; continue; } if (!inString) { if (ch === "{") depth++; else if (ch === "}") { depth--; if (depth === 0) { jsonEnd = i; break; } } } } }      let endIdx = rawReply.length; if (jsonEnd !== -1) { const afterJson = rawReply.slice(jsonEnd + 1); const closeBrackets = afterJson.match(/^\s*\]\]/);
+      const closeFence = afterJson.match(/^\s*```/);
+      if (closeBrackets) {
+        endIdx = jsonEnd + 1 + closeBrackets[0].length;
+      } else if (closeFence) {
+        endIdx = jsonEnd + 1 + closeFence[0].length;
+      } else {
+        endIdx = jsonEnd + 1;
+      }
     }
 
-    let cleanText = (rawReply.slice(0, startIdx) + rawReply.slice(endIdx)).trim();
+    let cleanText = (rawReply.slice(0, startIdx) + rawReply.slice(endIdx))
+      .replace(/```(?:json)?\s*```/gi, "")
+      .trim();
 
-    if (jsonStart === -1 || jsonEnd === -1) {
+    let directive = null;
+
+    if (jsonStart !== -1 && jsonEnd !== -1) {
+      try {
+        const rawJsonStr = rawReply.slice(jsonStart, jsonEnd + 1);
+        const jsonStr = this.sanitizeJsonString(rawJsonStr);
+        directive = JSON.parse(jsonStr);
+      } catch (_) {}
+    }
+
+    // إنقاذ الأمر إذا قطع النموذج الرد قبل إغلاق القوس مثل {"tool":"listUpcomingEvents","params":
+    if (!directive && jsonStart !== -1) {
+      const partialSnippet = rawReply.slice(jsonStart);
+      const toolMatch = partialSnippet.match(/"tool"\s*:\s*"([^"]+)"/);
+      if (toolMatch) {
+        const queryMatch = partialSnippet.match(/"query"\s*:\s*"([^"]+)"/);
+        directive = {
+          tool: toolMatch[1],
+          params: queryMatch ? { query: queryMatch[1] } : {}
+        };
+      }
+    }
+
+    if (!directive || !directive.tool) {
       return cleanText;
     }
 
     try {
-      const rawJsonStr = rawReply.slice(jsonStart, jsonEnd + 1);
-      const jsonStr = this.sanitizeJsonString(rawJsonStr);
-      const directive = JSON.parse(jsonStr);
       const params = { ...(directive.params || {}) };
-
-      const legacyMap = {
-        google_search: "googleSearch",
-        web_search: "googleSearch",
-        search_google: "googleSearch",
-        create_calendar_event: "createCalendarEvent",
-        list_upcoming_events: "listUpcomingEvents",
-        delete_calendar_event: "deleteCalendarEvent",
-        create_google_doc: "createGoogleDoc",
-        append_to_google_doc: "appendToGoogleDoc",
-        create_google_sheet: "createGoogleSheet",
-        append_sheet_row: "appendSheetRow",
-        read_sheet_rows: "readSheetRows",
-        list_drive_files: "listDriveFiles",
-        list_drive_activity: "listDriveActivity",
-        create_task: "createTask",
-        list_tasks: "listTasks",
-        complete_task: "completeTask",
-        create_google_slide: "createGoogleSlide",
-        add_slide_page: "addSlidePage",
-        list_play_app_reviews: "listPlayAppReviews",
-        check_url_safety: "checkUrlSafety"
-      };
       const toolName = legacyMap[directive.tool] || directive.tool;
-
       let res = null;
 
       if (toolName === "googleSearch") {
@@ -561,6 +566,8 @@ class KaramAiAssistant {
           res = await window.KaramWorkspaceTools.execute(toolName, params);
         } else if (typeof window.KaramWorkspace?.[toolName] === "function") {
           res = await window.KaramWorkspace[toolName](params);
+        } else if (typeof window.KaramWorkspace?.executeTool === "function") {
+          res = await window.KaramWorkspace.executeTool(toolName, params);
         }
       }
 
