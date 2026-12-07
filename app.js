@@ -53,7 +53,7 @@ const FULL_WORKSPACE_SCOPES = [
   "https://www.googleapis.com/auth/androidpublisher"
 ];
 
-function getDesiredScopes(extraScopes = []) {
+function getDesiredWorkspaceScopes(extraScopes = []) {
   const fromBridge = window.KaramWorkspace?.getAllActiveScopes?.() || FULL_WORKSPACE_SCOPES;
   return Array.from(new Set([...fromBridge, ...(Array.isArray(extraScopes) ? extraScopes : [])]));
 }
@@ -85,7 +85,17 @@ function clearWorkspaceToken() {
   }
 }
 
-function createWorkspaceGoogleProvider(scopes = getDesiredScopes()) {
+// مزود تسجيل الدخول الأساسي (بدون صلاحيات حساسة لتجنب تحذير جوجل)
+function createBasicGoogleProvider() {
+  const provider = new GoogleAuthProvider();
+  provider.addScope("email");
+  provider.addScope("profile");
+  provider.setCustomParameters({ prompt: "select_account" });
+  return provider;
+}
+
+// مزود صلاحيات Workspace (يُستخدم فقط عند طلب أداة مرتبطة بخدمات جوجل)
+function createWorkspaceGoogleProvider(scopes = getDesiredWorkspaceScopes()) {
   const provider = new GoogleAuthProvider();
   provider.addScope("email");
   provider.addScope("profile");
@@ -213,11 +223,14 @@ class KaramAiFirebaseManager {
     }
   }
 
-  // استدعاء نافذة حسابات الهاتف الأصلية في الأندرويد مع تراجع آمن للنطاقات الأساسية عند الحاجة
-  async triggerNativeGoogleAccountPicker(scopes = getDesiredScopes()) {
+  async triggerNativeGoogleAccountPicker(scopes = []) {
     const plugin = window.Capacitor?.Plugins?.FirebaseAuthentication;
     if (!plugin) {
       throw new Error("إضافة المصادقة الأصلية غير متوفرة في هذه النسخة.");
+    }
+
+    if (!Array.isArray(scopes) || scopes.length === 0) {
+      return await plugin.signInWithGoogle();
     }
 
     try {
@@ -227,7 +240,6 @@ class KaramAiFirebaseManager {
       if (msg.includes("cancel") || msg.includes("12501")) {
         throw firstErr;
       }
-      // محاولة ثانية بالنطاقات الأساسية فقط في حال رفض جوجل أحد النطاقات الموسعة
       return await plugin.signInWithGoogle({ scopes: CORE_WORKSPACE_SCOPES });
     }
   }
@@ -244,32 +256,22 @@ class KaramAiFirebaseManager {
     }
 
     try {
-      // 1) مسار الأندرويد الأصلي: يعرض قائمة حسابات الهاتف مباشرةً ولا يفتح المتصفح أبداً
+      // 1) الأندرويد: دخول أساسي عبر حسابات الهاتف بدون صلاحيات حساسة (لا يظهر تحذير جوجل)
       if (isCapacitorApp()) {
-        const result = await this.triggerNativeGoogleAccountPicker(getDesiredScopes());
-        const accessToken = result?.credential?.accessToken || result?.accessToken;
-        if (accessToken) {
-          saveWorkspaceToken(accessToken);
-        }
-
+        const result = await this.triggerNativeGoogleAccountPicker([]);
         const idToken = result?.credential?.idToken || result?.idToken;
         if (!idToken) {
           throw new Error("لم يتم استلام رمز الهوية من حساب جوجل.");
         }
-
         const credential = GoogleAuthProvider.credential(idToken);
         await signInWithCredential(auth, credential);
         return;
       }
 
-      // 2) مسار متصفح الويب العادي
-      const provider = createWorkspaceGoogleProvider(getDesiredScopes());
+      // 2) الويب: دخول أساسي بدون صلاحيات حساسة
+      const provider = createBasicGoogleProvider();
       try {
-        const result = await signInWithPopup(auth, provider);
-        const credential = GoogleAuthProvider.credentialFromResult(result);
-        if (credential?.accessToken) {
-          saveWorkspaceToken(credential.accessToken);
-        }
+        await signInWithPopup(auth, provider);
       } catch (popupErr) {
         const code = popupErr?.code || "";
         if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
@@ -309,10 +311,10 @@ class KaramAiFirebaseManager {
     }
   }
 
+  // يُستدعى تلقائياً من workspace-bridge.js فقط عند تنفيذ أمر يخص Google Workspace
   async refreshWorkspaceToken(extraScopes = []) {
-    const scopes = getDesiredScopes(extraScopes);
+    const scopes = getDesiredWorkspaceScopes(extraScopes);
 
-    // 1) في تطبيق الأندرويد: نفتح نافذة اختيار حسابات الهاتف مباشرةً لتجديد الصلاحيات بدون متصفح
     if (isCapacitorApp()) {
       try {
         const result = await this.triggerNativeGoogleAccountPicker(scopes);
@@ -332,7 +334,6 @@ class KaramAiFirebaseManager {
       }
     }
 
-    // 2) في متصفح الويب
     if (!this.currentUser) return "";
     try {
       const provider = createWorkspaceGoogleProvider(scopes);
@@ -344,7 +345,7 @@ class KaramAiFirebaseManager {
       }
     } catch (err) {
       if (err?.code === "auth/popup-blocked") {
-        this.notifyAuthError("المتصفح حظر نافذة تجديد صلاحيات جوجل. اضغط على (تسجيل الخروج) ثم أعد تسجيل الدخول لمنح الصلاحيات كاملة.");
+        this.notifyAuthError("المتصفح حظر نافذة صلاحيات Google Workspace. اسمح بالنوافذ المنبثقة لهذا الموقع ثم أعد المحاولة.");
       }
       console.warn("Workspace token refresh warning:", err?.message);
     }
