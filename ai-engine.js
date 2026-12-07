@@ -1353,10 +1353,11 @@ class KaramAiAssistant {
         /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g,
         '<img class="chat-media-img" src="$2" alt="$1" loading="lazy" onclick="window.KaramAI?.openLightbox(this.src)" onerror="this.style.display=\'none\'">'
       )
-      .replace(
+            .replace(
         /\[video\]\((?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{11})(?:[^\s)]*)\)/gi,
-        '<div class="chat-video-box"><iframe src="[https://www.youtube.com/embed/$1](https://www.youtube.com/embed/$1)" title="YouTube video" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe></div>'
+        '<div class="chat-video-box"><iframe src="https://www.youtube.com/embed/$1" title="YouTube video" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe></div>'
       )
+
       .replace(
         /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
         '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;text-decoration:underline;font-weight:600;">$1</a>'
