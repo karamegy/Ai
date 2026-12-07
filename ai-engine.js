@@ -173,26 +173,27 @@ class KaramAiAssistant {
     const clean = String(text || "").trim();
     if (!clean) return null;
 
+    // استثناء الأسئلة البرمجية المتعلقة بالأكواد أو السكربت
     if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|api|gs|js|html|github)/i.test(clean)) {
       return null;
     }
 
-    const isVideoReq = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|اغنيه|أغنيه|أغاني|اغاني|فيديو|فديوهات|فديو|فيديوهات|مقطع|كليب|يوتيوب|اليوتيوب|يتيوب|تيوب|youtube|شغل\s+لي|اسمع)(?=$|[\s،؟!.:"'()\-])/i.test(clean);
+    const isVideoReq = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|اليوتيوب|youtube|شغل\s+لي|اسمع)(?=$|[\s،؟!.:"'()\-])/i.test(clean);
     if (!isVideoReq) return null;
 
+    // تنظيف التحيات والعبارات الزائدة لاستخراج موضوع الفيديو بدقة
     let topic = clean
       .replace(/site:(?:www\.|m\.)?youtube\.com/gi, "")
       .replace(/(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/\S*/gi, "")
       .replace(/(?:مرحبا|أهلا|اهلا|السلام\s+عليكم|صديقي|يا\s+صديقي|يا\s+صاحبي|كيف\s+حالك|عامل\s+ايه|ازيك|من\s+فضلك|لو\s+سمحت)[،!؟.\s]*/gi, " ")
-      .replace(/(?:أنا\s+|انا\s+)?(?:ممكن|ممطن|عايز|عاوز|محتاج|هات|هاتلي|ابعت|ابعتلي|اعرض|وريني|شوف|شوفلي|شغل|شغل\s+لي|ابحث\s+عن|دور\s+على|جيب|جيبلي|اريد|أريد|اردي|اردى|مشاهدة|مشاهده|سماع)\s*/gi, " ")
-      .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|يتيوب|تيوب|youtube)\s*/gi, " ")
+      .replace(/(?:أنا\s+|انا\s+)?(?:عايز|عاوز|محتاج|هات|هاتلي|شغل|شغل\s+لي|ابحث\s+عن|دور\s+على|جيب|جيبلي)\s*/gi, " ")
+      .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|youtube)\s*/gi, " ")
       .replace(/\b(?:يكون|عايزه|عاوزه)\b/gi, " ")
       .replace(/\s+/g, " ")
       .trim();
 
-    const genericOnlyRegex = /^(?:فيديو|فيديوهات|فديو|فديوهات|مقطع|كليب|أغنية|اغنية|اغنيه|أغنيه|أغاني|اغاني|حاجة|شيء|جميل|حلو|حلوة|حلوه|مميز|ممتع|مسلي|رائع|هادئ|للسماع|للمشاهدة|للمشاهده|جديد|كويس|تحفة|منوعات|او|أو|و|\s)+$/i;
-    if (!topic || genericOnlyRegex.test(topic)) {
-      topic = "أجمل الأغاني العربية الطربية";
+    if (!topic) {
+      topic = clean;
     }
 
     return { type: "video", query: topic };
@@ -203,7 +204,7 @@ class KaramAiAssistant {
     const clean = String(text || "").trim();
     if (!clean) return false;
 
-    const mediaBoundaryRegex = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|اغنيه|أغنيه|أغاني|اغاني|فيديو|فيديوهات|فديو|فيديوهات|مقطع|كليب|يوتيوب|اليوتيوب|يتيوب|تيوب|youtube|صورة|صور|صوره)(?=$|[\s،؟!.:"'()\-])/i;
+    const mediaBoundaryRegex = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|youtube|صورة|صور|صوره)(?=$|[\s،؟!.:"'()\-])/i;
     if (mediaBoundaryRegex.test(clean)) {
       return false;
     }
@@ -250,36 +251,6 @@ class KaramAiAssistant {
     return clean.trim();
   }
 
-  decodeHtmlEntities(str) {
-    return String(str || "")
-      .replace(/&amp;/g, "&")
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/&#x27;/g, "'")
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">");
-  }
-
-  extractYouTubeId(item) {
-    const ytRegex = /(?:youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|embed\/|v\/)|youtu\.be\/)([\w-]{11})/i;
-    const candidates = [
-      item?.videoId,
-      item?.url,
-      item?.link,
-      item?.pagemap?.videoobject?.[0]?.videoid,
-      item?.pagemap?.metatags?.[0]?.["og:url"],
-      item?.pagemap?.metatags?.[0]?.["twitter:player"]
-    ];
-    for (const c of candidates) {
-      if (!c) continue;
-      const str = String(c).trim();
-      if (/^[\w-]{11}$/.test(str)) return str;
-      const m = str.match(ytRegex);
-      if (m && m[1]) return m[1];
-    }
-    return null;
-  }
-
   async searchGoogleWeb(query, type = "web") {
     const cleanQuery = String(query || "").trim();
     if (!cleanQuery) {
@@ -319,123 +290,95 @@ class KaramAiAssistant {
       }
     }
 
-    // 2) البحث في يوتيوب (عبر Apps Script أولاً + مصادر مباشرة مفتوحة كبديل تلقائي)
+    // 2) البحث في يوتيوب عبر Google Apps Script (type=video)
     if (type === "video") {
       let pureVideoQuery = cleanQuery
-        .replace(/site:(?:www\.|m\.)?youtube\.com(?:\/watch)?/gi, "")
-        .replace(/(?:ممكن|ممطن|عايز|عاوز|محتاج|هات|هاتلي|شغل|ابعت|ابعتلي|اعرض|وريني|اريد|أريد|اردي|مشاهدة|مشاهده)\s*/gi, " ")
-        .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|يتيوب|تيوب|youtube)/gi, "")
+        .replace(/site:(?:www\.|m\.)?youtube\.com/gi, "")
+        .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|youtube)/gi, "")
         .replace(/\s+/g, " ")
         .trim();
 
-      const vagueVideoRegex = /^(?:فيديو|فيديوهات|فديو|فديوهات|مقطع|كليب|أغنية|اغنية|اغنيه|أغنيه|أغاني|اغاني|حاجة|شيء|جميل|حلو|حلوة|مميز|ممتع|مسلي|رائع|هادئ|للسماع|للمشاهدة|جديد|كويس|تحفة|منوعات|او|أو|و|\s)+$/i;
+      const vagueVideoRegex = /^(?:فيديو|فيديوهات|مقطع|كليب|أغنية|اغنية|أغاني|اغاني|حاجة|شيء|و)?\s*(?:جميل|حلو|مميز|ممتع|مسلي|رائع|هادئ|للسماع|للمشاهدة|جديد|كويس|تحفة|منوعات|و|\s)+$/i;
       if (!pureVideoQuery || vagueVideoRegex.test(pureVideoQuery)) {
         pureVideoQuery = "أجمل الأغاني العربية الطربية";
       }
 
-      const normalizeVideos = (list) => {
-        if (!Array.isArray(list)) return [];
-        const out = [];
-        const seen = new Set();
-        for (const it of list) {
-          const vid = this.extractYouTubeId(it);
-          if (vid && !seen.has(vid)) {
-            seen.add(vid);
-            out.push({
-              title: this.decodeHtmlEntities(it.title || "فيديو يوتيوب"),
-              link: `https://www.youtube.com/watch?v=${vid}`,
-              snippet: this.decodeHtmlEntities(it.snippet || it.uploaderName || it.author || "")
-            });
-          }
-        }
-        return out;
-      };
+      try {
+        const searchUrl = `${this.gasUrl}?type=video&q=${encodeURIComponent(pureVideoQuery)}`;
+        const res = await fetch(searchUrl, {
+          method: "GET",
+          redirect: "follow",
+          cache: "no-store"
+        });
 
-      const videoEndpoints = [
-        `${this.gasUrl}?type=video&q=${encodeURIComponent(pureVideoQuery)}`,
-        `${this.gasUrl}?q=${encodeURIComponent(`site:youtube.com ${pureVideoQuery}`)}`,
-        `https://pipedapi.kavin.rocks/search?q=${encodeURIComponent(pureVideoQuery)}&filter=videos`,
-        `https://pipedapi.adminforge.de/search?q=${encodeURIComponent(pureVideoQuery)}&filter=videos`,
-        `https://inv.nadeko.net/api/v1/search?q=${encodeURIComponent(pureVideoQuery)}&type=video`
-      ];
-
-      for (const endpoint of videoEndpoints) {
+        const rawText = await res.text();
+        let data;
         try {
-          const ctrl = new AbortController();
-          const t = setTimeout(() => ctrl.abort(), 7500);
-          const res = await fetch(endpoint, {
-            method: "GET",
-            redirect: "follow",
-            cache: "no-store",
-            signal: ctrl.signal
-          });
-          clearTimeout(t);
-          if (!res.ok) continue;
+          data = JSON.parse(rawText);
+        } catch (_) {
+          return {
+            status: "error",
+            message: "تعذر قراءة نتائج يوتيوب من الخادم."
+          };
+        }
 
-          const rawText = await res.text();
-          const data = JSON.parse(rawText);
-          if (data.error) continue;
+        if (!res.ok || data.error) {
+          return {
+            status: "error",
+            message:
+              typeof data.error === "string"
+                ? data.error
+                : data.error?.message || "حدث خطأ أثناء البحث في يوتيوب."
+          };
+        }
 
-          const rawList = Array.isArray(data) ? data : data.items || [];
-          const videos = normalizeVideos(rawList);
-          if (videos.length > 0) {
-            return {
-              searchQuery: pureVideoQuery,
-              mediaType: "video",
-              items: videos
-            };
-          }
-        } catch (_) {}
+        return {
+          searchQuery: pureVideoQuery,
+          mediaType: "video",
+          items: Array.isArray(data.items) ? data.items : []
+        };
+      } catch (err) {
+        return {
+          status: "error",
+          message: err?.message || "تعذر الاتصال بخدمة البحث عن الفيديو."
+        };
       }
-
-      return {
-        searchQuery: pureVideoQuery,
-        mediaType: "video",
-        items: []
-      };
     }
 
-    // 3) البحث النصي في الويب (عبر Apps Script أولاً + ويكيبيديا العربية كبديل مباشر)
+    // 3) البحث النصي العادي عبر Apps Script
     try {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 8000);
       const searchUrl = `${this.gasUrl}?q=${encodeURIComponent(cleanQuery)}`;
       const res = await fetch(searchUrl, {
         method: "GET",
         redirect: "follow",
-        cache: "no-store",
-        signal: ctrl.signal
+        cache: "no-store"
       });
-      clearTimeout(t);
 
       const rawText = await res.text();
-      const data = JSON.parse(rawText);
-      if (res.ok && !data.error && Array.isArray(data.items) && data.items.length > 0) {
+      let data;
+      try {
+        data = JSON.parse(rawText);
+      } catch (_) {
         return {
-          searchQuery: cleanQuery,
-          mediaType: type,
-          items: data.items
+          status: "error",
+          message: "تعذر قراءة نتائج البحث من الخادم."
         };
       }
-    } catch (_) {}
 
-    // بديل مباشر للبحث في الويب بدون مفتاح API
-    try {
-      const wikiSearchUrl =
-        `https://ar.wikipedia.org/w/api.php?action=query&list=search` +
-        `&srsearch=${encodeURIComponent(cleanQuery)}&srlimit=5&utf8=&format=json&origin=*`;
-      const res = await fetch(wikiSearchUrl, { cache: "no-store" });
-      const data = await res.json();
-      const results = data?.query?.search || [];
-      const items = results.map((r) => ({
-        title: r.title,
-        link: `https://ar.wikipedia.org/?curid=${r.pageid}`,
-        snippet: String(r.snippet || "").replace(/<[^>]+>/g, "")
-      }));
+      if (!res.ok || data.error) {
+        return {
+          status: "error",
+          message:
+            typeof data.error === "string"
+              ? data.error
+              : data.error?.message || "حدث خطأ أثناء البحث في جوجل."
+        };
+      }
+
       return {
         searchQuery: cleanQuery,
         mediaType: type,
-        items
+        items: Array.isArray(data.items) ? data.items : []
       };
     } catch (err) {
       return {
@@ -502,14 +445,15 @@ class KaramAiAssistant {
       }
 
       if (res.mediaType === "video") {
+        const ytRegex = /(?:youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{11})/i;
         const videoBlocks = [];
         const seenIds = new Set();
         for (const item of res.items) {
-          const vid = this.extractYouTubeId(item);
-          if (vid && !seenIds.has(vid)) {
-            seenIds.add(vid);
+          const match = (item.link || "").match(ytRegex);
+          if (match && match[1] && !seenIds.has(match[1])) {
+            seenIds.add(match[1]);
             const title = (item.title || "فيديو يوتيوب").replace(/\s*-\s*YouTube\s*$/i, "");
-            videoBlocks.push(`🎬 **${title}**\n[video](https://www.youtube.com/watch?v=${vid})`);
+            videoBlocks.push(`🎬 **${title}**\n[video](https://www.youtube.com/watch?v=${match[1]})`);
           }
           if (videoBlocks.length >= 2) break;
         }
@@ -525,7 +469,7 @@ class KaramAiAssistant {
           ? `${i + 1}. **[${title}](${item.link})**${snippet}`
           : `${i + 1}. **${title}**${snippet}`;
       });
-      return `🔍 **نتائج البحث${res.searchQuery ? ` (${res.searchQuery})` : ""}:**\n${lines.join("\n\n")}`;
+      return `🔍 **نتائج بحث جوجل${res.searchQuery ? ` (${res.searchQuery})` : ""}:**\n${lines.join("\n\n")}`;
     }
 
     if (typeof res.isSafe === "boolean") {
@@ -572,7 +516,7 @@ class KaramAiAssistant {
       if (res.activities.length === 0) {
         return "🕒 لا توجد نشاطات مسجلة مؤخراً على ملفات Drive.";
       }
-      return `🕒 تم العثور على **${res.activities.length}** من أحدث التعديلات والنشاطات على ملفات Google Drive.`;
+      return `🕒 تم العور على **${res.activities.length}** من أحدث التعديلات والنشاطات على ملفات Google Drive.`;
     }
 
     if (Array.isArray(res.reviews)) {
@@ -793,6 +737,56 @@ class KaramAiAssistant {
     }
 
     return cleanText.trim();
+  }
+
+  // ================= استدعاء النموذج مع تبديل تلقائي عند الضغط =================
+  async requestModelWithFallback(primaryModel, systemInstruction, apiContents, signal) {
+    const modelsToTry =
+      primaryModel !== DEFAULT_MODEL ? [primaryModel, DEFAULT_MODEL] : [DEFAULT_MODEL];
+
+    let lastError = null;
+
+    for (let i = 0; i < modelsToTry.length; i++) {
+      const modelName = modelsToTry[i];
+      const response = await fetch(this.gasUrl, {
+        method: "POST",
+        redirect: "follow",
+        cache: "no-store",
+        signal,
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          model: modelName,
+          systemInstruction,
+          contents: apiContents
+        })
+      });
+
+      const rawResponseText = await response.text();
+      let data;
+      try {
+        data = JSON.parse(rawResponseText);
+      } catch (_) {
+        throw new Error("استجابة غير صالحة من الخادم، تأكد من صلاحيات النشر.");
+      }
+
+      if (!response.ok || data.error) {
+        const errMsg =
+          typeof data.error === "string"
+            ? data.error
+            : data.error?.message || `خطأ في الخادم (${response.status})`;
+        lastError = new Error(errMsg);
+
+        const isOverloaded = /high demand|overloaded|unavailable|503|429|resource_exhausted/i.test(errMsg);
+        if (isOverloaded && i < modelsToTry.length - 1) {
+          continue;
+        }
+        throw lastError;
+      }
+
+      return data;
+    }
+
+    throw lastError || new Error("تعذر الاتصال بالنموذج.");
   }
 
   // ================= إدارة الجلسات =================
@@ -1021,16 +1015,16 @@ class KaramAiAssistant {
         }
       }
 
-      // 2) التنفيذ الفوري لطلبات اليوتيوب والفيديو دون انتظار النموذج
+      // 2) التنفيذ الفوري لطلبات يوتيوب والفيديو والأغاني دون انتظار الموديل
       if (!currentAttachment && text) {
         const directMedia = this.detectDirectMediaRequest(text);
         if (directMedia) {
           typingNode = this.renderTypingIndicator();
-          const mediaRes = await this.searchGoogleWeb(directMedia.query, directMedia.type);
+          const videoRes = await this.searchGoogleWeb(directMedia.query, directMedia.type);
           typingNode?.remove();
           typingNode = null;
 
-          const replyText = this.formatWorkspaceResult(mediaRes);
+          const replyText = this.formatWorkspaceResult(videoRes);
 
           session.messages.push({ role: "model", text: replyText });
           session.updatedAtLocal = new Date().toISOString();
@@ -1042,9 +1036,10 @@ class KaramAiAssistant {
           }
 
           if (isFromLive && this.isLiveActive) {
+            const speakMsg = "تفضل، هذه نتائج يوتيوب المطلوبة.";
             const modelCap = document.getElementById("live-model-transcript");
-            if (modelCap) modelCap.textContent = "تم عرض الفيديو المطلوب.";
-            this.speakArabic("تفضل، إليك الفيديو.", true, () => {
+            if (modelCap) modelCap.textContent = speakMsg;
+            this.speakArabic(speakMsg, true, () => {
               if (this.isLiveActive && !this.liveMicPaused) {
                 this.startLiveListening();
               }
@@ -1132,40 +1127,18 @@ class KaramAiAssistant {
           .join("\n\n---\n") ||
         "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية بوضوح وتنظيم واحترافية.";
 
-      const response = await fetch(this.gasUrl, {
-        method: "POST",
-        redirect: "follow",
-        cache: "no-store",
-        signal: controller.signal,
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({
-          model: activeModel,
-          systemInstruction: finalSystemInstruction,
-          contents: apiContents
-        })
-      });
+      const data = await this.requestModelWithFallback(
+        activeModel,
+        finalSystemInstruction,
+        apiContents,
+        controller.signal
+      );
 
       clearTimeout(timeoutId);
       timeoutId = null;
 
-      const rawResponseText = await response.text();
       typingNode?.remove();
       typingNode = null;
-
-      let data;
-      try {
-        data = JSON.parse(rawResponseText);
-      } catch (_) {
-        throw new Error("استجابة غير صالحة من الخادم، تأكد من صلاحيات النشر.");
-      }
-
-      if (!response.ok || data.error) {
-        const errMsg =
-          typeof data.error === "string"
-            ? data.error
-            : data.error?.message || `خطأ في الخادم (${response.status})`;
-        throw new Error(errMsg);
-      }
 
       const rawReplyText =
         data?.candidates?.[0]?.content?.parts
@@ -1174,17 +1147,6 @@ class KaramAiAssistant {
           .trim() || "لم يتم استلام رد من النموذج.";
 
       let replyText = await this.processWorkspaceDirectives(rawReplyText);
-
-      // درع منع اعتذار النموذج عن عرض الفيديوهات
-      if (
-        !isFromLive &&
-        /(?:أعتذر|عذراً|لا أستطيع|لا يمكنني).*(?:فيديو|فيديوهات|يوتيوب|تشغيل|عرض)/i.test(replyText) &&
-        /(?:فيديو|فديوهات|فيديوهات|أغنية|اغنية|يوتيوب|مقطع|كليب)/i.test(displayUserText)
-      ) {
-        const forcedMedia = await this.searchGoogleWeb(displayUserText, "video");
-        replyText = this.formatWorkspaceResult(forcedMedia);
-      }
-
       if (liveSearchSourcesBlock && !isFromLive) {
         replyText += liveSearchSourcesBlock;
       }
@@ -1403,12 +1365,7 @@ class KaramAiAssistant {
       )
       .replace(
         /\[video\]\((?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{11})(?:[^\s)]*)\)/gi,
-        `<div class="chat-video-box" style="margin-top:8px;border-radius:12px;overflow:hidden;background:#0f172a;border:1px solid rgba(255,255,255,0.12);">
-          <iframe src="https://www.youtube-nocookie.com/embed/$1?rel=0" title="YouTube video" referrerpolicy="strict-origin-when-cross-origin" style="width:100%;aspect-ratio:16/9;border:0;display:block;" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen loading="lazy"></iframe>
-          <a href="https://m.youtube.com/watch?v=$1" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:center;gap:8px;padding:10px;font-size:13px;color:#38bdf8;text-decoration:none;background:#1e293b;font-weight:700;">
-            <i class="fa-brands fa-youtube" style="color:#ef4444;font-size:16px;"></i> تشغيل في تطبيق يوتيوب
-          </a>
-        </div>`
+        '<div class="chat-video-box"><iframe src="https://www.youtube.com/embed/$1" title="YouTube video" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe></div>'
       )
       .replace(
         /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
