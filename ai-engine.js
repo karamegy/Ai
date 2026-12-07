@@ -168,6 +168,39 @@ class KaramAiAssistant {
     return Number.isNaN(parsed.getTime()) ? "" : s;
   }
 
+  // ================= الكشف الفوري عن طلبات يوتيوب والفيديو =================
+  detectDirectMediaRequest(text) {
+    const clean = String(text || "").trim();
+    if (!clean) return null;
+
+    // استثناء الأسئلة البرمجية المتعلقة بالأكواد أو السكربت
+    if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|api|gs|js|html|github)/i.test(clean)) {
+      return null;
+    }
+
+    const isVideoReq = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|اليوتيوب|youtube|شغل\s+لي|اسمع)(?=$|[\s،؟!.:"'()\-])/i.test(clean);
+    if (!isVideoReq) return null;
+
+    // تنظيف التحيات وعبارات الطلب لاستخراج موضوع الفيديو بدقة
+    let topic = clean
+      .replace(/site:(?:www\.|m\.)?youtube\.com/gi, "")
+      .replace(/(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/\S*/gi, "")
+      .replace(/(?:مرحبا|أهلا|اهلا|السلام\s+عليكم|صديقي|يا\s+صديقي|يا\s+صاحبي|كيف\s+حالك|عامل\s+ايه|ازيك|من\s+فضلك|لو\s+سمحت)[،!؟.\s]*/gi, " ")
+      .replace(/(?:أنا\s+|انا\s+)?(?:ممكن|ممطن|عايز|عاوز|محتاج|هات|هاتلي|ابعت|ابعتلي|اعرض|وريني|شوف|شوفلي|شغل|شغل\s+لي|ابحث\s+عن|دور\s+على|جيب|جيبلي|اريد|أريد)\s*/gi, " ")
+      .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|youtube)\s*/gi, " ")
+      .replace(/\b(?:يكون|عايزه|عاوزه)\b/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    // إذا كان الطلب عاماً بدون اسم محدد (مثل: "فيديو" أو "ممكن فيديو" أو "أغنية حلوة")
+    const genericOnlyRegex = /^(?:فيديو|فيديوهات|مقطع|كليب|أغنية|اغنية|أغاني|اغاني|حاجة|شيء|جميل|حلو|حلوة|مميز|ممتع|مسلي|رائع|هادئ|للسماع|للمشاهدة|جديد|كويس|تحفة|منوعات|و|\s)+$/i;
+    if (!topic || genericOnlyRegex.test(topic)) {
+      topic = "أجمل الأغاني العربية الطربية";
+    }
+
+    return { type: "video", query: topic };
+  }
+
   // ================= الكشف الذكي عن البحث والبحث المباشر =================
   isRealTimeQuery(text, session) {
     const clean = String(text || "").trim();
@@ -264,11 +297,12 @@ class KaramAiAssistant {
     if (type === "video") {
       let pureVideoQuery = cleanQuery
         .replace(/site:youtube\.com/gi, "")
+        .replace(/(?:ممكن|ممطن|عايز|عاوز|محتاج|هات|شغل|ابعت)\s*/gi, " ")
         .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|youtube)/gi, "")
         .replace(/\s+/g, " ")
         .trim();
 
-      const vagueVideoRegex = /^(?:فيديو|فيديوهات|مقطع|كليب|أغنية|اغنية|أغاني|اغاني|حاجة|شيء|و)?\s*(?:جميل|حلو|مميز|ممتع|مسلي|رائع|هادئ|للسماع|للمشاهدة|جديد|كويس|تحفة|منوعات|و|\s)+$/i;
+      const vagueVideoRegex = /^(?:فيديو|فيديوهات|مقطع|كليب|أغنية|اغنية|أغاني|اغاني|حاجة|شيء|جميل|حلو|حلوة|مميز|ممتع|مسلي|رائع|هادئ|للسماع|للمشاهدة|جديد|كويس|تحفة|منوعات|و|\s)+$/i;
       if (!pureVideoQuery || vagueVideoRegex.test(pureVideoQuery)) {
         pureVideoQuery = "أجمل الأغاني العربية الطربية";
       }
@@ -935,9 +969,42 @@ class KaramAiAssistant {
         }
       }
 
+      // 2) التنفيذ الفوري لطلبات اليوتيوب والفيديو دون انتظار النموذج
+      if (!currentAttachment && text) {
+        const directMedia = this.detectDirectMediaRequest(text);
+        if (directMedia) {
+          typingNode = this.renderTypingIndicator();
+          const mediaRes = await this.searchGoogleWeb(directMedia.query, directMedia.type);
+          typingNode?.remove();
+          typingNode = null;
+
+          const replyText = this.formatWorkspaceResult(mediaRes);
+
+          session.messages.push({ role: "model", text: replyText });
+          session.updatedAtLocal = new Date().toISOString();
+          this.saveLocalChats();
+          this.renderMessageBubble("model", replyText);
+
+          if (window.KaramFirebase?.isLoggedIn?.()) {
+            window.KaramFirebase.saveChatSession(session).catch(() => {});
+          }
+
+          if (isFromLive && this.isLiveActive) {
+            const modelCap = document.getElementById("live-model-transcript");
+            if (modelCap) modelCap.textContent = "تم عرض الفيديو المطلوب.";
+            this.speakArabic("تفضل، إليك الفيديو.", true, () => {
+              if (this.isLiveActive && !this.liveMicPaused) {
+                this.startLiveListening();
+              }
+            });
+          }
+          return;
+        }
+      }
+
       typingNode = this.renderTypingIndicator();
 
-      // 2) البحث الحي التلقائي في جوجل وتمرير النتائج للنموذج لصياغة إجابة دقيقة
+      // 3) البحث الحي التلقائي في جوجل وتمرير النتائج للنموذج لصياغة إجابة دقيقة
       let liveSearchContext = "";
       let liveSearchSourcesBlock = "";
 
