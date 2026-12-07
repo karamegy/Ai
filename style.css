@@ -1475,3 +1475,36 @@ button, select, input, textarea {
   .model-pill-select { max-width: 96px; font-size: 0.7rem; padding: 4px 8px 4px 20px; }
   .icon-btn, .prompt-icon-btn, .send-btn { width: 34px; height: 34px; }
 }
+/* ================= عرض الصور والفيديوهات داخل رد النموذج ================= */
+.chat-media-img {
+  width: 100%;
+  max-width: 340px;
+  max-height: 280px;
+  object-fit: cover;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  margin: 8px 0;
+  display: block;
+  cursor: zoom-in;
+  background: var(--bg-surface);
+}
+
+.chat-video-box {
+  position: relative;
+  width: 100%;
+  max-width: 480px;
+  aspect-ratio: 16 / 9;
+  margin: 8px 0;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+  background: #000;
+}
+
+.chat-video-box iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
