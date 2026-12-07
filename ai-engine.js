@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (يدعم الصور + الكاميرا + Karam Live + Google Workspace + YouTube Data API v3 + البحث الحي)
+ * محرك Karam AI الكامل (يدعم الصور + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -37,7 +37,6 @@ class KaramAiAssistant {
   constructor() {
     this.keys = {
       gasUrl: "karam_ai_gas_endpoint",
-      youtubeApiKey: "karam_ai_youtube_api_key",
       model: "karam_ai_selected_model",
       systemPrompt: "karam_ai_system_prompt",
       voiceEnabled: "karam_ai_voice_enabled",
@@ -53,8 +52,6 @@ class KaramAiAssistant {
     if (this.gasUrl !== savedUrl) {
       localStorage.setItem(this.keys.gasUrl, this.gasUrl);
     }
-
-    this.youtubeApiKey = (localStorage.getItem(this.keys.youtubeApiKey) || "").trim();
 
     const savedModel = (localStorage.getItem(this.keys.model) || "").trim();
     this.model = resolveValidModel(savedModel, this.isOwnerUser());
@@ -171,24 +168,22 @@ class KaramAiAssistant {
     return Number.isNaN(parsed.getTime()) ? "" : s;
   }
 
-  // ================= الكشف الذكي عن البحث والبحث المباشر عبر YouTube API و Apps Script =================
+  // ================= الكشف الذكي عن البحث والبحث المباشر =================
   isRealTimeQuery(text, session) {
     const clean = String(text || "").trim();
     if (!clean) return false;
 
-    // استثناء طلبات الأغاني والفيديوهات والصور حتى تذهب مباشرة لأداة الوسائط
-    if (/(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|youtube|صورة|صور|صوره)\b/i.test(clean)) {
+    // استثناء طلبات الفيديوهات والأغاني والصور لتذهب لأداة الوسائط مباشرة
+    const mediaBoundaryRegex = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|youtube|صورة|صور|صوره)(?=$|[\s،؟!.:"'()\-])/i;
+    if (mediaBoundaryRegex.test(clean)) {
       return false;
     }
 
-    // 1) أوامر البحث الصريحة
-    if (/^(?:ابحث|بحث|دور|جوجل)\b/i.test(clean)) return true;
+    if (/^(?:ابحث|بحث|دور|جوجل)(?=$|[\s،؟!.:"'()\-])/i.test(clean)) return true;
 
-    // 2) كلمات تدل على معلومات لحظية (أسعار، عملات، ذهب، أخبار، طقس، مباريات)
     const liveKeywords = /(?:سعر|أسعار|اسعار|بكام|بكم|صرف|الدولار|دولار|الجنيه|جنيه|الذهب|ذهب|عيار|اليورو|الريال|عملة|عملات|اليوم|الآن|الان|حاليا|حالياً|مباشر|أخبار|اخبار|عاجل|طقس|درجة الحرارة|مباراة|نتيجة|بورصة|مقابل)/i;
     if (liveKeywords.test(clean)) return true;
 
-    // 3) متابعة قصيرة بعد رد سابق متعلق بالبحث أو اعتذار عن الاتصال
     const msgs = session?.messages || [];
     if (msgs.length >= 2 && clean.length <= 55) {
       const lastModelMsg = [...msgs].reverse().find((m) => m.role === "model")?.text || "";
@@ -265,55 +260,37 @@ class KaramAiAssistant {
       }
     }
 
-    // 2) البحث في يوتيوب مباشرة عبر YouTube Data API v3 أو عبر Apps Script (type=video)
+    // 2) البحث في يوتيوب عبر Google Apps Script (type=video)
     if (type === "video") {
-      const pureVideoQuery = cleanQuery
+      let pureVideoQuery = cleanQuery
         .replace(/site:youtube\.com/gi, "")
-        .replace(/(?:على\s+|في\s+)?(?:يوتيوب|اليوتيوب|youtube)/gi, "")
+        .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|youtube)/gi, "")
         .replace(/\s+/g, " ")
-        .trim() || cleanQuery;
+        .trim();
 
-      // أ) إذا كان مفتاح YouTube API محفوظاً في المتصفح، استدعِ YouTube Data API v3 مباشرة
-      if (this.youtubeApiKey) {
-        try {
-          const ytUrl =
-            `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=4` +
-            `&q=${encodeURIComponent(pureVideoQuery)}&key=${encodeURIComponent(this.youtubeApiKey)}`;
-          const res = await fetch(ytUrl, { cache: "no-store" });
-          const data = await res.json();
-          if (!res.ok || data.error) {
-            throw new Error(data.error?.message || "خطأ من YouTube Data API");
-          }
-          const items = (data.items || [])
-            .filter((it) => it.id?.videoId)
-            .map((it) => ({
-              title: it.snippet?.title || "فيديو يوتيوب",
-              link: `https://www.youtube.com/watch?v=${it.id.videoId}`,
-              snippet: it.snippet?.channelTitle || ""
-            }));
-          return {
-            searchQuery: pureVideoQuery,
-            mediaType: "video",
-            items
-          };
-        } catch (err) {
-          return {
-            status: "error",
-            message: err?.message || "تعذر البحث في يوتيوب."
-          };
-        }
+      const vagueVideoRegex = /^(?:فيديو|فيديوهات|مقطع|كليب|أغنية|اغنية|أغاني|اغاني|حاجة|شيء|و)?\s*(?:جميل|حلو|مميز|ممتع|مسلي|رائع|هادئ|للسماع|للمشاهدة|جديد|كويس|تحفة|منوعات|و|\s)+$/i;
+      if (!pureVideoQuery || vagueVideoRegex.test(pureVideoQuery)) {
+        pureVideoQuery = "أجمل الأغاني العربية الطربية";
       }
 
-      // ب) الاتصال بـ Apps Script مع تمرير type=video ليستخدم YouTube Data API v3 المفعّل في مشروعك
       try {
-        const videoGasUrl = `${this.gasUrl}?q=${encodeURIComponent(pureVideoQuery)}&type=video`;
-        const res = await fetch(videoGasUrl, {
+        const searchUrl = `${this.gasUrl}?type=video&q=${encodeURIComponent(pureVideoQuery)}`;
+        const res = await fetch(searchUrl, {
           method: "GET",
           redirect: "follow",
           cache: "no-store"
         });
+
         const rawText = await res.text();
-        const data = JSON.parse(rawText);
+        let data;
+        try {
+          data = JSON.parse(rawText);
+        } catch (_) {
+          return {
+            status: "error",
+            message: "تعذر قراءة نتائج يوتيوب من الخادم."
+          };
+        }
 
         if (!res.ok || data.error) {
           return {
@@ -325,28 +302,15 @@ class KaramAiAssistant {
           };
         }
 
-        let items = Array.isArray(data.items) ? data.items : [];
-        const hasYtLink = items.some((it) => /(?:youtube\.com|youtu\.be)/i.test(it.link || ""));
-
-        // محاولة احتياطية بدون site:youtube.com إذا لم يُحدَّث Code.gs بعد
-        if (!hasYtLink) {
-          const fallbackUrl = `${this.gasUrl}?q=${encodeURIComponent(pureVideoQuery + " يوتيوب")}`;
-          const fbRes = await fetch(fallbackUrl, { method: "GET", redirect: "follow", cache: "no-store" });
-          const fbData = JSON.parse(await fbRes.text());
-          if (Array.isArray(fbData.items) && fbData.items.length > 0) {
-            items = fbData.items;
-          }
-        }
-
         return {
           searchQuery: pureVideoQuery,
           mediaType: "video",
-          items
+          items: Array.isArray(data.items) ? data.items : []
         };
       } catch (err) {
         return {
           status: "error",
-          message: err?.message || "تعذر الاتصال بخدمة البحث في يوتيوب."
+          message: err?.message || "تعذر الاتصال بخدمة البحث عن الفيديو."
         };
       }
     }
@@ -406,10 +370,9 @@ class KaramAiAssistant {
       `الوقت الحالي للمستخدم: ${localDate} (ISO المحلي: ${localIso}).`,
       "مهم جداً: لا تكتب أبداً أكواد JSON داخل ```json أو كنص عادي للمستخدم. لتنفيذ أي أداة، اكتب الوسم [[WORKSPACE_ACTION:...]] فقط في نهاية ردك.",
       "ممنوع منعاً باتاً كتابة أي رابط يوتيوب أو وسم [video](...) أو ![...](...) من ذاكرتك؛ لأن النظام هو الذي يجلب الفيديو أو الصورة الحقيقية ويعرضها. اكتب سطراً ترحيبياً قصيراً فقط وضع الوسم في النهاية.",
-      "عند البحث في يوتيوب أو الويب: التزم حرفياً بنفس الكلمات واللغة التي طلبها المستخدم دون ترجمة للإنجليزية ودون تغيير أو إضافة كلمات من عندك.",
-      '1) للبحث النصي في الإنترنت: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات المستخدم كما هي","type":"web"}}]]',
-      '2) لعرض صور من الإنترنت (في الصور فقط اكتب query بالإنجليزية لأدق النتائج): [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"english keywords","type":"image"}}]]',
-      '3) لعرض فيديوهات أو أغاني من يوتيوب (انسخ عبارة البحث كما طلبها المستخدم بالضبط بنفس لغته بدون كلمة يوتيوب): [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"عبارة المستخدم كما هي بالضبط","type":"video"}}]]'
+      '1) للبحث النصي في الإنترنت: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث","type":"web"}}]]',
+      '2) لعرض صور من الإنترنت (اكتب query بالإنجليزية دائماً لأدق النتائج): [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"english keywords","type":"image"}}]]',
+      '3) لعرض فيديوهات أو أغاني من يوتيوب: إذا حدد المستخدم اسماً أو موضوعاً انسخ كلماته كما هي بالضبط بدون كلمة يوتيوب. أما إذا طلب طلباً عاماً بدون تحديد اسم (مثل "فيديو جميل") فاختر له اسم أغنية عربية مشهورة أو فيديو حقيقي محدد: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"اسم الفيديو أو الأغنية","type":"video"}}]]'
     ];
 
     if (hasWorkspace) {
@@ -443,7 +406,6 @@ class KaramAiAssistant {
         return `🔍 لم يتم العثور على نتائج مطابقة لعبارة: **${res.searchQuery || ""}**`;
       }
 
-      // عرض الصور مباشرة داخل المحادثة
       if (res.mediaType === "image") {
         const imgs = res.items
           .filter((item) => item.link)
@@ -452,7 +414,6 @@ class KaramAiAssistant {
         return imgs.join("\n");
       }
 
-      // عرض فيديوهات يوتيوب قابلة للتشغيل مباشرة داخل المحادثة
       if (res.mediaType === "video") {
         const ytRegex = /(?:youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{11})/i;
         const videoBlocks = [];
@@ -626,7 +587,6 @@ class KaramAiAssistant {
     let startIdx = rawReply.indexOf(marker);
     let searchFrom = startIdx !== -1 ? startIdx + marker.length : 0;
 
-    // التقاط أوامر JSON المباشرة أو داخل ```json حتى لو نسي النموذج الوسم [[WORKSPACE_ACTION:
     if (startIdx === -1) {
       const fencedMatch = rawReply.match(/```(?:json)?\s*\{[\s\S]*?"tool"\s*:\s*"[^"]+"[\s\S]*?(?:```|$)/i);
       if (fencedMatch) {
@@ -642,47 +602,7 @@ class KaramAiAssistant {
     }
 
     if (startIdx === -1) {
-      return rawReply.replace(/\[\[WORKSPACE_ACTION:[\s\S]*$/g, "").trim();
-    }
-
-    const jsonStart = rawReply.indexOf("{", searchFrom);
-    let jsonEnd = -1;
-    let depth = 0;
-    let inString = false;
-    let escapeNext = false;
-
-    if (jsonStart !== -1) {
-      for (let i = jsonStart; i < rawReply.length; i++) {
-        const ch = rawReply[i];
-        if (escapeNext) {
-          escapeNext = false;
-          continue;
-        }
-        if (ch === "\\") {
-          escapeNext = true;
-          continue;
-        }
-        if (ch === '"') {
-          inString = !inString;
-          continue;
-        }
-        if (!inString) {
-          if (ch === "{") depth++;
-          else if (ch === "}") {
-            depth--;
-            if (depth === 0) {
-              jsonEnd = i;
-              break;
-            }
-          }
-        }
-      }
-    }
-
-    let endIdx = rawReply.length;
-    if (jsonEnd !== -1) {
-      const afterJson = rawReply.slice(jsonEnd + 1);
-      const closeBrackets = afterJson.match(/^\s*\]\]/);
+      return rawReply.replace(/\[\[WORKSPACE_ACTION:[\s\S]*$/g, "").trim(); }      const jsonStart = rawReply.indexOf("{", searchFrom); let jsonEnd = -1; let depth = 0; let inString = false; let escapeNext = false;      if (jsonStart !== -1) { for (let i = jsonStart; i < rawReply.length; i++) { const ch = rawReply[i]; if (escapeNext) { escapeNext = false; continue; } if (ch === "\\") { escapeNext = true; continue; } if (ch === '"') { inString = !inString; continue; } if (!inString) { if (ch === "{") depth++; else if (ch === "}") { depth--; if (depth === 0) { jsonEnd = i; break; } } } } }      let endIdx = rawReply.length; if (jsonEnd !== -1) { const afterJson = rawReply.slice(jsonEnd + 1); const closeBrackets = afterJson.match(/^\s*\]\]/);
       const closeFence = afterJson.match(/^\s*```/);
       if (closeBrackets) {
         endIdx = jsonEnd + 1 + closeBrackets[0].length;
@@ -693,7 +613,6 @@ class KaramAiAssistant {
       }
     }
 
-    // إزالة أي روابط فيديو أو صور وهمية كتبها النموذج من ذاكرته قبل عرض النتيجة الحقيقية
     let cleanText = (rawReply.slice(0, startIdx) + rawReply.slice(endIdx))
       .replace(/```(?:json)?\s*```/gi, "")
       .replace(/!\[[^\]]*\]\([^)]+\)/g, "")
@@ -710,7 +629,6 @@ class KaramAiAssistant {
       } catch (_) {}
     }
 
-    // إنقاذ الأمر إذا قطع النموذج الرد قبل إغلاق القوس
     if (!directive && jsonStart !== -1) {
       const partialSnippet = rawReply.slice(jsonStart);
       const toolMatch = partialSnippet.match(/"tool"\s*:\s*"([^"]+)"/);
@@ -1353,11 +1271,10 @@ class KaramAiAssistant {
         /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g,
         '<img class="chat-media-img" src="$2" alt="$1" loading="lazy" onclick="window.KaramAI?.openLightbox(this.src)" onerror="this.style.display=\'none\'">'
       )
-            .replace(
+      .replace(
         /\[video\]\((?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{11})(?:[^\s)]*)\)/gi,
         '<div class="chat-video-box"><iframe src="https://www.youtube.com/embed/$1" title="YouTube video" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe></div>'
       )
-
       .replace(
         /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
         '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;text-decoration:underline;font-weight:600;">$1</a>'
@@ -1883,12 +1800,11 @@ class KaramAiAssistant {
   applySettings(s) {
     if (!s) return;
     if (typeof s.gasUrl === "string" && s.gasUrl.trim().includes("/exec")) {
-      this.gasUrl = resolveValidGasUrl(s.gasUrl);
-      localStorage.setItem(this.keys.gasUrl, this.gasUrl);
-    }
-    if (typeof s.youtubeApiKey === "string") {
-      this.youtubeApiKey = s.youtubeApiKey.trim();
-      localStorage.setItem(this.keys.youtubeApiKey, this.youtubeApiKey);
+      const candidate = resolveValidGasUrl(s.gasUrl);
+      if (this.gasUrl !== DEFAULT_GAS_URL || candidate === DEFAULT_GAS_URL) {
+        this.gasUrl = candidate;
+        localStorage.setItem(this.keys.gasUrl, this.gasUrl);
+      }
     }
     if (s.model) {
       this.model = resolveValidModel(s.model, this.isOwnerUser());
@@ -1915,7 +1831,6 @@ class KaramAiAssistant {
 
   syncSettingsToInputs() {
     const gasEl = document.getElementById("gas-url-input");
-    const ytKeyEl = document.getElementById("youtube-api-key-input");
     const modelHeadEl = document.getElementById("header-model-select");
     const modelSetEl = document.getElementById("settings-model-select");
     const sysEl = document.getElementById("system-prompt-input");
@@ -1924,7 +1839,6 @@ class KaramAiAssistant {
     const rateSel = document.getElementById("voice-rate-select");
 
     if (gasEl) gasEl.value = this.gasUrl;
-    if (ytKeyEl) ytKeyEl.value = this.youtubeApiKey;
 
     const owner = this.isOwnerUser();
     this.model = resolveValidModel(this.model, owner);
@@ -2000,7 +1914,6 @@ class KaramAiAssistant {
       if (window.KaramFirebase?.isLoggedIn?.()) {
         window.KaramFirebase.saveAiSettings({
           gasUrl: this.gasUrl,
-          youtubeApiKey: this.youtubeApiKey,
           model: this.model,
           systemPrompt: this.systemPrompt,
           voiceEnabled: this.voiceEnabled,
@@ -2020,12 +1933,7 @@ class KaramAiAssistant {
     document.getElementById("save-settings-btn")?.addEventListener("click", async () => {
       const btn = document.getElementById("save-settings-btn");
       const enteredUrl = (document.getElementById("gas-url-input")?.value || "").trim();
-      const enteredYtKey = document.getElementById("youtube-api-key-input")?.value;
       this.gasUrl = resolveValidGasUrl(enteredUrl);
-      if (typeof enteredYtKey === "string") {
-        this.youtubeApiKey = enteredYtKey.trim();
-        localStorage.setItem(this.keys.youtubeApiKey, this.youtubeApiKey);
-      }
       this.model = resolveValidModel(document.getElementById("settings-model-select")?.value, this.isOwnerUser());
       this.systemPrompt = (document.getElementById("system-prompt-input")?.value || "").trim();
       this.voiceEnabled = Boolean(document.getElementById("voice-enabled-chk")?.checked);
@@ -2046,7 +1954,6 @@ class KaramAiAssistant {
         btn.innerText = "جاري الحفظ...";
         await window.KaramFirebase.saveAiSettings({
           gasUrl: this.gasUrl,
-          youtubeApiKey: this.youtubeApiKey,
           model: this.model,
           systemPrompt: this.systemPrompt,
           voiceEnabled: this.voiceEnabled,
