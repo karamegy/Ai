@@ -35,9 +35,41 @@ const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const FLASH_MODEL = "gemini-3-flash-preview";
 const OWNER_EMAIL = "haretg@gmail.com";
 const WORKSPACE_TOKEN_KEY = "karam_google_workspace_token";
+const WORKSPACE_TOKEN_TIME_KEY = "karam_google_workspace_token_time";
+
+const CORE_WORKSPACE_SCOPES = [
+  "https://www.googleapis.com/auth/calendar.events",
+  "https://www.googleapis.com/auth/drive.file",
+  "https://www.googleapis.com/auth/documents",
+  "https://www.googleapis.com/auth/spreadsheets",
+  "https://www.googleapis.com/auth/tasks",
+  "https://www.googleapis.com/auth/presentations",
+  "https://www.googleapis.com/auth/drive.activity.readonly"
+];
+
+const FULL_WORKSPACE_SCOPES = [
+  ...CORE_WORKSPACE_SCOPES,
+  "https://www.googleapis.com/auth/cloud-platform",
+  "https://www.googleapis.com/auth/androidpublisher"
+];
+
+function getDesiredScopes(extraScopes = []) {
+  const fromBridge = window.KaramWorkspace?.getAllActiveScopes?.() || FULL_WORKSPACE_SCOPES;
+  return Array.from(new Set([...fromBridge, ...(Array.isArray(extraScopes) ? extraScopes : [])]));
+}
+
+function isCapacitorApp() {
+  return (
+    typeof window.Capacitor !== "undefined" &&
+    typeof window.Capacitor.isNativePlatform === "function" &&
+    window.Capacitor.isNativePlatform()
+  );
+}
 
 function saveWorkspaceToken(token) {
   if (!token) return;
+  localStorage.setItem(WORKSPACE_TOKEN_KEY, token);
+  localStorage.setItem(WORKSPACE_TOKEN_TIME_KEY, String(Date.now()));
   sessionStorage.setItem(WORKSPACE_TOKEN_KEY, token);
   if (window.KaramWorkspace?.setToken) {
     window.KaramWorkspace.setToken(token);
@@ -45,18 +77,19 @@ function saveWorkspaceToken(token) {
 }
 
 function clearWorkspaceToken() {
+  localStorage.removeItem(WORKSPACE_TOKEN_KEY);
+  localStorage.removeItem(WORKSPACE_TOKEN_TIME_KEY);
   sessionStorage.removeItem(WORKSPACE_TOKEN_KEY);
   if (window.KaramWorkspace?.clearToken) {
     window.KaramWorkspace.clearToken();
   }
 }
 
-function createWorkspaceGoogleProvider() {
+function createWorkspaceGoogleProvider(scopes = getDesiredScopes()) {
   const provider = new GoogleAuthProvider();
   provider.addScope("email");
   provider.addScope("profile");
-  provider.addScope("https://www.googleapis.com/auth/calendar.events");
-  provider.addScope("https://www.googleapis.com/auth/drive.file");
+  scopes.forEach((scope) => provider.addScope(scope));
   provider.setCustomParameters({ prompt: "select_account" });
   return provider;
 }
@@ -105,18 +138,20 @@ class KaramAiFirebaseManager {
   }
 
   initAuthObserver() {
-    getRedirectResult(auth)
-      .then((result) => {
-        if (result) {
-          const credential = GoogleAuthProvider.credentialFromResult(result);
-          if (credential?.accessToken) {
-            saveWorkspaceToken(credential.accessToken);
+    if (!isCapacitorApp()) {
+      getRedirectResult(auth)
+        .then((result) => {
+          if (result) {
+            const credential = GoogleAuthProvider.credentialFromResult(result);
+            if (credential?.accessToken) {
+              saveWorkspaceToken(credential.accessToken);
+            }
           }
-        }
-      })
-      .catch((err) => {
-        console.warn("Redirect Auth Info:", err?.code || err?.message);
-      });
+        })
+        .catch((err) => {
+          console.warn("Redirect Auth Info:", err?.code || err?.message);
+        });
+    }
 
     onAuthStateChanged(auth, async (user) => {
       this.currentUser = user;
@@ -178,6 +213,25 @@ class KaramAiFirebaseManager {
     }
   }
 
+  // استدعاء نافذة حسابات الهاتف الأصلية في الأندرويد مع تراجع آمن للنطاقات الأساسية عند الحاجة
+  async triggerNativeGoogleAccountPicker(scopes = getDesiredScopes()) {
+    const plugin = window.Capacitor?.Plugins?.FirebaseAuthentication;
+    if (!plugin) {
+      throw new Error("إضافة المصادقة الأصلية غير متوفرة في هذه النسخة.");
+    }
+
+    try {
+      return await plugin.signInWithGoogle({ scopes });
+    } catch (firstErr) {
+      const msg = String(firstErr?.message || "").toLowerCase();
+      if (msg.includes("cancel") || msg.includes("12501")) {
+        throw firstErr;
+      }
+      // محاولة ثانية بالنطاقات الأساسية فقط في حال رفض جوجل أحد النطاقات الموسعة
+      return await plugin.signInWithGoogle({ scopes: CORE_WORKSPACE_SCOPES });
+    }
+  }
+
   async loginWithGoogle() {
     if (this.isSigningIn) return;
     this.isSigningIn = true;
@@ -189,37 +243,27 @@ class KaramAiFirebaseManager {
       loginBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>جاري تسجيل الدخول...</span>';
     }
 
-    const isCapacitorNative =
-      typeof window.Capacitor !== "undefined" &&
-      typeof window.Capacitor.isNativePlatform === "function" &&
-      window.Capacitor.isNativePlatform();
-
     try {
-      if (isCapacitorNative && window.Capacitor.Plugins?.FirebaseAuthentication) {
-        try {
-          const result = await window.Capacitor.Plugins.FirebaseAuthentication.signInWithGoogle({
-            scopes: [
-              "https://www.googleapis.com/auth/calendar.events",
-              "https://www.googleapis.com/auth/drive.file"
-            ]
-          });
-          const accessToken = result?.credential?.accessToken || result?.accessToken;
-          if (accessToken) {
-            saveWorkspaceToken(accessToken);
-          }
-          const idToken = result?.credential?.idToken || result?.idToken;
-          if (idToken) {
-            const credential = GoogleAuthProvider.credential(idToken);
-            await signInWithCredential(auth, credential);
-            return;
-          }
-        } catch (nativeErr) {
-          console.warn("Native Google Auth fallback:", nativeErr?.message);
+      // 1) مسار الأندرويد الأصلي: يعرض قائمة حسابات الهاتف مباشرةً ولا يفتح المتصفح أبداً
+      if (isCapacitorApp()) {
+        const result = await this.triggerNativeGoogleAccountPicker(getDesiredScopes());
+        const accessToken = result?.credential?.accessToken || result?.accessToken;
+        if (accessToken) {
+          saveWorkspaceToken(accessToken);
         }
+
+        const idToken = result?.credential?.idToken || result?.idToken;
+        if (!idToken) {
+          throw new Error("لم يتم استلام رمز الهوية من حساب جوجل.");
+        }
+
+        const credential = GoogleAuthProvider.credential(idToken);
+        await signInWithCredential(auth, credential);
+        return;
       }
 
-      const provider = createWorkspaceGoogleProvider();
-
+      // 2) مسار متصفح الويب العادي
+      const provider = createWorkspaceGoogleProvider(getDesiredScopes());
       try {
         const result = await signInWithPopup(auth, provider);
         const credential = GoogleAuthProvider.credentialFromResult(result);
@@ -242,9 +286,19 @@ class KaramAiFirebaseManager {
         throw popupErr;
       }
     } catch (error) {
+      const msg = String(error?.message || "").toLowerCase();
       const code = error?.code || "";
-      if (code !== "auth/popup-closed-by-user" && code !== "auth/cancelled-popup-request") {
-        this.notifyAuthError("تعذر إتمام تسجيل الدخول بحساب جوجل، يمكنك متابعة المحادثة بشكل طبيعي أو إعادة المحاولة.");
+      if (
+        code !== "auth/popup-closed-by-user" &&
+        code !== "auth/cancelled-popup-request" &&
+        !msg.includes("cancel") &&
+        !msg.includes("12501")
+      ) {
+        this.notifyAuthError(
+          isCapacitorApp()
+            ? `تعذر إتمام تسجيل الدخول عبر حسابات الجهاز (${error?.message || "خطأ غير معروف"}).`
+            : "تعذر إتمام تسجيل الدخول بحساب جوجل، يمكنك متابعة المحادثة بشكل طبيعي أو إعادة المحاولة."
+        );
       }
     } finally {
       this.isSigningIn = false;
@@ -255,10 +309,33 @@ class KaramAiFirebaseManager {
     }
   }
 
-  async refreshWorkspaceToken() {
+  async refreshWorkspaceToken(extraScopes = []) {
+    const scopes = getDesiredScopes(extraScopes);
+
+    // 1) في تطبيق الأندرويد: نفتح نافذة اختيار حسابات الهاتف مباشرةً لتجديد الصلاحيات بدون متصفح
+    if (isCapacitorApp()) {
+      try {
+        const result = await this.triggerNativeGoogleAccountPicker(scopes);
+        const accessToken = result?.credential?.accessToken || result?.accessToken || "";
+        if (accessToken) {
+          saveWorkspaceToken(accessToken);
+        }
+        const idToken = result?.credential?.idToken || result?.idToken;
+        if (idToken && !this.currentUser) {
+          const credential = GoogleAuthProvider.credential(idToken);
+          await signInWithCredential(auth, credential).catch(() => {});
+        }
+        return accessToken;
+      } catch (err) {
+        console.warn("Native Workspace token refresh warning:", err?.message);
+        return "";
+      }
+    }
+
+    // 2) في متصفح الويب
     if (!this.currentUser) return "";
     try {
-      const provider = createWorkspaceGoogleProvider();
+      const provider = createWorkspaceGoogleProvider(scopes);
       const result = await reauthenticateWithPopup(this.currentUser, provider);
       const credential = GoogleAuthProvider.credentialFromResult(result);
       if (credential?.accessToken) {
@@ -266,6 +343,9 @@ class KaramAiFirebaseManager {
         return credential.accessToken;
       }
     } catch (err) {
+      if (err?.code === "auth/popup-blocked") {
+        this.notifyAuthError("المتصفح حظر نافذة تجديد صلاحيات جوجل. اضغط على (تسجيل الخروج) ثم أعد تسجيل الدخول لمنح الصلاحيات كاملة.");
+      }
       console.warn("Workspace token refresh warning:", err?.message);
     }
     return "";
@@ -274,7 +354,7 @@ class KaramAiFirebaseManager {
   async logoutUser() {
     try {
       clearWorkspaceToken();
-      if (window.Capacitor?.isNativePlatform?.() && window.Capacitor.Plugins?.FirebaseAuthentication) {
+      if (isCapacitorApp() && window.Capacitor.Plugins?.FirebaseAuthentication) {
         await window.Capacitor.Plugins.FirebaseAuthentication.signOut().catch(() => {});
       }
       await signOut(auth);
@@ -443,7 +523,8 @@ document.addEventListener("DOMContentLoaded", () => {
     saveChatSession: (c) => manager.saveChatSession(c),
     loadChatSessions: () => manager.loadChatSessions(),
     deleteChatSession: (id) => manager.deleteChatSession(id),
-    refreshWorkspaceToken: () => manager.refreshWorkspaceToken()
+    refreshWorkspaceToken: (extraScopes) => manager.refreshWorkspaceToken(extraScopes),
+    signInWithGoogle: () => manager.loginWithGoogle()
   };
 
   if ("serviceWorker" in navigator) {
