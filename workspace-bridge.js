@@ -1,6 +1,8 @@
 // workspace-bridge.js — جسر الربط المباشر الكامل مع خدمات Google Workspace و Google Cloud
 window.KaramWorkspace = (() => {
   const TOKEN_KEY = "karam_google_workspace_token";
+  const TOKEN_TIME_KEY = "karam_google_workspace_token_time";
+  const TOKEN_TTL_MS = 50 * 60 * 1000;
 
   // الصلاحيات الأساسية الآمنة لحسابات Gmail العادية و Workspace دون تعطيل تسجيل الدخول
   const REQUIRED_SCOPES = [
@@ -30,15 +32,24 @@ window.KaramWorkspace = (() => {
 
   function setToken(token) {
     if (token) {
+      localStorage.setItem(TOKEN_KEY, token);
+      localStorage.setItem(TOKEN_TIME_KEY, String(Date.now()));
       sessionStorage.setItem(TOKEN_KEY, token);
     }
   }
 
   function getToken() {
+    const localTok = localStorage.getItem(TOKEN_KEY) || "";
+    const savedAt = Number(localStorage.getItem(TOKEN_TIME_KEY) || 0);
+    if (localTok && (!savedAt || Date.now() - savedAt < TOKEN_TTL_MS)) {
+      return localTok;
+    }
     return sessionStorage.getItem(TOKEN_KEY) || "";
   }
 
   function clearToken() {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(TOKEN_TIME_KEY);
     sessionStorage.removeItem(TOKEN_KEY);
   }
 
@@ -57,11 +68,38 @@ window.KaramWorkspace = (() => {
     return keys.map((k) => EXTENDED_SCOPES[k]).filter(Boolean);
   }
 
-  async function ensureToken(forceRefresh = false) {
+  function getAllActiveScopes() {
+    return [
+      ...REQUIRED_SCOPES,
+      EXTENDED_SCOPES.cloudPlatform,
+      EXTENDED_SCOPES.androidPublisher
+    ];
+  }
+
+  function detectScopesForUrl(url) {
+    if (url.includes("webrisk.googleapis.com") || url.includes("vision.googleapis.com")) {
+      return [EXTENDED_SCOPES.cloudPlatform];
+    }
+    if (url.includes("androidpublisher.googleapis.com")) {
+      return [EXTENDED_SCOPES.androidPublisher];
+    }
+    if (url.includes("script.googleapis.com")) {
+      return [EXTENDED_SCOPES.script];
+    }
+    if (url.includes("chat.googleapis.com")) {
+      return [EXTENDED_SCOPES.chat, EXTENDED_SCOPES.chatSpaces];
+    }
+    if (url.includes("classroom.googleapis.com")) {
+      return [EXTENDED_SCOPES.classroom, EXTENDED_SCOPES.classroomWork];
+    }
+    return [];
+  }
+
+  async function ensureToken(forceRefresh = false, extraScopes = []) {
     let token = forceRefresh ? "" : getToken();
 
     if (!token && window.KaramFirebase?.refreshWorkspaceToken) {
-      token = await window.KaramFirebase.refreshWorkspaceToken();
+      token = await window.KaramFirebase.refreshWorkspaceToken(extraScopes);
     }
 
     if (!token && window.KaramFirebase?.connectWorkspace) {
@@ -74,13 +112,14 @@ window.KaramWorkspace = (() => {
     }
 
     if (!token) {
-      throw new Error("يرجى الضغط على (المزامنة بحساب جوجل) أولاً لمنح صلاحية الربط.");
+      throw new Error("يرجى اختيار حساب جوجل أو تسجيل الدخول أولاً لمنح صلاحية الربط.");
     }
     return token;
   }
 
   async function googleFetch(url, method = "POST", body = null, retry = true) {
-    const token = await ensureToken(false);
+    const neededScopes = detectScopesForUrl(url);
+    const token = await ensureToken(false, neededScopes);
 
     const res = await fetch(url, {
       method,
@@ -99,7 +138,7 @@ window.KaramWorkspace = (() => {
 
       if (!isApiDisabled) {
         clearToken();
-        const refreshed = await ensureToken(true).catch(() => "");
+        const refreshed = await ensureToken(true, neededScopes).catch(() => "");
         if (refreshed) {
           return googleFetch(url, method, body, false);
         }
@@ -111,6 +150,9 @@ window.KaramWorkspace = (() => {
       const apiMsg = data.error?.message || "";
       if (/has not been used in project|it is disabled/i.test(apiMsg)) {
         throw new Error("الواجهة مفعّلة حديثاً وتحتاج دقيقة واحدة لتعميم التفعيل في خوادم جوجل، أعد المحاولة بعد قليل.");
+      }
+      if (/insufficient authentication scopes/i.test(apiMsg)) {
+        throw new Error("الحساب الحالي يحتاج لتجديد الصلاحيات، سجل الخروج وأعد تسجيل الدخول لاختيار الحساب ومنح الصلاحيات.");
       }
       throw new Error(apiMsg || "تعذر تنفيذ العملية في خدمات جوجل.");
     }
@@ -698,6 +740,7 @@ window.KaramWorkspace = (() => {
     isConnected,
     getRequiredScopes,
     getExtendedScopes,
+    getAllActiveScopes,
 
     // 1. Calendar (الأصلية)
     createCalendarEvent,
