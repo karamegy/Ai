@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (يدعم الصور داخل المحادثة + الكاميرا + Karam Live + ربط Google Workspace)
+ * محرك Karam AI الكامل (يدعم الصور داخل المحادثة + الكاميرا + Karam Live + ربط Google Workspace & Cloud الكامل)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -67,6 +67,7 @@ class KaramAiAssistant {
     this.sessions = this.loadLocalChats();
     this.activeSessionId = null;
     this.pendingAttachment = null;
+    this.lastImageBase64 = "";
     this.isBusy = false;
 
     // الصوت العربي (TTS & STT)
@@ -119,24 +120,252 @@ class KaramAiAssistant {
     window.visualViewport?.addEventListener("resize", updateHeight);
   }
 
-  // ================= ربط أدوات Google Workspace المباشر =================
+  // ================= معالجة التواريخ والتوقيت المحلي =================
+  getLocalTimezoneOffset() {
+    const offsetMin = -new Date().getTimezoneOffset();
+    const sign = offsetMin >= 0 ? "+" : "-";
+    const abs = Math.abs(offsetMin);
+    const hh = String(Math.floor(abs / 60)).padStart(2, "0");
+    const mm = String(abs % 60).padStart(2, "0");
+    return `${sign}${hh}:${mm}`;
+  }
+
+  formatDateWithOffset(dateObj, tzOffset) {
+    const match = (tzOffset || "").match(/^([+-])(\d{2}):(\d{2})$/);
+    const sign = match && match[1] === "-" ? -1 : 1;
+    const offMins = match ? sign * (parseInt(match[2], 10) * 60 + parseInt(match[3], 10)) : 120;
+    const local = new Date(dateObj.getTime() + offMins * 60 * 1000);
+    const pad = (n) => String(n).padStart(2, "0");
+    return (
+      `${local.getUTCFullYear()}-${pad(local.getUTCMonth() + 1)}-${pad(local.getUTCDate())}` +
+      `T${pad(local.getUTCHours())}:${pad(local.getUTCMinutes())}:${pad(local.getUTCSeconds())}${tzOffset || "+02:00"}`
+    );
+  }
+
+  normalizeDateTime(rawVal) {
+    if (!rawVal || typeof rawVal !== "string") return "";
+    const tzOffset = this.getLocalTimezoneOffset();
+    let s = rawVal
+      .trim()
+      .replace(/[٠-٩]/g, (d) => "0123456789"["٠١٢٣٤٥٦٧٨٩".indexOf(d)]);
+
+    if (!s || s === "..." || s.includes("YYYY")) return "";
+
+    // استبدال المسافة بين التاريخ والوقت بحرف T
+    s = s.replace(/^(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})/, "$1T$2");
+
+    // توحيد الساعة من رقم واحد إلى رقمين (مثل T5:00 -> T05:00)
+    s = s.replace(/T(\d):(\d{2})/, "T0$1:$2");
+
+    // لو التاريخ فقط بدون وقت
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+      s += `T09:00:00${tzOffset}`;
+    }
+
+    // إضافة الثواني لو ناقصة
+    s = s.replace(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?!:\d{2})/, "$1:00");
+
+    // إضافة فرق التوقيت المحلي لو ناقص
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(s)) {
+      s += tzOffset;
+    }
+
+    const parsed = new Date(s);
+    return Number.isNaN(parsed.getTime()) ? "" : s;
+  }
+
+  // ================= ربط أدوات Google Workspace & Cloud المباشر =================
   getWorkspaceSystemPrompt() {
-    if (!window.KaramWorkspace) return "";
-    const nowIso = new Date().toISOString();
-    const localDate = new Date().toLocaleString("ar-EG", { dateStyle: "full", timeStyle: "short" });
+    if (!window.KaramWorkspace && !window.KaramWorkspaceTools) return "";
+    const now = new Date();
+    const tzOffset = this.getLocalTimezoneOffset();
+    const localIso = this.formatDateWithOffset(now, tzOffset);
+    const localDate = now.toLocaleString("ar-EG", { dateStyle: "full", timeStyle: "short" });
+    const sampleStart = this.formatDateWithOffset(new Date(now.getTime() + 24 * 60 * 60 * 1000), tzOffset);
+    const sampleEnd = this.formatDateWithOffset(new Date(now.getTime() + 25 * 60 * 60 * 1000), tzOffset);
 
     return [
-      `الوقت الحالي للمستخدم: ${localDate} (ISO: ${nowIso}).`,
-      "لديك صلاحية تنفيذ أوامر مباشرة في تطبيقات جوجل الخاصة بالمستخدم (Google Calendar, Google Docs, Google Sheets).",
-      "إذا طلب المستخدم صراحةً إضافة موعد في التقويم، أو عرض مواعيده القادمة، أو إنشاء مستند Google Docs، أو إنشاء جدول بيانات Google Sheets؛ أضف في نهاية ردك سطراً واحداً بصيغة JSON صالحة تماماً بدون أي فواصل زائدة وبدون أي نص بعده:",
+      `الوقت والتاريخ الحالي للمستخدم: ${localDate} (ISO المحلي: ${localIso}).`,
+      "لديك صلاحية تنفيذ أوامر مباشرة في خدمات Google Workspace و Google Cloud الخاصة بالمستخدم.",
+      "عندما يطلب المستخدم صراحةً تنفيذ إجراء في أحد هذه الخدمات، أضف في نهاية ردك سطراً واحداً بصيغة JSON صالحة تماماً بدون أي فواصل زائدة وبدون أي نص بعده:",
       '[[WORKSPACE_ACTION:{"tool":"اسم_الأداة","params":{...}}]]',
+      "قواعد صارمة للتواريخ في الأوامر:",
+      `- استخدم الأرقام الإنجليزية فقط (0-9) وصيغة ISO 8601 الكاملة مع فرق التوقيت (${tzOffset}) مثل: ${sampleStart}.`,
+      "- احسب تاريخ اليوم المطلوب (مثل الخميس القادم أو غداً) بدقة بناءً على التاريخ الحالي أعلاه، واجعل endTime بعد startTime بساعة واحدة.",
       "الأدوات المتاحة:",
-      '1) إضافة موعد في التقويم: {"tool":"create_calendar_event","params":{"title":"عنوان الموعد","startTime":"YYYY-MM-DDTHH:mm:ss+02:00","endTime":"YYYY-MM-DDTHH:mm:ss+02:00","description":"وصف اختياري"}}',
-      '2) عرض المواعيد القادمة: {"tool":"list_upcoming_events","params":{"maxResults":5}}',
-      '3) إنشاء مستند Google Docs: {"tool":"create_google_doc","params":{"title":"عنوان المستند","content":"محتوى المستند الكامل"}}',
-      '4) إنشاء جدول Google Sheets: {"tool":"create_google_sheet","params":{"title":"عنوان الجدول","headers":["العمود 1","العمود 2"],"rows":[["قيمة 1","قيمة 2"]]}}',
-      "لا تضع وسم WORKSPACE_ACTION إلا عندما يطلب المستخدم تنفيذ إجراء فعلي في تطبيقات جوجل."
+      `- createCalendarEvent: {"title":"عنوان الموعد","startTime":"${sampleStart}","endTime":"${sampleEnd}","description":""}`,
+      '- listUpcomingEvents: {"maxResults":5}',
+      '- deleteCalendarEvent: {"eventId":"..."}',
+      '- createGoogleDoc: {"title":"عنوان المستند","content":"محتوى المستند الكامل"}',
+      '- appendToGoogleDoc: {"documentId":"...","text":"النص المضاف"}',
+      '- createGoogleSheet: {"title":"عنوان الجدول","headers":["العمود 1"],"rows":[["قيمة 1"]]}',
+      '- appendSheetRow: {"spreadsheetId":"...","rowValues":["قيمة 1","قيمة 2"]}',
+      '- readSheetRows: {"spreadsheetId":"...","range":"A1:Z50"}',
+      '- listDriveFiles: {"query":"اسم الملف أو فارغ","pageSize":10}',
+      '- listDriveActivity: {"pageSize":10,"itemName":""}',
+      `- createTask: {"title":"عنوان المهمة","notes":"ملاحظات اختيارية","due":"${sampleStart}"}`,
+      '- listTasks: {"maxResults":10,"showCompleted":false}',
+      '- completeTask: {"taskId":"..."}',
+      '- createGoogleSlide: {"title":"عنوان العرض","firstSlideTitle":"عنوان الشريحة 1","firstSlideBody":"محتوى الشريحة 1"}',
+      '- addSlidePage: {"presentationId":"...","title":"عنوان الشريحة","bodyText":"نص الشريحة"}',
+      '- getPresentationInfo: {"presentationId":"..."}',
+      '- createAppsScriptProject: {"title":"اسم السكربت","parentId":""}',
+      '- runAppsScript: {"scriptId":"...","functionName":"...","parameters":[]}',
+      '- listChatSpaces: {"pageSize":10}',
+      '- sendChatMessage: {"spaceName":"spaces/...","text":"نص الرسالة"}',
+      '- listClassroomCourses: {"pageSize":10}',
+      '- listCourseWork: {"courseId":"...","pageSize":10}',
+      '- searchWorkspaceCloud: {"query":"عبارة البحث","pageSize":10}',
+      '- getGroupSettings: {"groupEmail":"..."}',
+      '- listWorkspaceAlerts: {"pageSize":10}',
+      '- listVaultMatters: {"pageSize":10}',
+      '- listPlayAppReviews: {"packageName":"io.github.karamegy.Ton2","maxResults":10}',
+      '- analyzeImageText: {"featureType":"TEXT_DETECTION"}',
+      '- checkUrlSafety: {"uri":"https://..."}',
+      "لا تضع وسم WORKSPACE_ACTION إلا عندما يطلب المستخدم تنفيذ إجراء فعلي في هذه الخدمات."
     ].join("\n");
+  }
+
+  normalizeToolName(rawName) {
+    const aliases = {
+      create_calendar_event: "createCalendarEvent",
+      list_upcoming_events: "listUpcomingEvents",
+      delete_calendar_event: "deleteCalendarEvent",
+      create_google_doc: "createGoogleDoc",
+      append_to_google_doc: "appendToGoogleDoc",
+      create_google_sheet: "createGoogleSheet",
+      append_sheet_row: "appendSheetRow",
+      read_sheet_rows: "readSheetRows",
+      list_drive_files: "listDriveFiles",
+      list_drive_activity: "listDriveActivity",
+      create_task: "createTask",
+      list_tasks: "listTasks",
+      complete_task: "completeTask",
+      create_google_slide: "createGoogleSlide",
+      add_slide_page: "addSlidePage",
+      get_presentation_info: "getPresentationInfo",
+      create_apps_script_project: "createAppsScriptProject",
+      run_apps_script: "runAppsScript",
+      list_chat_spaces: "listChatSpaces",
+      send_chat_message: "sendChatMessage",
+      list_classroom_courses: "listClassroomCourses",
+      list_course_work: "listCourseWork",
+      search_workspace_cloud: "searchWorkspaceCloud",
+      get_group_settings: "getGroupSettings",
+      list_workspace_alerts: "listWorkspaceAlerts",
+      list_vault_matters: "listVaultMatters",
+      list_play_app_reviews: "listPlayAppReviews",
+      analyze_image_text: "analyzeImageText",
+      check_url_safety: "checkUrlSafety"
+    };
+    return aliases[rawName] || rawName;
+  }
+
+  formatWorkspaceResult(res) {
+    if (!res) return "";
+    if (res.status === "error") {
+      return `⚠️ ${res.message || "تعذر تنفيذ العملية في خدمات جوجل."}`;
+    }
+
+    const blocks = [];
+
+    if (typeof res.isSafe === "boolean") {
+      blocks.push(res.isSafe ? `🛡️ **الرابط آمن:** ${res.uri}` : `🚨 **تحذير أمني:** ${res.message} (${res.uri})`);
+    } else if (res.message) {
+      blocks.push(`✅ ${res.message}`);
+    }
+
+    if (res.url) {
+      blocks.push(`[فتح في تطبيقات جوجل](${res.url})`);
+    }
+
+    if (Array.isArray(res.events)) {
+      if (res.events.length === 0) {
+        blocks.push("📅 لا توجد مواعيد قادمة مسجلة في تقويم جوجل.");
+      } else {
+        const lines = res.events.map((ev, i) => {
+          const dt = ev.start ? new Date(ev.start).toLocaleString("ar-EG", { dateStyle: "medium", timeStyle: "short" }) : "";
+          return `${i + 1}. **${ev.title}** (${dt})`;
+        });
+        blocks.push(`📅 **مواعيدك القادمة:**\n${lines.join("\n")}`);
+      }
+    }
+
+    if (Array.isArray(res.tasks)) {
+      if (res.tasks.length === 0) {
+        blocks.push("☑️ لا توجد مهام مسجلة حالياً.");
+      } else {
+        const lines = res.tasks.map((t, i) => {
+          const mark = t.status === "completed" ? "✔️" : "⬜";
+          return `${i + 1}. ${mark} **${t.title}**`;
+        });
+        blocks.push(`📋 **قائمة المهام:**\n${lines.join("\n")}`);
+      }
+    }
+
+    if (Array.isArray(res.files)) {
+      if (res.files.length === 0) {
+        blocks.push("📁 لم يتم العثور على ملفات مطابقة في Drive.");
+      } else {
+        const lines = res.files.map((f, i) =>
+          f.webViewLink ? `${i + 1}. [${f.name}](${f.webViewLink})` : `${i + 1}. **${f.name}**`
+        );
+        blocks.push(`📁 **ملفات Google Drive:**\n${lines.join("\n")}`);
+      }
+    }
+
+    if (Array.isArray(res.activities)) {
+      blocks.push(`🕒 تم جلب **${res.activities.length}** من أحدث سجلات نشاط Google Drive.`);
+    }
+
+    if (Array.isArray(res.reviews)) {
+      if (res.reviews.length === 0) {
+        blocks.push(`⭐ لا توجد مراجعات حديثة للتطبيق (${res.packageName}).`);
+      } else {
+        const lines = res.reviews.map((r, i) => {
+          const userComment = r.comments?.[0]?.userComment || {};
+          const stars = userComment.starRating ? `⭐ ${userComment.starRating}/5` : "";
+          const txt = userComment.text || "تقييم بدون نص";
+          return `${i + 1}. **${r.authorName || "مستخدم"}** (${stars}): ${txt}`;
+        });
+        blocks.push(`📱 **تقييمات التطبيق (${res.packageName}):**\n${lines.join("\n")}`);
+      }
+    }
+
+    if (typeof res.fullText === "string") {
+      blocks.push(
+        res.fullText.trim()
+          ? `🔍 **النص المستخرج من الصورة (Cloud Vision):**\n${res.fullText.trim()}`
+          : "🔍 لم يتم العثور على نص واضح داخل الصورة."
+      );
+    }
+
+    if (Array.isArray(res.values)) {
+      if (res.values.length === 0) {
+        blocks.push("📊 النطاق المحدد فارغ.");
+      } else {
+        const lines = res.values.slice(0, 15).map((row) => `• ${row.join(" | ")}`);
+        blocks.push(`📊 **بيانات الجدول:**\n${lines.join("\n")}`);
+      }
+    }
+
+    if (Array.isArray(res.spaces)) {
+      blocks.push(
+        res.spaces.length
+          ? `💬 **مساحات Google Chat:**\n${res.spaces.map((s, i) => `${i + 1}. ${s.displayName || s.name}`).join("\n")}`
+          : "💬 لا توجد مساحات محادثة متاحة."
+      );
+    }
+
+    if (Array.isArray(res.courses)) {
+      blocks.push(
+        res.courses.length
+          ? `🎓 **الفصول الدراسية:**\n${res.courses.map((c, i) => `${i + 1}. ${c.name}`).join("\n")}`
+          : "🎓 لا توجد فصول دراسية مسجلة."
+      );
+    }
+
+    return blocks.join("\n");
   }
 
   sanitizeJsonString(raw) {
@@ -182,7 +411,7 @@ class KaramAiAssistant {
   async processWorkspaceDirectives(rawReply) {
     const marker = "[[WORKSPACE_ACTION:";
     const startIdx = rawReply.indexOf(marker);
-    if (startIdx === -1 || !window.KaramWorkspace) {
+    if (startIdx === -1 || (!window.KaramWorkspace && !window.KaramWorkspaceTools)) {
       return rawReply.replace(/\[\[WORKSPACE_ACTION:[\s\S]*$/g, "").trim();
     }
 
@@ -236,35 +465,54 @@ class KaramAiAssistant {
       const rawJsonStr = rawReply.slice(jsonStart, jsonEnd + 1);
       const jsonStr = this.sanitizeJsonString(rawJsonStr);
       const directive = JSON.parse(jsonStr);
-      const tool = directive.tool;
-      const params = directive.params || {};
+      const tool = this.normalizeToolName(directive.tool);
+      const params = { ...(directive.params || {}) };
 
-      if (tool === "create_calendar_event") {
-        const res = await window.KaramWorkspace.createCalendarEvent(params);
-        cleanText += `\n\n✅ ${res.message}`;
-        if (res.url) cleanText += `\n[فتح الموعد في تقويم جوجل](${res.url})`;
-      } else if (tool === "list_upcoming_events") {
-        const res = await window.KaramWorkspace.listUpcomingEvents(params.maxResults || 5);
-        if (!res.events || res.events.length === 0) {
-          cleanText += "\n\n📅 لا توجد مواعيد قادمة مسجلة في تقويم جوجل.";
-        } else {
-          const lines = res.events.map((ev, i) => {
-            const dt = ev.start ? new Date(ev.start).toLocaleString("ar-EG", { dateStyle: "medium", timeStyle: "short" }) : "";
-            return `${i + 1}. **${ev.title}** (${dt})`;
-          });
-          cleanText += `\n\n📅 **مواعيدك القادمة:**\n${lines.join("\n")}`;
+      // تصحيح تلقائي لتواريخ المواعيد
+      if (tool === "createCalendarEvent") {
+        if (!params.title || params.title === "...") {
+          params.title = "موعد جديد";
         }
-      } else if (tool === "create_google_doc") {
-        const res = await window.KaramWorkspace.createGoogleDoc(params);
-        cleanText += `\n\n✅ ${res.message}`;
-        if (res.url) cleanText += `\n[فتح المستند في Google Docs](${res.url})`;
-      } else if (tool === "create_google_sheet") {
-        const res = await window.KaramWorkspace.createGoogleSheet(params);
-        cleanText += `\n\n✅ ${res.message}`;
-        if (res.url) cleanText += `\n[فتح الجدول في Google Sheets](${res.url})`;
-      } else if (tool === "append_sheet_row") {
-        const res = await window.KaramWorkspace.appendSheetRow(params);
-        cleanText += `\n\n✅ ${res.message}`;
+        const fixedStart = this.normalizeDateTime(params.startTime);
+        if (fixedStart) {
+          params.startTime = fixedStart;
+          const fixedEnd = this.normalizeDateTime(params.endTime);
+          const startMs = new Date(fixedStart).getTime();
+          if (fixedEnd && new Date(fixedEnd).getTime() > startMs) {
+            params.endTime = fixedEnd;
+          } else {
+            params.endTime = this.formatDateWithOffset(
+              new Date(startMs + 60 * 60 * 1000),
+              this.getLocalTimezoneOffset()
+            );
+          }
+        }
+      }
+
+      // تصحيح تلقائي لتاريخ استحقاق المهام
+      if (tool === "createTask" && params.due) {
+        const fixedDue = this.normalizeDateTime(params.due);
+        if (fixedDue) {
+          params.due = fixedDue;
+        } else {
+          delete params.due;
+        }
+      }
+
+      if (tool === "analyzeImageText" && !params.base64Image && this.lastImageBase64) {
+        params.base64Image = this.lastImageBase64;
+      }
+
+      let res = null;
+      if (window.KaramWorkspaceTools?.execute) {
+        res = await window.KaramWorkspaceTools.execute(tool, params);
+      } else if (typeof window.KaramWorkspace?.[tool] === "function") {
+        res = await window.KaramWorkspace[tool](params);
+      }
+
+      const formatted = this.formatWorkspaceResult(res);
+      if (formatted) {
+        cleanText = cleanText ? `${cleanText}\n\n${formatted}` : formatted;
       }
     } catch (wsErr) {
       cleanText += `\n\n⚠️ ${wsErr?.message || "تعذر تنفيذ الإجراء في تطبيقات جوجل."}`;
@@ -444,6 +692,8 @@ class KaramAiAssistant {
       }
 
       const currentAttachment = liveFrameAttachment || this.pendingAttachment;
+      this.lastImageBase64 = currentAttachment?.type === "image" ? currentAttachment.data : "";
+
       if (!liveFrameAttachment) {
         this.clearAttachment();
       }
@@ -456,6 +706,45 @@ class KaramAiAssistant {
 
       const bubbleImageUrl = currentAttachment?.type === "image" ? currentAttachment.previewUrl || "" : "";
       this.renderMessageBubble("user", displayUserText, currentAttachment?.name || "", bubbleImageUrl);
+
+      session.messages.push({
+        role: "user",
+        text: displayUserText,
+        attachmentName: currentAttachment?.name || "",
+        imageUrl: bubbleImageUrl
+      });
+      session.updatedAtLocal = new Date().toISOString();
+      this.saveLocalChats();
+      this.renderSidebarHistory();
+
+      // تنفيذ فوري للأوامر المباشرة (بدون انتظار الخادم)
+      if (!currentAttachment && text && window.KaramWorkspaceTools?.handleQuickVoiceCommand) {
+        const quickRes = await window.KaramWorkspaceTools.handleQuickVoiceCommand(text);
+        if (quickRes) {
+          const quickReply = this.formatWorkspaceResult(quickRes);
+          session.messages.push({ role: "model", text: quickReply });
+          session.updatedAtLocal = new Date().toISOString();
+          this.saveLocalChats();
+          this.renderMessageBubble("model", quickReply);
+
+          if (window.KaramFirebase?.isLoggedIn?.()) {
+            window.KaramFirebase.saveChatSession(session).catch(() => {});
+          }
+
+          if (isFromLive && this.isLiveActive) {
+            const modelCap = document.getElementById("live-model-transcript");
+            if (modelCap) modelCap.textContent = quickReply;
+            this.speakArabic(quickReply, true, () => {
+              if (this.isLiveActive && !this.liveMicPaused) {
+                this.startLiveListening();
+              }
+            });
+          } else {
+            this.speakArabic(quickReply);
+          }
+          return;
+        }
+      }
 
       const currentParts = [];
       if (currentAttachment?.type === "image") {
@@ -474,21 +763,11 @@ class KaramAiAssistant {
         currentParts.push({ text: displayUserText });
       }
 
-      const apiContents = session.messages.slice(-6).map((m) => ({
+      const apiContents = session.messages.slice(-7, -1).map((m) => ({
         role: m.role,
         parts: [{ text: m.text }]
       }));
       apiContents.push({ role: "user", parts: currentParts });
-
-      session.messages.push({
-        role: "user",
-        text: displayUserText,
-        attachmentName: currentAttachment?.name || "",
-        imageUrl: bubbleImageUrl
-      });
-      session.updatedAtLocal = new Date().toISOString();
-      this.saveLocalChats();
-      this.renderSidebarHistory();
 
       typingNode = this.renderTypingIndicator();
 
