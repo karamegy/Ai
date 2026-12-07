@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (يدعم الصور داخل المحادثة + الكاميرا + Karam Live + ربط Google Workspace الشخصي)
+ * محرك Karam AI الكامل (يدعم الصور داخل المحادثة + الكاميرا + Karam Live + ربط Google Workspace + بحث جوجل)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -168,32 +168,86 @@ class KaramAiAssistant {
     return Number.isNaN(parsed.getTime()) ? "" : s;
   }
 
-  // ================= ربط أدوات Google Workspace الشخصي المباشر =================
+  // ================= البحث المباشر في جوجل عبر Apps Script =================
+  async searchGoogleWeb(query) {
+    const cleanQuery = String(query || "").trim();
+    if (!cleanQuery) {
+      return { status: "error", message: "يرجى تحديد عبارة البحث." };
+    }
+
+    try {
+      const searchUrl = `${this.gasUrl}?q=${encodeURIComponent(cleanQuery)}`;
+      const res = await fetch(searchUrl, {
+        method: "GET",
+        redirect: "follow",
+        cache: "no-store"
+      });
+
+      const rawText = await res.text();
+      let data;
+      try {
+        data = JSON.parse(rawText);
+      } catch (_) {
+        return {
+          status: "error",
+          message: "تعذر قراءة نتائج البحث؛ تأكد من تحديث إصدار النشر (إصدار جديد) في Google Apps Script."
+        };
+      }
+
+      if (!res.ok || data.error) {
+        return {
+          status: "error",
+          message:
+            typeof data.error === "string"
+              ? data.error
+              : data.error?.message || "حدث خطأ أثناء البحث في جوجل."
+        };
+      }
+
+      return {
+        searchQuery: cleanQuery,
+        items: Array.isArray(data.items) ? data.items : []
+      };
+    } catch (err) {
+      return {
+        status: "error",
+        message: err?.message || "تعذر الاتصال بخدمة البحث."
+      };
+    }
+  }
+
+  // ================= ربط أدوات Google Workspace الشخصي + بحث جوجل =================
   getWorkspaceSystemPrompt() {
-    if (!window.KaramWorkspace && !window.KaramWorkspaceTools) return "";
     const now = new Date();
     const tzOffset = this.getLocalTimezoneOffset();
     const localIso = this.formatDateWithOffset(now, tzOffset);
     const localDate = now.toLocaleString("ar-EG", { dateStyle: "full", timeStyle: "short" });
-    const sampleStart = this.formatDateWithOffset(new Date(now.getTime() + 24 * 60 * 60 * 1000), tzOffset);
-    const sampleEnd = this.formatDateWithOffset(new Date(now.getTime() + 25 * 60 * 60 * 1000), tzOffset);
+    const hasWorkspace = Boolean(window.KaramWorkspace || window.KaramWorkspaceTools);
 
-    return [
+    const lines = [
       `الوقت الحالي للمستخدم: ${localDate} (ISO المحلي: ${localIso}).`,
-      "لديك صلاحية تنفيذ أوامر مباشرة في تطبيقات جوجل الخاصة بالمستخدم (Calendar, Docs, Sheets, Drive, Tasks, Slides, Google Play Reviews, Web Risk).",
-      "إذا طلب المستخدم صراحةً تنفيذ إجراء في خدمات جوجل؛ أضف في نهاية ردك سطراً واحداً بصيغة JSON صالحة تماماً بدون أي فواصل زائدة وبدون أي نص بعده:",
+      "لديك صلاحية تنفيذ أدوات مباشرة؛ إذا طلب المستخدم البحث في الإنترنت أو سأل عن أخبار أو أسعار أو معلومات حديثة، أو طلب تنفيذ إجراء في خدمات جوجل، أضف في نهاية ردك سطراً واحداً بصيغة JSON صالحة تماماً بدون أي فواصل زائدة وبدون أي نص بعده:",
       '[[WORKSPACE_ACTION:{"tool":"اسم_الأداة","params":{...}}]]',
-      `استخدم الأرقام الإنجليزية فقط (0-9) وصيغة ISO 8601 الكاملة مع فرق التوقيت (${tzOffset}) مثل: ${sampleStart}، واجعل endTime بعد startTime بساعة واحدة.`,
-      "الأدوات المتاحة:",
-      `1) التقويم: {"tool":"createCalendarEvent","params":{"title":"عنوان الموعد","startTime":"${sampleStart}","endTime":"${sampleEnd}","description":"وصف"}} | {"tool":"listUpcomingEvents","params":{"maxResults":5}} | {"tool":"deleteCalendarEvent","params":{"eventId":"ID"}}`,
-      '2) المستندات: {"tool":"createGoogleDoc","params":{"title":"عنوان المستند","content":"المحتوى"}} | {"tool":"appendToGoogleDoc","params":{"documentId":"ID","text":"النص"}}',
-      '3) الجداول: {"tool":"createGoogleSheet","params":{"title":"اسم الجدول","headers":["عمود1","عمود2"],"rows":[["قيمة1","قيمة2"]]}} | {"tool":"appendSheetRow","params":{"spreadsheetId":"ID","rowValues":["قيمة1","قيمة2"]}} | {"tool":"readSheetRows","params":{"spreadsheetId":"ID","range":"A1:Z50"}}',
-      '4) درايف: {"tool":"listDriveFiles","params":{"query":"كلمة البحث","pageSize":10}} | {"tool":"listDriveActivity","params":{"pageSize":10}}',
-      `5) المهام: {"tool":"createTask","params":{"title":"عنوان المهمة","notes":"ملاحظات","due":"${sampleStart}"}} | {"tool":"listTasks","params":{"maxResults":10}} | {"tool":"completeTask","params":{"taskId":"ID"}}`,
-      '6) العروض التقديمية: {"tool":"createGoogleSlide","params":{"title":"عنوان العرض","firstSlideTitle":"عنوان الشريحة","firstSlideBody":"نص الشريحة"}} | {"tool":"addSlidePage","params":{"presentationId":"ID","title":"العنوان","bodyText":"النص"}}',
-      '7) مراجعات متجر بلاي وفحص الروابط: {"tool":"listPlayAppReviews","params":{"packageName":"io.github.karamegy.Ton2","maxResults":10}} | {"tool":"checkUrlSafety","params":{"uri":"https://..."}}',
-      "لا تضع وسم WORKSPACE_ACTION إلا عندما يطلب المستخدم تنفيذ إجراء فعلي في تطبيقات جوجل."
-    ].join("\n");
+      'أداة البحث في الويب (متاحة دائماً): {"tool":"googleSearch","params":{"query":"كلمات البحث"}}'
+    ];
+
+    if (hasWorkspace) {
+      const sampleStart = this.formatDateWithOffset(new Date(now.getTime() + 24 * 60 * 60 * 1000), tzOffset);
+      const sampleEnd = this.formatDateWithOffset(new Date(now.getTime() + 25 * 60 * 60 * 1000), tzOffset);
+      lines.push(
+        `أدوات Google Workspace (استخدم الأرقام الإنجليزية فقط 0-9 وصيغة ISO 8601 الكاملة مع فرق التوقيت ${tzOffset} مثل ${sampleStart}):`,
+        `1) التقويم: {"tool":"createCalendarEvent","params":{"title":"عنوان الموعد","startTime":"${sampleStart}","endTime":"${sampleEnd}","description":"وصف"}} | {"tool":"listUpcomingEvents","params":{"maxResults":5}} | {"tool":"deleteCalendarEvent","params":{"eventId":"ID"}}`,
+        '2) المستندات: {"tool":"createGoogleDoc","params":{"title":"عنوان المستند","content":"المحتوى"}} | {"tool":"appendToGoogleDoc","params":{"documentId":"ID","text":"النص"}}',
+        '3) الجداول: {"tool":"createGoogleSheet","params":{"title":"اسم الجدول","headers":["عمود1","عمود2"],"rows":[["قيمة1","قيمة2"]]}} | {"tool":"appendSheetRow","params":{"spreadsheetId":"ID","rowValues":["قيمة1","قيمة2"]}} | {"tool":"readSheetRows","params":{"spreadsheetId":"ID","range":"A1:Z50"}}',
+        '4) درايف: {"tool":"listDriveFiles","params":{"query":"كلمة البحث","pageSize":10}} | {"tool":"listDriveActivity","params":{"pageSize":10}}',
+        `5) المهام: {"tool":"createTask","params":{"title":"عنوان المهمة","notes":"ملاحظات","due":"${sampleStart}"}} | {"tool":"listTasks","params":{"maxResults":10}} | {"tool":"completeTask","params":{"taskId":"ID"}}`,
+        '6) العروض التقديمية: {"tool":"createGoogleSlide","params":{"title":"عنوان العرض","firstSlideTitle":"عنوان الشريحة","firstSlideBody":"نص الشريحة"}} | {"tool":"addSlidePage","params":{"presentationId":"ID","title":"العنوان","bodyText":"النص"}}',
+        '7) مراجعات متجر بلاي وفحص الروابط: {"tool":"listPlayAppReviews","params":{"packageName":"io.github.karamegy.Ton2","maxResults":10}} | {"tool":"checkUrlSafety","params":{"uri":"https://..."}}'
+      );
+    }
+
+    lines.push("لا تضع وسم WORKSPACE_ACTION إلا عندما يحتاج الطلب إلى بحث جوجل أو إجراء فعلي في تطبيقات جوجل.");
+    return lines.join("\n");
   }
 
   formatWorkspaceResult(res) {
@@ -201,7 +255,21 @@ class KaramAiAssistant {
       return "تم تنفيذ العملية.";
     }
     if (res.status === "error") {
-      return `⚠️ ${res.message || "تعذر تنفيذ الإجراء في خدمات جوجل."}`;
+      return `⚠️ ${res.message || "تعذر تنفيذ الإجراء."}`;
+    }
+
+    if (Array.isArray(res.items)) {
+      if (res.items.length === 0) {
+        return `🔍 لم يتم العثور على نتائج بحث مطابقة لعبارة: **${res.searchQuery || ""}**`;
+      }
+      const lines = res.items.map((item, i) => {
+        const title = item.title || item.link || "نتيجة بحث";
+        const snippet = item.snippet ? `\n   ${item.snippet}` : "";
+        return item.link
+          ? `${i + 1}. **[${title}](${item.link})**${snippet}`
+          : `${i + 1}. **${title}**${snippet}`;
+      });
+      return `🔍 **نتائج بحث جوجل${res.searchQuery ? ` (${res.searchQuery})` : ""}:**\n${lines.join("\n\n")}`;
     }
 
     if (typeof res.isSafe === "boolean") {
@@ -322,7 +390,7 @@ class KaramAiAssistant {
   async processWorkspaceDirectives(rawReply) {
     const marker = "[[WORKSPACE_ACTION:";
     const startIdx = rawReply.indexOf(marker);
-    if (startIdx === -1 || (!window.KaramWorkspace && !window.KaramWorkspaceTools)) {
+    if (startIdx === -1) {
       return rawReply.replace(/\[\[WORKSPACE_ACTION:[\s\S]*$/g, "").trim();
     }
 
@@ -379,6 +447,9 @@ class KaramAiAssistant {
       const params = { ...(directive.params || {}) };
 
       const legacyMap = {
+        google_search: "googleSearch",
+        web_search: "googleSearch",
+        search_google: "googleSearch",
         create_calendar_event: "createCalendarEvent",
         list_upcoming_events: "listUpcomingEvents",
         delete_calendar_event: "deleteCalendarEvent",
@@ -399,42 +470,45 @@ class KaramAiAssistant {
       };
       const toolName = legacyMap[directive.tool] || directive.tool;
 
-      // تصحيح تلقائي لتواريخ المواعيد لمنع خطأ 400
-      if (toolName === "createCalendarEvent") {
-        if (!params.title || params.title === "...") {
-          params.title = "موعد جديد";
-        }
-        const fixedStart = this.normalizeDateTime(params.startTime);
-        if (fixedStart) {
-          params.startTime = fixedStart;
-          const fixedEnd = this.normalizeDateTime(params.endTime);
-          const startMs = new Date(fixedStart).getTime();
-          if (fixedEnd && new Date(fixedEnd).getTime() > startMs) {
-            params.endTime = fixedEnd;
-          } else {
-            params.endTime = this.formatDateWithOffset(
-              new Date(startMs + 60 * 60 * 1000),
-              this.getLocalTimezoneOffset()
-            );
+      let res = null;
+
+      if (toolName === "googleSearch") {
+        res = await this.searchGoogleWeb(params.query || params.q || "");
+      } else if (window.KaramWorkspaceTools || window.KaramWorkspace) {
+        if (toolName === "createCalendarEvent") {
+          if (!params.title || params.title === "...") {
+            params.title = "موعد جديد";
+          }
+          const fixedStart = this.normalizeDateTime(params.startTime);
+          if (fixedStart) {
+            params.startTime = fixedStart;
+            const fixedEnd = this.normalizeDateTime(params.endTime);
+            const startMs = new Date(fixedStart).getTime();
+            if (fixedEnd && new Date(fixedEnd).getTime() > startMs) {
+              params.endTime = fixedEnd;
+            } else {
+              params.endTime = this.formatDateWithOffset(
+                new Date(startMs + 60 * 60 * 1000),
+                this.getLocalTimezoneOffset()
+              );
+            }
           }
         }
-      }
 
-      // تصحيح تلقائي لتاريخ استحقاق المهام
-      if (toolName === "createTask" && params.due) {
-        const fixedDue = this.normalizeDateTime(params.due);
-        if (fixedDue) {
-          params.due = fixedDue;
-        } else {
-          delete params.due;
+        if (toolName === "createTask" && params.due) {
+          const fixedDue = this.normalizeDateTime(params.due);
+          if (fixedDue) {
+            params.due = fixedDue;
+          } else {
+            delete params.due;
+          }
         }
-      }
 
-      let res = null;
-      if (window.KaramWorkspaceTools?.execute) {
-        res = await window.KaramWorkspaceTools.execute(toolName, params);
-      } else if (typeof window.KaramWorkspace?.[toolName] === "function") {
-        res = await window.KaramWorkspace[toolName](params);
+        if (window.KaramWorkspaceTools?.execute) {
+          res = await window.KaramWorkspaceTools.execute(toolName, params);
+        } else if (typeof window.KaramWorkspace?.[toolName] === "function") {
+          res = await window.KaramWorkspace[toolName](params);
+        }
       }
 
       if (res) {
@@ -442,7 +516,7 @@ class KaramAiAssistant {
         cleanText = cleanText ? `${cleanText}\n\n${formatted}` : formatted;
       }
     } catch (wsErr) {
-      cleanText += `\n\n⚠️ ${wsErr?.message || "تعذر تنفيذ الإجراء في تطبيقات جوجل."}`;
+      cleanText += `\n\n⚠️ ${wsErr?.message || "تعذر تنفيذ الإجراء المطلوب."}`;
     }
 
     return cleanText.trim();
@@ -644,7 +718,39 @@ class KaramAiAssistant {
       this.saveLocalChats();
       this.renderSidebarHistory();
 
-      // التنفيذ الفوري للأوامر المباشرة قبل الاتصال بالخادم
+      // 1) البحث المباشر الفوري عند طلب "ابحث في جوجل عن ..."
+      const directSearchMatch = !currentAttachment && text.match(/^(?:ابحث|بحث)\s+(?:في\s+جوجل|في\s+الويب|على\s+جوجل)\s+(?:عن\s+)?(.+)$/i);
+      if (directSearchMatch && directSearchMatch[1]) {
+        typingNode = this.renderTypingIndicator();
+        const searchRes = await this.searchGoogleWeb(directSearchMatch[1]);
+        typingNode?.remove();
+        typingNode = null;
+
+        const replyText = this.formatWorkspaceResult(searchRes);
+        session.messages.push({ role: "model", text: replyText });
+        session.updatedAtLocal = new Date().toISOString();
+        this.saveLocalChats();
+        this.renderMessageBubble("model", replyText);
+
+        if (window.KaramFirebase?.isLoggedIn?.()) {
+          window.KaramFirebase.saveChatSession(session).catch(() => {});
+        }
+
+        if (isFromLive && this.isLiveActive) {
+          const modelCap = document.getElementById("live-model-transcript");
+          if (modelCap) modelCap.textContent = replyText;
+          this.speakArabic(replyText, true, () => {
+            if (this.isLiveActive && !this.liveMicPaused) {
+              this.startLiveListening();
+            }
+          });
+        } else {
+          this.speakArabic(replyText);
+        }
+        return;
+      }
+
+      // 2) التنفيذ الفوري لأوامر Google Workspace المباشرة
       if (!currentAttachment && text && window.KaramWorkspaceTools?.handleQuickVoiceCommand) {
         const quickRes = await window.KaramWorkspaceTools.handleQuickVoiceCommand(text);
         if (quickRes) {
@@ -967,7 +1073,7 @@ class KaramAiAssistant {
     processed = processed
       .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>')
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;text-decoration:underline;font-weight:600;">$1</a>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;text-decoration:underline;font-weight:600;">$1</a>')
       .replace(/\n/g, "<br>");
 
     codeBlocks.forEach((block, i) => {
