@@ -44,7 +44,7 @@ jobs:
           cp -r *.html *.js *.css manifest.json *.png *.svg *.ico *.webp .well-known assets icons www/ 2>/dev/null || true
           rm -f www/package.json www/package-lock.json www/capacitor.config.json www/google-services.json
 
-          # حقن جسر الصوت والتعرف الصوتي الكامل في <head> لربط التطبيق بمحركات الأندرويد الأصلية
+          # حقن جسر الصوت والتعرف الصوتي والمشاركة الكامل في <head> لربط التطبيق بمحركات الأندرويد الأصلية
           node -e '
             const fs = require("fs");
             const path = require("path");
@@ -352,6 +352,26 @@ jobs:
                 });
                 observer.observe(document.body, { childList: true, subtree: true });
               });
+
+              // جسر المشاركة الأصلي عبر مكتبة @capacitor/share
+              window.KaramNativeShare = function(opts) {
+                var title = (opts && opts.title) ? String(opts.title) : "Karam AI";
+                var text = (opts && opts.text) ? String(opts.text) : "";
+                var url = (opts && opts.url) ? String(opts.url) : "";
+                var dialogTitle = (opts && opts.dialogTitle) ? String(opts.dialogTitle) : "مشاركة عبر";
+                var capShare = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Share;
+                if (capShare && typeof capShare.share === "function") {
+                  var payload = { title: title, text: text, dialogTitle: dialogTitle };
+                  if (url) payload.url = url;
+                  return capShare.share(payload);
+                }
+                if (navigator.share) {
+                  var webPayload = { title: title, text: text };
+                  if (url) webPayload.url = url;
+                  return navigator.share(webPayload);
+                }
+                return Promise.reject(new Error("المشاركة غير مدعومة على هذا الجهاز"));
+              };
             })();
             </script>`;
 
@@ -463,7 +483,11 @@ jobs:
             echo "❌ خطأ: لم يتم ربط @capacitor/filesystem في مشروع الأندرويد!"
             exit 1
           fi
-          echo "✅ تم دمج إضافات Capacitor في الأندرويد بنجاح."
+          if ! grep -q "capacitor-share" android/capacitor.settings.gradle; then
+            echo "❌ خطأ: لم يتم ربط @capacitor/share في مشروع الأندرويد!"
+            exit 1
+          fi
+          echo "✅ تم دمج إضافات Capacitor (بما فيها المشاركة) في الأندرويد بنجاح."
 
           node -e '
             const fs = require("fs");
