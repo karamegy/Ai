@@ -168,42 +168,12 @@ class KaramAiAssistant {
     return Number.isNaN(parsed.getTime()) ? "" : s;
   }
 
-  // ================= الكشف الفوري عن طلبات يوتيوب والفيديو =================
-  detectDirectMediaRequest(text) {
-    const clean = String(text || "").trim();
-    if (!clean) return null;
-
-    // استثناء الأسئلة البرمجية المتعلقة بالأكواد أو السكربت
-    if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|api|gs|js|html|github)/i.test(clean)) {
-      return null;
-    }
-
-    const isVideoReq = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|اليوتيوب|youtube|شغل\s+لي|اسمع)(?=$|[\s،؟!.:"'()\-])/i.test(clean);
-    if (!isVideoReq) return null;
-
-    // تنظيف التحيات والعبارات الزائدة لاستخراج موضوع الفيديو بدقة
-    let topic = clean
-      .replace(/site:(?:www\.|m\.)?youtube\.com/gi, "")
-      .replace(/(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/\S*/gi, "")
-      .replace(/(?:مرحبا|أهلا|اهلا|السلام\s+عليكم|صديقي|يا\s+صديقي|يا\s+صاحبي|كيف\s+حالك|عامل\s+ايه|ازيك|من\s+فضلك|لو\s+سمحت)[،!؟.\s]*/gi, " ")
-      .replace(/(?:أنا\s+|انا\s+)?(?:عايز|عاوز|محتاج|هات|هاتلي|شغل|شغل\s+لي|ابحث\s+عن|دور\s+على|جيب|جيبلي)\s*/gi, " ")
-      .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|youtube)\s*/gi, " ")
-      .replace(/\b(?:يكون|عايزه|عاوزه)\b/gi, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-
-    if (!topic) {
-      topic = clean;
-    }
-
-    return { type: "video", query: topic };
-  }
-
   // ================= الكشف الذكي عن البحث والبحث المباشر =================
   isRealTimeQuery(text, session) {
     const clean = String(text || "").trim();
     if (!clean) return false;
 
+    // استثناء طلبات الفيديوهات والأغاني والصور لتذهب لأداة الوسائط مباشرة
     const mediaBoundaryRegex = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|youtube|صورة|صور|صوره)(?=$|[\s،؟!.:"'()\-])/i;
     if (mediaBoundaryRegex.test(clean)) {
       return false;
@@ -293,7 +263,7 @@ class KaramAiAssistant {
     // 2) البحث في يوتيوب عبر Google Apps Script (type=video)
     if (type === "video") {
       let pureVideoQuery = cleanQuery
-        .replace(/site:(?:www\.|m\.)?youtube\.com/gi, "")
+        .replace(/site:youtube\.com/gi, "")
         .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|youtube)/gi, "")
         .replace(/\s+/g, " ")
         .trim();
@@ -516,7 +486,7 @@ class KaramAiAssistant {
       if (res.activities.length === 0) {
         return "🕒 لا توجد نشاطات مسجلة مؤخراً على ملفات Drive.";
       }
-      return `🕒 تم العور على **${res.activities.length}** من أحدث التعديلات والنشاطات على ملفات Google Drive.`;
+      return `🕒 تم العثور على **${res.activities.length}** من أحدث التعديلات والنشاطات على ملفات Google Drive.`;
     }
 
     if (Array.isArray(res.reviews)) {
@@ -737,56 +707,6 @@ class KaramAiAssistant {
     }
 
     return cleanText.trim();
-  }
-
-  // ================= استدعاء النموذج مع تبديل تلقائي عند الضغط =================
-  async requestModelWithFallback(primaryModel, systemInstruction, apiContents, signal) {
-    const modelsToTry =
-      primaryModel !== DEFAULT_MODEL ? [primaryModel, DEFAULT_MODEL] : [DEFAULT_MODEL];
-
-    let lastError = null;
-
-    for (let i = 0; i < modelsToTry.length; i++) {
-      const modelName = modelsToTry[i];
-      const response = await fetch(this.gasUrl, {
-        method: "POST",
-        redirect: "follow",
-        cache: "no-store",
-        signal,
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({
-          model: modelName,
-          systemInstruction,
-          contents: apiContents
-        })
-      });
-
-      const rawResponseText = await response.text();
-      let data;
-      try {
-        data = JSON.parse(rawResponseText);
-      } catch (_) {
-        throw new Error("استجابة غير صالحة من الخادم، تأكد من صلاحيات النشر.");
-      }
-
-      if (!response.ok || data.error) {
-        const errMsg =
-          typeof data.error === "string"
-            ? data.error
-            : data.error?.message || `خطأ في الخادم (${response.status})`;
-        lastError = new Error(errMsg);
-
-        const isOverloaded = /high demand|overloaded|unavailable|503|429|resource_exhausted/i.test(errMsg);
-        if (isOverloaded && i < modelsToTry.length - 1) {
-          continue;
-        }
-        throw lastError;
-      }
-
-      return data;
-    }
-
-    throw lastError || new Error("تعذر الاتصال بالنموذج.");
   }
 
   // ================= إدارة الجلسات =================
@@ -1015,43 +935,9 @@ class KaramAiAssistant {
         }
       }
 
-      // 2) التنفيذ الفوري لطلبات يوتيوب والفيديو والأغاني دون انتظار الموديل
-      if (!currentAttachment && text) {
-        const directMedia = this.detectDirectMediaRequest(text);
-        if (directMedia) {
-          typingNode = this.renderTypingIndicator();
-          const videoRes = await this.searchGoogleWeb(directMedia.query, directMedia.type);
-          typingNode?.remove();
-          typingNode = null;
-
-          const replyText = this.formatWorkspaceResult(videoRes);
-
-          session.messages.push({ role: "model", text: replyText });
-          session.updatedAtLocal = new Date().toISOString();
-          this.saveLocalChats();
-          this.renderMessageBubble("model", replyText);
-
-          if (window.KaramFirebase?.isLoggedIn?.()) {
-            window.KaramFirebase.saveChatSession(session).catch(() => {});
-          }
-
-          if (isFromLive && this.isLiveActive) {
-            const speakMsg = "تفضل، هذه نتائج يوتيوب المطلوبة.";
-            const modelCap = document.getElementById("live-model-transcript");
-            if (modelCap) modelCap.textContent = speakMsg;
-            this.speakArabic(speakMsg, true, () => {
-              if (this.isLiveActive && !this.liveMicPaused) {
-                this.startLiveListening();
-              }
-            });
-          }
-          return;
-        }
-      }
-
       typingNode = this.renderTypingIndicator();
 
-      // 3) البحث الحي التلقائي في جوجل وتمرير النتائج للنموذج لصياغة إجابة دقيقة
+      // 2) البحث الحي التلقائي في جوجل وتمرير النتائج للنموذج لصياغة إجابة دقيقة
       let liveSearchContext = "";
       let liveSearchSourcesBlock = "";
 
@@ -1127,18 +1013,40 @@ class KaramAiAssistant {
           .join("\n\n---\n") ||
         "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية بوضوح وتنظيم واحترافية.";
 
-      const data = await this.requestModelWithFallback(
-        activeModel,
-        finalSystemInstruction,
-        apiContents,
-        controller.signal
-      );
+      const response = await fetch(this.gasUrl, {
+        method: "POST",
+        redirect: "follow",
+        cache: "no-store",
+        signal: controller.signal,
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          model: activeModel,
+          systemInstruction: finalSystemInstruction,
+          contents: apiContents
+        })
+      });
 
       clearTimeout(timeoutId);
       timeoutId = null;
 
+      const rawResponseText = await response.text();
       typingNode?.remove();
       typingNode = null;
+
+      let data;
+      try {
+        data = JSON.parse(rawResponseText);
+      } catch (_) {
+        throw new Error("استجابة غير صالحة من الخادم، تأكد من صلاحيات النشر.");
+      }
+
+      if (!response.ok || data.error) {
+        const errMsg =
+          typeof data.error === "string"
+            ? data.error
+            : data.error?.message || `خطأ في الخادم (${response.status})`;
+        throw new Error(errMsg);
+      }
 
       const rawReplyText =
         data?.candidates?.[0]?.content?.parts
