@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (يدعم الصور داخل المحادثة + الكاميرا + Karam Live + ربط Google Workspace + بحث جوجل)
+ * محرك Karam AI الكامل (يدعم الصور + الكاميرا + Karam Live + Google Workspace + البحث الحي التلقائي)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -168,7 +168,59 @@ class KaramAiAssistant {
     return Number.isNaN(parsed.getTime()) ? "" : s;
   }
 
-  // ================= البحث المباشر في جوجل عبر Apps Script =================
+  // ================= الكشف الذكي عن البحث والبحث المباشر عبر Apps Script =================
+  isRealTimeQuery(text, session) {
+    const clean = String(text || "").trim();
+    if (!clean) return false;
+
+    // 1) أوامر البحث الصريحة
+    if (/^(?:ابحث|بحث|دور|جوجل)\b/i.test(clean)) return true;
+
+    // 2) كلمات تدل على معلومات لحظية (أسعار، عملات، ذهب، أخبار، طقس، مباريات)
+    const liveKeywords = /(?:سعر|أسعار|اسعار|بكام|بكم|صرف|الدولار|دولار|الجنيه|جنيه|الذهب|ذهب|عيار|اليورو|الريال|عملة|عملات|اليوم|الآن|الان|حاليا|حالياً|مباشر|أخبار|اخبار|عاجل|طقس|درجة الحرارة|مباراة|نتيجة|بورصة|مقابل)/i;
+    if (liveKeywords.test(clean)) return true;
+
+    // 3) متابعة قصيرة بعد رد سابق متعلق بالبحث أو اعتذار عن الاتصال
+    const msgs = session?.messages || [];
+    if (msgs.length >= 2 && clean.length <= 55) {
+      const lastModelMsg = [...msgs].reverse().find((m) => m.role === "model")?.text || "";
+      if (/(?:محرك البحث|اتصال نشط|نتائج بحث جوجل|أسعار|الإنترنت)/i.test(lastModelMsg)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  buildContextualSearchQuery(text, session) {
+    let clean = String(text || "")
+      .trim()
+      .replace(/^(?:ابحث|بحث)\s+(?:في\s+جوجل|في\s+الويب|على\s+جوجل)?\s*(?:عن\s+)?/i, "")
+      .trim();
+
+    const msgs = session?.messages || [];
+    // استبعاد الرسالة الحالية (آخر رسالة مضافة) وأخذ رسالة المستخدم التي تسبقها
+    const priorUserMsgs = msgs.slice(0, -1).filter((m) => m.role === "user");
+    const lastUserText = priorUserMsgs.length > 0 ? priorUserMsgs[priorUserMsgs.length - 1].text : "";
+
+    // إذا كانت الرسالة الحالية متابعة قصيرة (مثل: "مقابل الجنيه المصري") ندمجها مع السؤال السابق
+    if (clean.length < 32 && lastUserText && !lastUserText.startsWith("صف وحلل")) {
+      const cleanPrev = lastUserText
+        .replace(/^(?:ابحث|بحث)\s+(?:في\s+جوجل|في\s+الويب|على\s+جوجل)?\s*(?:عن\s+)?/i, "")
+        .trim();
+      if (cleanPrev && cleanPrev !== clean) {
+        clean = `${cleanPrev} ${clean}`;
+      }
+    }
+
+    // إضافة كلمة "اليوم" لأسئلة الأسعار والصرف لتحسين دقة نتائج جوجل
+    if (/(?:سعر|أسعار|اسعار|صرف|الدولار|الذهب|اليورو|الريال)/i.test(clean) && !/(?:اليوم|202\d)/i.test(clean)) {
+      clean += " اليوم";
+    }
+
+    return clean.trim();
+  }
+
   async searchGoogleWeb(query) {
     const cleanQuery = String(query || "").trim();
     if (!cleanQuery) {
@@ -190,7 +242,7 @@ class KaramAiAssistant {
       } catch (_) {
         return {
           status: "error",
-          message: "تعذر قراءة نتائج البحث؛ تأكد من تحديث إصدار النشر (إصدار جديد) في Google Apps Script."
+          message: "تعذر قراءة نتائج البحث من الخادم."
         };
       }
 
@@ -226,16 +278,15 @@ class KaramAiAssistant {
 
     const lines = [
       `الوقت الحالي للمستخدم: ${localDate} (ISO المحلي: ${localIso}).`,
-      "لديك صلاحية تنفيذ أدوات مباشرة؛ إذا طلب المستخدم البحث في الإنترنت أو سأل عن أخبار أو أسعار أو معلومات حديثة، أو طلب تنفيذ إجراء في خدمات جوجل، أضف في نهاية ردك سطراً واحداً بصيغة JSON صالحة تماماً بدون أي فواصل زائدة وبدون أي نص بعده:",
-      '[[WORKSPACE_ACTION:{"tool":"اسم_الأداة","params":{...}}]]',
-      'أداة البحث في الويب (متاحة دائماً): {"tool":"googleSearch","params":{"query":"كلمات البحث"}}'
+      "مهم جداً: لا تقل أبداً للمستخدم إنك لا تملك اتصالاً بالإنترنت أو إن محرك البحث متوقف. إذا احتجت لمعلومات حديثة ولم تُرفق لك نتائج بحث في الرسالة، أضف في نهاية ردك هذا الوسم بالضبط:",
+      '[[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث"}}]]'
     ];
 
     if (hasWorkspace) {
       const sampleStart = this.formatDateWithOffset(new Date(now.getTime() + 24 * 60 * 60 * 1000), tzOffset);
       const sampleEnd = this.formatDateWithOffset(new Date(now.getTime() + 25 * 60 * 60 * 1000), tzOffset);
       lines.push(
-        `أدوات Google Workspace (استخدم الأرقام الإنجليزية فقط 0-9 وصيغة ISO 8601 الكاملة مع فرق التوقيت ${tzOffset} مثل ${sampleStart}):`,
+        `أدوات Google Workspace المتاحة (استخدم الأرقام الإنجليزية فقط 0-9 وصيغة ISO 8601 الكاملة مع فرق التوقيت ${tzOffset} مثل ${sampleStart}):`,
         `1) التقويم: {"tool":"createCalendarEvent","params":{"title":"عنوان الموعد","startTime":"${sampleStart}","endTime":"${sampleEnd}","description":"وصف"}} | {"tool":"listUpcomingEvents","params":{"maxResults":5}} | {"tool":"deleteCalendarEvent","params":{"eventId":"ID"}}`,
         '2) المستندات: {"tool":"createGoogleDoc","params":{"title":"عنوان المستند","content":"المحتوى"}} | {"tool":"appendToGoogleDoc","params":{"documentId":"ID","text":"النص"}}',
         '3) الجداول: {"tool":"createGoogleSheet","params":{"title":"اسم الجدول","headers":["عمود1","عمود2"],"rows":[["قيمة1","قيمة2"]]}} | {"tool":"appendSheetRow","params":{"spreadsheetId":"ID","rowValues":["قيمة1","قيمة2"]}} | {"tool":"readSheetRows","params":{"spreadsheetId":"ID","range":"A1:Z50"}}',
@@ -246,7 +297,6 @@ class KaramAiAssistant {
       );
     }
 
-    lines.push("لا تضع وسم WORKSPACE_ACTION إلا عندما يحتاج الطلب إلى بحث جوجل أو إجراء فعلي في تطبيقات جوجل.");
     return lines.join("\n");
   }
 
@@ -262,7 +312,7 @@ class KaramAiAssistant {
       if (res.items.length === 0) {
         return `🔍 لم يتم العثور على نتائج بحث مطابقة لعبارة: **${res.searchQuery || ""}**`;
       }
-      const lines = res.items.map((item, i) => {
+      const lines = res.items.slice(0, 5).map((item, i) => {
         const title = item.title || item.link || "نتيجة بحث";
         const snippet = item.snippet ? `\n   ${item.snippet}` : "";
         return item.link
@@ -474,6 +524,9 @@ class KaramAiAssistant {
 
       if (toolName === "googleSearch") {
         res = await this.searchGoogleWeb(params.query || params.q || "");
+        if (/(?:أعتذر|لا أستطيع|عدم توفر اتصال)/i.test(cleanText)) {
+          cleanText = "";
+        }
       } else if (window.KaramWorkspaceTools || window.KaramWorkspace) {
         if (toolName === "createCalendarEvent") {
           if (!params.title || params.title === "...") {
@@ -718,39 +771,7 @@ class KaramAiAssistant {
       this.saveLocalChats();
       this.renderSidebarHistory();
 
-      // 1) البحث المباشر الفوري عند طلب "ابحث في جوجل عن ..."
-      const directSearchMatch = !currentAttachment && text.match(/^(?:ابحث|بحث)\s+(?:في\s+جوجل|في\s+الويب|على\s+جوجل)\s+(?:عن\s+)?(.+)$/i);
-      if (directSearchMatch && directSearchMatch[1]) {
-        typingNode = this.renderTypingIndicator();
-        const searchRes = await this.searchGoogleWeb(directSearchMatch[1]);
-        typingNode?.remove();
-        typingNode = null;
-
-        const replyText = this.formatWorkspaceResult(searchRes);
-        session.messages.push({ role: "model", text: replyText });
-        session.updatedAtLocal = new Date().toISOString();
-        this.saveLocalChats();
-        this.renderMessageBubble("model", replyText);
-
-        if (window.KaramFirebase?.isLoggedIn?.()) {
-          window.KaramFirebase.saveChatSession(session).catch(() => {});
-        }
-
-        if (isFromLive && this.isLiveActive) {
-          const modelCap = document.getElementById("live-model-transcript");
-          if (modelCap) modelCap.textContent = replyText;
-          this.speakArabic(replyText, true, () => {
-            if (this.isLiveActive && !this.liveMicPaused) {
-              this.startLiveListening();
-            }
-          });
-        } else {
-          this.speakArabic(replyText);
-        }
-        return;
-      }
-
-      // 2) التنفيذ الفوري لأوامر Google Workspace المباشرة
+      // 1) التنفيذ الفوري لأوامر Google Workspace المباشرة
       if (!currentAttachment && text && window.KaramWorkspaceTools?.handleQuickVoiceCommand) {
         const quickRes = await window.KaramWorkspaceTools.handleQuickVoiceCommand(text);
         if (quickRes) {
@@ -780,6 +801,36 @@ class KaramAiAssistant {
         }
       }
 
+      typingNode = this.renderTypingIndicator();
+
+      // 2) البحث الحي التلقائي في جوجل وتمرير النتائج للنموذج لصياغة إجابة دقيقة
+      let liveSearchContext = "";
+      let liveSearchSourcesBlock = "";
+
+      if (!currentAttachment && text && this.isRealTimeQuery(text, session)) {
+        const searchQuery = this.buildContextualSearchQuery(text, session);
+        const searchRes = await this.searchGoogleWeb(searchQuery);
+
+        if (Array.isArray(searchRes.items) && searchRes.items.length > 0) {
+          const topItems = searchRes.items.slice(0, 5);
+          liveSearchContext =
+            `[نتائج بحث جوجل الحية الآن حول "${searchQuery}"]\n` +
+            topItems
+              .map((it, idx) => `${idx + 1}. ${it.title || ""}: ${it.snippet || ""} (${it.link || ""})`)
+              .join("\n");
+
+          const linksList = topItems
+            .filter((it) => it.link)
+            .slice(0, 3)
+            .map((it, idx) => `${idx + 1}. [${it.title || "مصدر"}](${it.link})`)
+            .join("\n");
+
+          if (linksList) {
+            liveSearchSourcesBlock = `\n\n---\n🔍 **مصادر البحث (${searchQuery}):**\n${linksList}`;
+          }
+        }
+      }
+
       const currentParts = [];
       if (currentAttachment?.type === "image") {
         currentParts.push({
@@ -793,7 +844,15 @@ class KaramAiAssistant {
           text: `[محتوى الملف المرفق: ${currentAttachment.name}]\n${currentAttachment.data}`
         });
       }
-      if (displayUserText) {
+
+      if (liveSearchContext) {
+        currentParts.push({
+          text:
+            `${liveSearchContext}\n\n` +
+            `تعليمات الإجابة: اعتمد على نتائج البحث الحية أعلاه للإجابة على طلب المستخدم التالي بدقة ووضوح وبالأرقام المتوفرة فيها، ولا تعتذر أبداً عن عدم توفر اتصال بالإنترنت.\n` +
+            `طلب المستخدم: ${displayUserText}`
+        });
+      } else if (displayUserText) {
         currentParts.push({ text: displayUserText });
       }
 
@@ -802,8 +861,6 @@ class KaramAiAssistant {
         parts: [{ text: m.text }]
       }));
       apiContents.push({ role: "user", parts: currentParts });
-
-      typingNode = this.renderTypingIndicator();
 
       const controller = new AbortController();
       timeoutId = setTimeout(() => controller.abort(), 55000);
@@ -863,7 +920,10 @@ class KaramAiAssistant {
           .join("")
           .trim() || "لم يتم استلام رد من النموذج.";
 
-      const replyText = await this.processWorkspaceDirectives(rawReplyText);
+      let replyText = await this.processWorkspaceDirectives(rawReplyText);
+      if (liveSearchSourcesBlock && !isFromLive) {
+        replyText += liveSearchSourcesBlock;
+      }
 
       session.messages.push({ role: "model", text: replyText });
       session.updatedAtLocal = new Date().toISOString();
