@@ -299,7 +299,7 @@ class KaramAiAssistant {
       }
     }
 
-    // 2) البحث في يوتيوب (عبر Apps Script مع اتصال مباشر احتياطي بـ YouTube API)
+    // 2) البحث في يوتيوب بدون مفتاح خارجي (عبر Apps Script + محرك البحث العامل لديك)
     if (type === "video") {
       let pureVideoQuery = cleanQuery
         .replace(/site:youtube\.com/gi, "")
@@ -313,59 +313,83 @@ class KaramAiAssistant {
         pureVideoQuery = "أجمل الأغاني العربية الطربية";
       }
 
-      // محاولة 1: عبر Google Apps Script
+      const ytLinkRegex = /(?:youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{11})/i;
+
+      // محاولة 1: استدعاء دالة يوتيوب المباشرة في Apps Script (type=video)
       try {
-        const searchUrl = `${this.gasUrl}?type=video&q=${encodeURIComponent(pureVideoQuery)}`;
-        const res = await fetch(searchUrl, {
+        const ytEndpoint = `${this.gasUrl}?type=video&q=${encodeURIComponent(pureVideoQuery)}`;
+        const res = await fetch(ytEndpoint, {
           method: "GET",
           redirect: "follow",
           cache: "no-store"
         });
         const data = JSON.parse(await res.text());
-        if (res.ok && !data.error && Array.isArray(data.items) && data.items.length > 0) {
+        const validVideos = Array.isArray(data.items)
+          ? data.items
+              .filter((it) => ytLinkRegex.test(it.link || ""))
+              .map((it) => ({
+                ...it,
+                title: this.decodeHtmlEntities(it.title || "فيديو يوتيوب"),
+                snippet: this.decodeHtmlEntities(it.snippet || "")
+              }))
+          : [];
+        if (res.ok && !data.error && validVideos.length > 0) {
           return {
             searchQuery: pureVideoQuery,
             mediaType: "video",
-            items: data.items
+            items: validVideos
           };
         }
       } catch (_) {}
 
-      // محاولة 2: اتصال مباشر بـ YouTube Data API v3 لضمان التشغيل الفوري
+      // محاولة 2: استخدام محرك البحث العامل لديك حالياً عبر site:youtube.com/watch
       try {
-        const ytApiKey = "AIzaSyB2Xcz7hnv-LJzlz5cALvdBPhCivPQ_PWE";
-        const directYtUrl =
-          `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true` +
-          `&maxResults=5&regionCode=EG&relevanceLanguage=ar` +
-          `&q=${encodeURIComponent(pureVideoQuery)}&key=${encodeURIComponent(ytApiKey)}`;
+        const fallbackQuery = `site:youtube.com/watch ${pureVideoQuery}`;
+        const searchUrl = `${this.gasUrl}?q=${encodeURIComponent(fallbackQuery)}`;
+        const res = await fetch(searchUrl, {
+          method: "GET",
+          redirect: "follow",
+          cache: "no-store"
+        });
 
-        const ytRes = await fetch(directYtUrl, { cache: "no-store" });
-        const ytData = await ytRes.json();
-
-        if (!ytRes.ok || ytData.error) {
+        const rawText = await res.text();
+        let data;
+        try {
+          data = JSON.parse(rawText);
+        } catch (_) {
           return {
             status: "error",
-            message: ytData.error?.message || "مفتاح YouTube API يحتاج تفعيل YouTube Data API v3 في Google Cloud."
+            message: "تعذر قراءة نتائج يوتيوب من الخادم."
           };
         }
 
-        const ytItems = (ytData.items || [])
-          .filter((it) => it?.id?.videoId)
+        if (!res.ok || data.error) {
+          return {
+            status: "error",
+            message:
+              typeof data.error === "string"
+                ? data.error
+                : data.error?.message || "حدث خطأ أثناء البحث في يوتيوب."
+          };
+        }
+
+        const videoItems = (Array.isArray(data.items) ? data.items : [])
+          .filter((it) => ytLinkRegex.test(it.link || ""))
           .map((it) => ({
-            title: this.decodeHtmlEntities(it.snippet?.title || "فيديو يوتيوب"),
-            link: `https://www.youtube.com/watch?v=${it.id.videoId}`,
-            snippet: this.decodeHtmlEntities(it.snippet?.description || "")
+            ...it,
+            title: this.decodeHtmlEntities(it.title || "فيديو يوتيوب"),
+            snippet: this.decodeHtmlEntities(it.snippet || "")
           }));
 
         return {
           searchQuery: pureVideoQuery,
           mediaType: "video",
-          items: ytItems
+          items: videoItems
         };
       } catch (err) {
         return {
           status: "error",
-          message: err?.message || "تعذر الاتصال بخدمة يوتيوب."
+          message: err?.message || "تعذر الاتصال بخدمة البحث عن الفيديو."
         };
       }
     }
