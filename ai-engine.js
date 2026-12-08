@@ -185,18 +185,17 @@ class KaramAiAssistant {
       return null;
     }
 
-    // 1. الكشف عن طلبات الفيديو (بصيغة الفعل والمصدر + الإعلاني والترويجي)
+    // الكشف عن طلبات الفيديو (بما فيها "صمم فيديو لاهرامات الجيزة")
     const isAiVideoGen =
-      /(?:اصنع|أنشئ|انشئ|إنشاء|انشاء|ولد|توليد|اعمل|اعملي|عمل|صمم|صمملي|تصميم|انتج|أنتج|إنتاج|انتاج|صناعة|تخيل)\s+(?:لي\s+)?(?:فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)/i.test(clean) ||
-      /(?:فيديو|مقطع)\s+(?:اعلاني|إعلاني|ترويجي|بالذكاء\s+الاصطناعي)|(?:قصة\s+مصورة|ستوري\s+بورد|storyboard)/i.test(clean) ||
-      /^(?:create|generate|make|produce|design)\s+(?:an?\s+)?(?:ai\s+)?(?:video|animation|storyboard)\b/i.test(clean);
+      /(?:اصنع|أنشئ|انشئ|ولد|اعمل|اعملي|صمم|صمملي|انتج|أنتج|تخيل)\s+(?:لي\s+)?(?:فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)/i.test(clean) ||
+      /(?:فيديو\s+بالذكاء\s+الاصطناعي|قصة\s+مصورة|ستوري\s+بورد|storyboard)/i.test(clean) ||
+      /^(?:create|generate|make|produce)\s+(?:an?\s+)?(?:ai\s+)?(?:video|animation|storyboard)\b/i.test(clean);
 
     if (isAiVideoGen) {
       const topic = clean
         .replace(/^(?:من\s+فضلك|لو\s+سمحت|يا\s+صديقي|صديقي|please)[،!؟.,\s]*/gi, "")
-        .replace(/(?:عايز|عاوز|محتاج|اريد|أريد)?\s*(?:تعمل|تصنع|تنشئ|تولد|اصنع|أنشئ|انشئ|إنشاء|انشاء|ولد|توليد|اعمل|اعملي|عمل|صمم|صمملي|تصميم|انتج|أنتج|إنتاج|انتاج|صناعة|تخيل)\s+(?:لي\s+)?(?:فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)\s*(?:قصير|اعلاني|إعلاني|ترويجي)?\s*(?:عن\s+|بخصوص\s+|لـ\s*)?/gi, "")
-        .replace(/^(?:فيديو|مقطع)\s+(?:اعلاني|إعلاني|ترويجي|بالذكاء\s+الاصطناعي)\s*(?:عن\s+|بخصوص\s+|لـ\s*)?/gi, "")
-        .replace(/^(?:create|generate|make|produce|design)\s+(?:an?\s+)?(?:ai\s+)?(?:video|animation|storyboard)\s*(?:about|of|for)?\s*/i, "")
+        .replace(/(?:عايز|عاوز|محتاج|اريد|أريد)?\s*(?:تعمل|تصنع|تنشئ|تولد|اصنع|أنشئ|انشئ|ولد|اعمل|اعملي|صمم|صمملي|انتج|أنتج)\s+(?:لي\s+)?(?:فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)\s*(?:قصير\s+)?(?:عن\s+|بخصوص\s+|لـ\s*|ل)?/gi, "")
+        .replace(/^(?:create|generate|make|produce)\s+(?:an?\s+)?(?:ai\s+)?(?:video|animation|storyboard)\s*(?:about|of|for)?\s*/i, "")
         .replace(/(?:بالذكاء\s+الاصطناعي|\bai\b)/gi, "")
         .replace(/\s+/g, " ")
         .trim() || clean;
@@ -204,9 +203,8 @@ class KaramAiAssistant {
       return { type: "video", prompt: topic };
     }
 
-    // 2. الكشف عن طلبات الصور والتصاميم (بصيغة الفعل والمصدر)
     const isAiImageGen =
-      /(?:ارسم|ارسملي|رسم|صمم|صمملي|تصميم|ولد|توليد|أنشئ|انشئ|إنشاء|انشاء|اعمل|اعملي|عمل|تخيل|ابتكر)\s+(?:لي\s+)?(?:صورة|صوره|صور|لوجو|شعار|بوستر|إعلان|اعلان|رسمة|تصميم|غلاف|أيقونة|ايقونة|خلفي[ةه])/i.test(clean) ||
+      /(?:ارسم|ارسملي|صمم|صمملي|ولد|أنشئ|انشئ|اعمل|اعملي|تخيل|ابتكر)\s+(?:لي\s+)?(?:صورة|صوره|صور|لوجو|شعار|بوستر|إعلان|اعلان|رسمة|تصميم|غلاف|أيقونة|ايقونة|خلفي[ةه])/i.test(clean) ||
       /^(?:ارسم|ارسملي|تخيل)\s+\S+/i.test(clean) ||
       /^(?:اكتب)\s+(?:لي\s+)?(?:اسم|كلمة|عبارة|نص|على\s+صورة|فوق\s+صورة|\S+\s+(?:بالعربي|بالعربية|بلعربي|بالإنجليزية|بالانجليزي))/i.test(clean) ||
       /(?:صورة\s+بالذكاء\s+الاصطناعي|توليد\s+صورة)/i.test(clean) ||
@@ -217,8 +215,7 @@ class KaramAiAssistant {
     if (isAiImageGen) {
       const prompt = clean
         .replace(/^(?:من\s+فضلك|لو\s+سمحت|يا\s+صديقي|صديقي|please)[،!؟.,\s]*/gi, "")
-        .replace(/^(?:عايز|عاوز|محتاج|اريد|أريد)?\s*(?:ترسم|تصمم|تنشئ|تولد|ارسم|ارسملي|رسم|صمم|صمملي|تصميم|ولد|توليد|أنشئ|انشئ|إنشاء|انشاء|اعمل|اعملي|عمل|تخيل|ابتكر)\s+(?:لي\s+)?(?:صورة|صوره|صور|رسمة)?\s*(?:عن\s+|بخصوص\s+|لـ\s*)?/gi, "")
-        .replace(/^(?:صورة|صوره)\s+(?:بالذكاء\s+الاصطناعي)\s*(?:عن\s+|بخصوص\s+|لـ\s*)?/gi, "")
+        .replace(/^(?:عايز|عاوز|محتاج|اريد|أريد)?\s*(?:ترسم|تصمم|تنشئ|تولد|ارسم|ارسملي|صمم|صمملي|ولد|أنشئ|انشئ|اعمل|اعملي|تخيل|ابتكر)\s+(?:لي\s+)?(?:صورة|صوره|صور|رسمة)?\s*(?:عن\s+|لـ\s*|ل)?/gi, "")
         .replace(/^(?:draw|paint|design|illustrate|generate|create|make)\s+(?:an?\s+)?(?:image|picture|photo|art)\s*(?:of|about|for)?\s*/i, "")
         .replace(/(?:بالذكاء\s+الاصطناعي|\bai\b)/gi, "")
         .replace(/\s+/g, " ")
@@ -1394,10 +1391,6 @@ class KaramAiAssistant {
           this.saveLocalChats();
           this.renderMessageBubble("model", replyText);
 
-          if (window.KaramFirebase?.isLoggedIn?.()) {
-            window.KaramFirebase.saveChatSession(session).catch(() => {});
-          }
-
           if (isFromLive && this.isLiveActive) {
             const speakMsg =
               aiGenReq.type === "video"
@@ -1767,9 +1760,7 @@ class KaramAiAssistant {
     return String(str || "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
+      .replace(/>/g, "&gt;");
   }
 
   // ================= تحويل المشاهد إلى ملف فيديو حقيقي قابل للتشغيل والتحميل =================
@@ -1830,15 +1821,8 @@ class KaramAiAssistant {
         (sc) =>
           new Promise((resolve) => {
             const img = new Image();
-            const timer = setTimeout(() => resolve(null), 15000);
-            img.onload = () => {
-              clearTimeout(timer);
-              resolve(img);
-            };
-            img.onerror = () => {
-              clearTimeout(timer);
-              resolve(null);
-            };
+            img.onload = () => resolve(img);
+            img.onerror = () => resolve(null);
             img.src = sc.imageDataUrl;
           })
       )
@@ -2290,7 +2274,6 @@ class KaramAiAssistant {
       return;
     }
 
-    try { this.recognition.stop(); } catch (_) {}
     this.stopSpeaking();
     this.closeAttachPopover();
     this.isLiveActive = true;
