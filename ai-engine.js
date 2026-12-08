@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (يدعم الصور + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي)
+ * محرك Karam AI الكامل (يدعم الصور + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي + Cloudflare Media Worker)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -8,6 +8,9 @@ const LEGACY_GAS_URLS = [
   "https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec",
   "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
 ];
+
+// رابط Cloudflare Worker لتوليد الصور وفيديوهات القصة المصورة
+const MEDIA_WORKER_URL = "https://karam-media.eelkady188.workers.dev/";
 
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const FLASH_MODEL = "gemini-3-flash-preview";
@@ -46,6 +49,7 @@ class KaramAiAssistant {
     };
 
     this.userEmail = window.KaramFirebase?.getUserEmail?.() || "";
+    this.mediaWorkerUrl = MEDIA_WORKER_URL;
 
     const savedUrl = (localStorage.getItem(this.keys.gasUrl) || "").trim();
     this.gasUrl = resolveValidGasUrl(savedUrl);
@@ -166,6 +170,117 @@ class KaramAiAssistant {
 
     const parsed = new Date(s);
     return Number.isNaN(parsed.getTime()) ? "" : s;
+  }
+
+  // ================= الكشف الفوري عن طلبات توليد الصور والفيديو بالذكاء الاصطناعي (Cloudflare Worker) =================
+  detectAiMediaGenerationRequest(text) {
+    const clean = String(text || "").trim();
+    if (!clean) return null;
+
+    // استثناء الأسئلة البرمجية المتعلقة بالأكواد أو السكربت أو الوركر
+    if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|api|gs|js|html|github|worker|وركر)/i.test(clean)) {
+      return null;
+    }
+
+    // استثناء طلبات البحث في يوتيوب أو تشغيل الأغاني
+    if (/(?:يوتيوب|اليوتيوب|youtube|أغنية|اغنية|أغاني|اغاني|شغل\s+لي|اسمع|كليب)/i.test(clean)) {
+      return null;
+    }
+
+    // 1) طلب توليد فيديو قصة مصورة (3 مشاهد)
+    const isAiVideoGen =
+      /(?:اصنع|أنشئ|انشئ|ولد|اعمل|اعملي|صمم|انتج|أنتج|تخيل)\s+(?:لي\s+)?(?:فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)/i.test(clean) ||
+      /(?:فيديو\s+بالذكاء\s+الاصطناعي|قصة\s+مصورة|ستوري\s+بورد|storyboard)/i.test(clean);
+
+    if (isAiVideoGen) {
+      const topic = clean
+        .replace(/^(?:من\s+فضلك|لو\s+سمحت|يا\s+صديقي|صديقي)[،!؟.\s]*/gi, "")
+        .replace(/(?:عايز|عاوز|محتاج|اريد|أريد)?\s*(?:تعمل|تصنع|تنشئ|تولد|اصنع|أنشئ|انشئ|ولد|اعمل|اعملي|صمم|انتج|أنتج)\s+(?:لي\s+)?(?:فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)\s*(?:قصير\s+)?(?:عن\s+|بخصوص\s+|لـ\s*|ل)?/gi, "")
+        .replace(/(?:بالذكاء\s+الاصطناعي|ai)/gi, "")
+        .replace(/\s+/g, " ")
+        .trim() || clean;
+
+      return { type: "video", prompt: topic };
+    }
+
+    // 2) طلب توليد صورة بالذكاء الاصطناعي
+    const isAiImageGen =
+      /(?:ارسم|ارسملي|صمم|صمملي|ولد|أنشئ|انشئ|اعمل|اعملي|تخيل|ابتكر)\s+(?:لي\s+)?(?:صورة|صوره|لوجو|شعار|بوستر|إعلان|اعلان|رسمة|تصميم|غلاف|أيقونة|ايقونة|خلفي[ةه])/i.test(clean) ||
+      /^(?:ارسم|ارسملي|تخيل)\s+\S+/i.test(clean) ||
+      /(?:صورة\s+بالذكاء\s+الاصطناعي|توليد\s+صورة|generate\s+image)/i.test(clean);
+
+    if (isAiImageGen) {
+      const prompt = clean
+        .replace(/^(?:من\s+فضلك|لو\s+سمحت|يا\s+صديقي|صديقي)[،!؟.\s]*/gi, "")
+        .replace(/^(?:عايز|عاوز|محتاج|اريد|أريد)?\s*(?:ترسم|تصمم|تنشئ|تولد|ارسم|ارسملي|صمم|صمملي|ولد|أنشئ|انشئ|اعمل|اعملي|تخيل|ابتكر)\s+(?:لي\s+)?(?:صورة|صوره|رسمة)?\s*(?:عن\s+|لـ\s*|ل)?/gi, "")
+        .replace(/(?:بالذكاء\s+الاصطناعي|ai)/gi, "")
+        .replace(/\s+/g, " ")
+        .trim() || clean;
+
+      return { type: "image", prompt };
+    }
+
+    return null;
+  }
+
+  async generateCloudflareMedia(type, prompt, options = {}) {
+    const cleanPrompt = String(prompt || "").trim();
+    if (!cleanPrompt) {
+      return { status: "error", message: "يرجى إدخال وصف الصورة أو الفيديو." };
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 65000);
+
+    try {
+      const payload =
+        type === "video"
+          ? { action: "video", prompt: cleanPrompt }
+          : {
+              action: "image",
+              prompt: cleanPrompt,
+              width: options.width || 1024,
+              height: options.height || 1024
+            };
+
+      const res = await fetch(this.mediaWorkerUrl, {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+
+      clearTimeout(timeoutId);
+
+      const rawText = await res.text();
+      let data;
+      try {
+        data = JSON.parse(rawText);
+      } catch (_) {
+        return { status: "error", message: "تعذر قراءة استجابة خادم الوسائط (Cloudflare Worker)." };
+      }
+
+      if (!res.ok || data.ok === false || data.error) {
+        return {
+          status: "error",
+          message: data.error?.message || (typeof data.error === "string" ? data.error : `خطأ في خادم الوسائط (${res.status})`)
+        };
+      }
+
+      return {
+        mediaWorkerResult: true,
+        mediaType: type === "video" ? "video" : "image",
+        prompt: cleanPrompt,
+        data
+      };
+    } catch (err) {
+      clearTimeout(timeoutId);
+      const reason =
+        err?.name === "AbortError"
+          ? "استغرق توليد الوسائط وقتاً طويلاً، يرجى المحاولة مرة أخرى."
+          : err?.message || "تعذر الاتصال بخادم توليد الوسائط.";
+      return { status: "error", message: reason };
+    }
   }
 
   // ================= الكشف الفوري عن طلبات يوتيوب والفيديو =================
@@ -388,7 +503,7 @@ class KaramAiAssistant {
     }
   }
 
-  // ================= ربط أدوات Google Workspace الشخصي + بحث جوجل ويوتيوب =================
+  // ================= ربط أدوات Google Workspace الشخصي + بحث جوجل ويوتيوب + توليد الوسائط =================
   getWorkspaceSystemPrompt() {
     const now = new Date();
     const tzOffset = this.getLocalTimezoneOffset();
@@ -401,8 +516,10 @@ class KaramAiAssistant {
       "مهم جداً: لا تكتب أبداً أكواد JSON داخل ```json أو كنص عادي للمستخدم. لتنفيذ أي أداة، اكتب الوسم [[WORKSPACE_ACTION:...]] فقط في نهاية ردك.",
       "ممنوع منعاً باتاً كتابة أي رابط يوتيوب أو وسم [video](...) أو ![...](...) من ذاكرتك؛ لأن النظام هو الذي يجلب الفيديو أو الصورة الحقيقية ويعرضها. اكتب سطراً ترحيبياً قصيراً فقط وضع الوسم في النهاية.",
       '1) للبحث النصي في الإنترنت: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث","type":"web"}}]]',
-      '2) لعرض صور من الإنترنت (اكتب query بالإنجليزية دائماً لأدق النتائج): [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"english keywords","type":"image"}}]]',
-      '3) لعرض فيديوهات أو أغاني من يوتيوب: إذا حدد المستخدم اسماً أو موضوعاً انسخ كلماته كما هي بالضبط بدون كلمة يوتيوب. أما إذا طلب طلباً عاماً بدون تحديد اسم (مثل "فيديو جميل") فاختر له اسم أغنية عربية مشهورة أو فيديو حقيقي محدد: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"اسم الفيديو أو الأغنية","type":"video"}}]]'
+      '2) لعرض صور حقيقية موجودة على الإنترنت (اكتب query بالإنجليزية دائماً لأدق النتائج): [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"english keywords","type":"image"}}]]',
+      '3) لعرض فيديوهات أو أغاني من يوتيوب: إذا حدد المستخدم اسماً أو موضوعاً انسخ كلماته كما هي بالضبط بدون كلمة يوتيوب. أما إذا طلب طلباً عاماً بدون تحديد اسم (مثل "فيديو جميل") فاختر له اسم أغنية عربية مشهورة أو فيديو حقيقي محدد: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"اسم الفيديو أو الأغنية","type":"video"}}]]',
+      '4) لتوليد أو رسم أو تصميم صورة جديدة بالذكاء الاصطناعي (FLUX): [[WORKSPACE_ACTION:{"tool":"generateAiImage","params":{"prompt":"وصف الصورة المطلوب رسمها"}}]]',
+      '5) لإنشاء فيديو قصة مصورة بالذكاء الاصطناعي (3 مشاهد): [[WORKSPACE_ACTION:{"tool":"generateAiVideo","params":{"prompt":"موضوع الفيديو القصير"}}]]'
     ];
 
     if (hasWorkspace) {
@@ -429,6 +546,40 @@ class KaramAiAssistant {
     }
     if (res.status === "error") {
       return `⚠️ ${res.message || "تعذر تنفيذ الإجراء."}`;
+    }
+
+    // نتائج خادم توليد الصور والفيديو (Cloudflare Media Worker)
+    if (res.mediaWorkerResult) {
+      const data = res.data || {};
+      if (res.mediaType === "image") {
+        const imgUrl = data.dataUrl || (data.imageBase64 ? `data:${data.mimeType || "image/jpeg"};base64,${data.imageBase64}` : "");
+        if (!imgUrl) {
+          return "⚠️ تعذر استخراج الصورة المولدة من الخادم.";
+        }
+        const safeAlt = (res.prompt || "صورة بالذكاء الاصطناعي").replace(/[\[\]]/g, "");
+        const providerNote = data.provider ? `✨ **تم التوليد بواسطة:** ${data.provider}\n` : "";
+        return `${providerNote}![${safeAlt}](${imgUrl})\n[[AI_IMAGE_DOWNLOAD:${imgUrl}]]`;
+      }
+
+      if (res.mediaType === "video") {
+        const scenes = Array.isArray(data.scenes) ? data.scenes : [];
+        if (scenes.length === 0) {
+          return "⚠️ لم يتم توليد أي مشاهد للفيديو.";
+        }
+        const encodedPayload = encodeURIComponent(
+          JSON.stringify({
+            title: data.title || res.prompt || "قصة مصورة",
+            scenes: scenes.map((sc, idx) => ({
+              sceneNumber: sc.sceneNumber || idx + 1,
+              narration: sc.narration || "",
+              durationSec: sc.durationSec || 4,
+              imageDataUrl: sc.imageDataUrl || "",
+              error: sc.error?.message || sc.error || ""
+            }))
+          })
+        );
+        return `[[STORYBOARD_VIDEO:${encodedPayload}]]`;
+      }
     }
 
     if (Array.isArray(res.items)) {
@@ -516,7 +667,7 @@ class KaramAiAssistant {
       if (res.activities.length === 0) {
         return "🕒 لا توجد نشاطات مسجلة مؤخراً على ملفات Drive.";
       }
-      return `🕒 تم العور على **${res.activities.length}** من أحدث التعديلات والنشاطات على ملفات Google Drive.`;
+      return `🕒 تم العثور على **${res.activities.length}** من أحدث التعديلات والنشاطات على ملفات Google Drive.`;
     }
 
     if (Array.isArray(res.reviews)) {
@@ -594,6 +745,10 @@ class KaramAiAssistant {
       google_search: "googleSearch",
       web_search: "googleSearch",
       search_google: "googleSearch",
+      generate_ai_image: "generateAiImage",
+      generate_image: "generateAiImage",
+      generate_ai_video: "generateAiVideo",
+      generate_video: "generateAiVideo",
       create_calendar_event: "createCalendarEvent",
       list_upcoming_events: "listUpcomingEvents",
       delete_calendar_event: "deleteCalendarEvent",
@@ -664,11 +819,13 @@ class KaramAiAssistant {
       const toolMatch = partialSnippet.match(/"tool"\s*:\s*"([^"]+)"/);
       if (toolMatch) {
         const queryMatch = partialSnippet.match(/"query"\s*:\s*"([^"]+)"/);
+        const promptMatch = partialSnippet.match(/"prompt"\s*:\s*"([^"]+)"/);
         const typeMatch = partialSnippet.match(/"type"\s*:\s*"([^"]+)"/);
         directive = {
           tool: toolMatch[1],
           params: {
             ...(queryMatch ? { query: queryMatch[1] } : {}),
+            ...(promptMatch ? { prompt: promptMatch[1] } : {}),
             ...(typeMatch ? { type: typeMatch[1] } : {})
           }
         };
@@ -684,7 +841,20 @@ class KaramAiAssistant {
       const toolName = legacyMap[directive.tool] || directive.tool;
       let res = null;
 
-      if (toolName === "googleSearch") {
+      if (toolName === "generateAiImage") {
+        res = await this.generateCloudflareMedia("image", params.prompt || params.query || "", {
+          width: params.width,
+          height: params.height
+        });
+        if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(cleanText)) {
+          cleanText = "";
+        }
+      } else if (toolName === "generateAiVideo") {
+        res = await this.generateCloudflareMedia("video", params.prompt || params.query || "");
+        if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(cleanText)) {
+          cleanText = "";
+        }
+      } else if (toolName === "googleSearch") {
         res = await this.searchGoogleWeb(params.query || params.q || "", params.type || "web");
         if (/(?:أعتذر|لا أستطيع|لا يمكنني|عدم توفر اتصال|مساعد ذكي نصي)/i.test(cleanText)) {
           cleanText = "";
@@ -801,17 +971,27 @@ class KaramAiAssistant {
 
   saveLocalChats() {
     try {
+      let imgCount = 0;
       const trimmed = this.sessions.slice(0, 30).map((s) => {
-        let imgCount = 0;
         const msgs = [...(s.messages || [])].reverse().map((m) => {
-          if (m.imageUrl) {
+          let updated = { ...m };
+          if (updated.imageUrl) {
             imgCount++;
-            if (imgCount > 6) {
-              const { imageUrl, ...rest } = m;
-              return rest;
+            if (imgCount > 4) {
+              delete updated.imageUrl;
             }
           }
-          return m;
+          // حماية سعة localStorage من امتلاء البيانات الضخمة للصور/الفيديوهات المولدة القديمة
+          if (typeof updated.text === "string" && (updated.text.includes("data:image/") || updated.text.includes("[[STORYBOARD_VIDEO:"))) {
+            imgCount++;
+            if (imgCount > 3) {
+              updated.text = updated.text
+                .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "🎬 *[تم إنشاء فيديو قصة مصورة سابقاً]*")
+                .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "🖼️ *[تم توليد صورة: $1]*")
+                .replace(/\[\[AI_IMAGE_DOWNLOAD:[^\]]+\]\]/g, "");
+            }
+          }
+          return updated;
         }).reverse();
         return { ...s, messages: msgs };
       });
@@ -1015,7 +1195,40 @@ class KaramAiAssistant {
         }
       }
 
-      // 2) التنفيذ الفوري لطلبات يوتيوب والفيديو والأغاني دون انتظار الموديل
+      // 2) التنفيذ الفوري لطلبات توليد الصور والفيديو بالذكاء الاصطناعي عبر Cloudflare Worker
+      if (!currentAttachment && text) {
+        const aiGenReq = this.detectAiMediaGenerationRequest(text);
+        if (aiGenReq) {
+          typingNode = this.renderTypingIndicator();
+          const mediaRes = await this.generateCloudflareMedia(aiGenReq.type, aiGenReq.prompt);
+          typingNode?.remove();
+          typingNode = null;
+
+          const replyText = this.formatWorkspaceResult(mediaRes);
+
+          session.messages.push({ role: "model", text: replyText });
+          session.updatedAtLocal = new Date().toISOString();
+          this.saveLocalChats();
+          this.renderMessageBubble("model", replyText);
+
+          if (isFromLive && this.isLiveActive) {
+            const speakMsg =
+              aiGenReq.type === "video"
+                ? "تم تجهيز مشاهد القصة المصورة بنجاح."
+                : "تم تصميم الصورة المطلوبة بنجاح.";
+            const modelCap = document.getElementById("live-model-transcript");
+            if (modelCap) modelCap.textContent = speakMsg;
+            this.speakArabic(speakMsg, true, () => {
+              if (this.isLiveActive && !this.liveMicPaused) {
+                this.startLiveListening();
+              }
+            });
+          }
+          return;
+        }
+      }
+
+      // 3) التنفيذ الفوري لطلبات يوتيوب والفيديو والأغاني عبر Google Apps Script
       if (!currentAttachment && text) {
         const directMedia = this.detectDirectMediaRequest(text);
         if (directMedia) {
@@ -1051,7 +1264,7 @@ class KaramAiAssistant {
 
       typingNode = this.renderTypingIndicator();
 
-      // 3) البحث الحي التلقائي في جوجل وتمرير النتائج للنموذج لصياغة إجابة دقيقة
+      // 4) البحث الحي التلقائي في جوجل وتمرير النتائج للنموذج لصياغة إجابة دقيقة
       let liveSearchContext = "";
       let liveSearchSourcesBlock = "";
 
@@ -1340,6 +1553,54 @@ class KaramAiAssistant {
       .replace(/>/g, "&gt;");
   }
 
+  renderStoryboardHtml(encodedPayload) {
+    try {
+      const payload = JSON.parse(decodeURIComponent(encodedPayload));
+      const scenes = Array.isArray(payload.scenes) ? payload.scenes : [];
+      const fullNarration = scenes
+        .map((s) => s.narration || "")
+        .filter(Boolean)
+        .join(" . ")
+        .replace(/'/g, "\\'")
+        .replace(/"/g, "&quot;");
+
+      const scenesHtml = scenes
+        .map((sc, i) => {
+          const num = sc.sceneNumber || i + 1;
+          const narr = this.escapeHtml(sc.narration || "");
+          const imgPart = sc.imageDataUrl
+            ? `<img class="chat-media-img" src="${sc.imageDataUrl}" alt="المشهد ${num}" loading="lazy" onclick="window.KaramAI?.openLightbox(this.src)" style="width:100%;border-radius:10px;margin-bottom:8px;">`
+            : `<div style="padding:14px;border-radius:8px;background:rgba(239,68,68,0.12);color:#fca5a5;font-size:0.85rem;margin-bottom:8px;">⚠️ تعذر توليد صورة هذا المشهد</div>`;
+
+          return `
+            <div style="background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.2);border-radius:12px;padding:10px;margin-top:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:0.8rem;color:#38bdf8;font-weight:700;">
+                <span>🎞️ المشهد ${num} من ${scenes.length}</span>
+                ${sc.imageDataUrl ? `<a href="${sc.imageDataUrl}" download="scene-${num}.jpg" style="color:#94a3b8;text-decoration:none;font-weight:500;"><i class="fa-solid fa-download"></i> حفظ المشهد</a>` : ""}
+              </div>
+              ${imgPart}
+              <div style="font-size:0.92rem;line-height:1.6;color:#f1f5f9;">🎙️ ${narr}</div>
+            </div>
+          `;
+        })
+        .join("");
+
+      return `
+        <div class="storyboard-video-card" style="border:1px solid rgba(56,189,248,0.3);border-radius:14px;padding:12px;background:rgba(30,41,59,0.45);margin-top:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+            <strong style="color:#38bdf8;font-size:0.98rem;">🎬 قصة مصورة: ${this.escapeHtml(payload.title || "")}</strong>
+            <button type="button" class="msg-mini-btn" onclick="window.KaramAI?.speakArabic('${fullNarration}', true)">
+              <i class="fa-solid fa-play"></i> تشغيل التعليق الصوتي
+            </button>
+          </div>
+          ${scenesHtml}
+        </div>
+      `;
+    } catch (_) {
+      return "⚠️ تعذر عرض مشاهد القصة المصورة.";
+    }
+  }
+
   formatRichText(raw) {
     const codeBlocks = [];
     let processed = this.escapeHtml(raw).replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
@@ -1357,10 +1618,15 @@ class KaramAiAssistant {
     });
 
     processed = processed
+      .replace(/\[\[STORYBOARD_VIDEO:([^\]]+)\]\]/g, (_, encoded) => this.renderStoryboardHtml(encoded))
+      .replace(
+        /\[\[AI_IMAGE_DOWNLOAD:(data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)\]\]/g,
+        '<div style="margin-top:6px;"><a href="$1" download="karam-ai-image.jpg" class="msg-mini-btn" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;"><i class="fa-solid fa-download"></i> تحميل الصورة بجودة كاملة</a></div>'
+      )
       .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>')
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(
-        /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g,
+        /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)\)/g,
         '<img class="chat-media-img" src="$2" alt="$1" loading="lazy" onclick="window.KaramAI?.openLightbox(this.src)" onerror="this.style.display=\'none\'">'
       )
       .replace(
@@ -1732,7 +1998,9 @@ class KaramAiAssistant {
     this.stopSpeaking();
     const clean = text
       .replace(/```[\s\S]*?```/g, " كود برمجي ")
-      .replace(/!\[([^\]]*)\]\(https?:\/\/[^\s)]+\)/g, " ")
+      .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم إنشاء مشاهد القصة المصورة. ")
+      .replace(/\[\[AI_IMAGE_DOWNLOAD:[^\]]+\]\]/g, " ")
+      .replace(/!\[([^\]]*)\]\((?:https?:\/\/[^\s)]+|data:image\/[^)]+)\)/g, " ")
       .replace(/\[video\]\(https?:\/\/[^\s)]+\)/gi, " ")
       .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1")
       .replace(/https?:\/\/\S+/g, "رابط")
