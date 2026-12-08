@@ -205,14 +205,14 @@ class KaramAiAssistant {
 
     // 2) طلب توليد صورة بالذكاء الاصطناعي
     const isAiImageGen =
-      /(?:ارسم|ارسملي|صمم|صمملي|ولد|أنشئ|انشئ|اعمل|اعملي|تخيل|ابتكر)\s+(?:لي\s+)?(?:صورة|صوره|لوجو|شعار|بوستر|إعلان|اعلان|رسمة|تصميم|غلاف|أيقونة|ايقونة|خلفي[ةه])/i.test(clean) ||
+      /(?:ارسم|ارسملي|صمم|صمملي|ولد|أنشئ|انشئ|اعمل|اعملي|تخيل|ابتكر)\s+(?:لي\s+)?(?:صورة|صوره|صور|لوجو|شعار|بوستر|إعلان|اعلان|رسمة|تصميم|غلاف|أيقونة|ايقونة|خلفي[ةه])/i.test(clean) ||
       /^(?:ارسم|ارسملي|تخيل)\s+\S+/i.test(clean) ||
       /(?:صورة\s+بالذكاء\s+الاصطناعي|توليد\s+صورة|generate\s+image)/i.test(clean);
 
     if (isAiImageGen) {
       const prompt = clean
         .replace(/^(?:من\s+فضلك|لو\s+سمحت|يا\s+صديقي|صديقي)[،!؟.\s]*/gi, "")
-        .replace(/^(?:عايز|عاوز|محتاج|اريد|أريد)?\s*(?:ترسم|تصمم|تنشئ|تولد|ارسم|ارسملي|صمم|صمملي|ولد|أنشئ|انشئ|اعمل|اعملي|تخيل|ابتكر)\s+(?:لي\s+)?(?:صورة|صوره|رسمة)?\s*(?:عن\s+|لـ\s*|ل)?/gi, "")
+        .replace(/^(?:عايز|عاوز|محتاج|اريد|أريد)?\s*(?:ترسم|تصمم|تنشئ|تولد|ارسم|ارسملي|صمم|صمملي|ولد|أنشئ|انشئ|اعمل|اعملي|تخيل|ابتكر)\s+(?:لي\s+)?(?:صورة|صوره|صور|رسمة)?\s*(?:عن\s+|لـ\s*|ل)?/gi, "")
         .replace(/(?:بالذكاء\s+الاصطناعي|ai)/gi, "")
         .replace(/\s+/g, " ")
         .trim() || clean;
@@ -548,17 +548,32 @@ class KaramAiAssistant {
       return `⚠️ ${res.message || "تعذر تنفيذ الإجراء."}`;
     }
 
-    // نتائج خادم توليد الصور والفيديو (Cloudflare Media Worker)
+    // نتائج خادم توليد الصور والفيديو (Cloudflare Media Worker) - يدعم صورة واحدة أو عدة صور بدون تكرار Base64
     if (res.mediaWorkerResult) {
       const data = res.data || {};
       if (res.mediaType === "image") {
-        const imgUrl = data.dataUrl || (data.imageBase64 ? `data:${data.mimeType || "image/jpeg"};base64,${data.imageBase64}` : "");
-        if (!imgUrl) {
+        const rawImages = Array.isArray(data.images) && data.images.length > 0
+          ? data.images
+          : [data];
+        const safeAlt = (res.prompt || "صورة بالذكاء الاصطناعي").replace(/[\[\]]/g, "");
+        const blocks = [];
+
+        rawImages.forEach((item, idx) => {
+          const imgUrl =
+            typeof item === "string"
+              ? item
+              : item.dataUrl || (item.imageBase64 ? `data:${item.mimeType || "image/jpeg"};base64,${item.imageBase64}` : "");
+          if (imgUrl) {
+            const label = rawImages.length > 1 ? `${safeAlt} (${idx + 1})` : safeAlt;
+            blocks.push(`![${label}](${imgUrl})\n[[AI_IMAGE_DOWNLOAD]]`);
+          }
+        });
+
+        if (blocks.length === 0) {
           return "⚠️ تعذر استخراج الصورة المولدة من الخادم.";
         }
-        const safeAlt = (res.prompt || "صورة بالذكاء الاصطناعي").replace(/[\[\]]/g, "");
         const providerNote = data.provider ? `✨ **تم التوليد بواسطة:** ${data.provider}\n` : "";
-        return `${providerNote}![${safeAlt}](${imgUrl})\n[[AI_IMAGE_DOWNLOAD:${imgUrl}]]`;
+        return `${providerNote}${blocks.join("\n\n")}`;
       }
 
       if (res.mediaType === "video") {
@@ -970,33 +985,62 @@ class KaramAiAssistant {
   }
 
   saveLocalChats() {
-    try {
-      let imgCount = 0;
-      const trimmed = this.sessions.slice(0, 30).map((s) => {
+    const buildTrimmed = (maxMediaItems, maxTotalChars) => {
+      let mediaCount = 0;
+      let totalBytes = 0;
+
+      return this.sessions.slice(0, 30).map((s) => {
         const msgs = [...(s.messages || [])].reverse().map((m) => {
-          let updated = { ...m };
+          const updated = { ...m };
+
           if (updated.imageUrl) {
-            imgCount++;
-            if (imgCount > 4) {
+            mediaCount++;
+            totalBytes += updated.imageUrl.length;
+            if (mediaCount > maxMediaItems || totalBytes > maxTotalChars) {
               delete updated.imageUrl;
             }
           }
-          // حماية سعة localStorage من امتلاء البيانات الضخمة للصور/الفيديوهات المولدة القديمة
-          if (typeof updated.text === "string" && (updated.text.includes("data:image/") || updated.text.includes("[[STORYBOARD_VIDEO:"))) {
-            imgCount++;
-            if (imgCount > 3) {
-              updated.text = updated.text
-                .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "🎬 *[تم إنشاء فيديو قصة مصورة سابقاً]*")
-                .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "🖼️ *[تم توليد صورة: $1]*")
-                .replace(/\[\[AI_IMAGE_DOWNLOAD:[^\]]+\]\]/g, "");
+
+          if (typeof updated.text === "string") {
+            // إزالة تكرار Base64 من أزرار التحميل القديمة لتوفير 50% من المساحة فوراً
+            updated.text = updated.text.replace(
+              /\[\[AI_IMAGE_DOWNLOAD:data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+\]\]/g,
+              "[[AI_IMAGE_DOWNLOAD]]"
+            );
+
+            if (updated.text.includes("data:image/") || updated.text.includes("[[STORYBOARD_VIDEO:")) {
+              mediaCount++;
+              totalBytes += updated.text.length;
+              if (mediaCount > maxMediaItems || totalBytes > maxTotalChars) {
+                updated.text = updated.text
+                  .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "🎬 *[تم إنشاء فيديو قصة مصورة سابقاً]*")
+                  .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "🖼️ *[تم توليد صورة: $1]*")
+                  .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "");
+              }
             }
           }
           return updated;
         }).reverse();
+
         return { ...s, messages: msgs };
       });
-      localStorage.setItem(this.keys.localChats, JSON.stringify(trimmed));
-    } catch (_) {}
+    };
+
+    // محاولة الحفظ بسعة آمنة (حتى 6 صور مولدة حديثة أو 2.2 ميجابايت) مع تقليص تدريجي عند امتلاء ذاكرة المتصفح
+    const tiers = [
+      [6, 2200000],
+      [3, 1200000],
+      [1, 500000],
+      [0, 0]
+    ];
+
+    for (const [maxItems, maxBytes] of tiers) {
+      try {
+        const payload = JSON.stringify(buildTrimmed(maxItems, maxBytes));
+        localStorage.setItem(this.keys.localChats, payload);
+        return;
+      } catch (_) {}
+    }
   }
 
   getActiveSession() {
@@ -1317,10 +1361,19 @@ class KaramAiAssistant {
         currentParts.push({ text: displayUserText });
       }
 
-      const apiContents = session.messages.slice(-7, -1).map((m) => ({
-        role: m.role,
-        parts: [{ text: m.text }]
-      }));
+      // تنظيف سجل المحادثة من أكواد Base64 للصور/الفيديوهات السابقة قبل إرساله إلى Gemini لتفادي تجاوز حد التوكنات
+      const apiContents = session.messages.slice(-7, -1).map((m) => {
+        const cleanHistoryText = String(m.text || "")
+          .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "[تم إنشاء فيديو قصة مصورة]")
+          .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "[تم توليد صورة: $1]")
+          .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "")
+          .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, "[صورة]")
+          .trim();
+        return {
+          role: m.role,
+          parts: [{ text: cleanHistoryText || "..." }]
+        };
+      });
       apiContents.push({ role: "user", parts: currentParts });
 
       const controller = new AbortController();
@@ -1518,6 +1571,23 @@ class KaramAiAssistant {
     if (lb) lb.style.display = "none";
   }
 
+  downloadBubbleImage(btn) {
+    const body = btn?.closest(".model-content-body");
+    if (!body) return;
+    const btns = Array.from(body.querySelectorAll(".ai-dl-btn"));
+    const imgs = Array.from(body.querySelectorAll("img.chat-media-img"));
+    const idx = btns.indexOf(btn);
+    const targetImg = idx >= 0 && imgs[idx] ? imgs[idx] : imgs[0];
+    if (!targetImg?.src) return;
+
+    const a = document.createElement("a");
+    a.href = targetImg.src;
+    a.download = `karam-ai-${Date.now()}.jpg`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
   renderTypingIndicator() {
     const container = document.getElementById("chat-messages");
     if (!container) return null;
@@ -1620,8 +1690,8 @@ class KaramAiAssistant {
     processed = processed
       .replace(/\[\[STORYBOARD_VIDEO:([^\]]+)\]\]/g, (_, encoded) => this.renderStoryboardHtml(encoded))
       .replace(
-        /\[\[AI_IMAGE_DOWNLOAD:(data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)\]\]/g,
-        '<div style="margin-top:6px;"><a href="$1" download="karam-ai-image.jpg" class="msg-mini-btn" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;"><i class="fa-solid fa-download"></i> تحميل الصورة بجودة كاملة</a></div>'
+        /\[\[AI_IMAGE_DOWNLOAD(?::data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)?\]\]/g,
+        '<div style="margin-top:6px;"><button type="button" class="msg-mini-btn ai-dl-btn" onclick="window.KaramAI?.downloadBubbleImage(this)"><i class="fa-solid fa-download"></i> تحميل الصورة بجودة كاملة</button></div>'
       )
       .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>')
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
@@ -1999,7 +2069,7 @@ class KaramAiAssistant {
     const clean = text
       .replace(/```[\s\S]*?```/g, " كود برمجي ")
       .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم إنشاء مشاهد القصة المصورة. ")
-      .replace(/\[\[AI_IMAGE_DOWNLOAD:[^\]]+\]\]/g, " ")
+      .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, " ")
       .replace(/!\[([^\]]*)\]\((?:https?:\/\/[^\s)]+|data:image\/[^)]+)\)/g, " ")
       .replace(/\[video\]\(https?:\/\/[^\s)]+\)/gi, " ")
       .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1")
