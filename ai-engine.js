@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (سريع الاستجابة + توليد الصور + الكتابة العربية المتصلة والإنجليزية + الفيديو الحقيقي + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي)
+ * محرك Karam AI الكامل (يدعم الصور + الكتابة العربية المتصلة والإنجليزية + الفيديو الحقيقي + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي + Cloudflare Media Worker)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -185,6 +185,7 @@ class KaramAiAssistant {
       return null;
     }
 
+    // الكشف عن طلبات الفيديو (بما فيها "صمم فيديو لاهرامات الجيزة")
     const isAiVideoGen =
       /(?:اصنع|أنشئ|انشئ|ولد|اعمل|اعملي|صمم|صمملي|انتج|أنتج|تخيل)\s+(?:لي\s+)?(?:فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)/i.test(clean) ||
       /(?:فيديو\s+بالذكاء\s+الاصطناعي|قصة\s+مصورة|ستوري\s+بورد|storyboard)/i.test(clean) ||
@@ -231,6 +232,7 @@ class KaramAiAssistant {
     let cleanText = String(overlayText || "").trim();
     if (!dataUrl || !cleanText) return dataUrl;
 
+    // حماية إضافية: إذا تسرب وصف إنجليزي مع نص عربي داخله، استخرج النص العربي فقط
     const embeddedArabic = cleanText.match(/['"«]([\u0600-\u06FF\s\d]{2,45})['"»]/);
     if (embeddedArabic && embeddedArabic[1]) {
       cleanText = embeddedArabic[1].trim();
@@ -245,7 +247,7 @@ class KaramAiAssistant {
       if (document.fonts && document.fonts.ready) {
         await Promise.race([
           document.fonts.ready,
-          new Promise((r) => setTimeout(r, 350))
+          new Promise((r) => setTimeout(r, 450))
         ]);
       }
     } catch (_) {}
@@ -356,6 +358,7 @@ class KaramAiAssistant {
         };
       }
 
+      // دمج الكتابة العربية المتصلة أو الإنجليزية فوق الصورة إذا طُلب نص
       const textToOverlay = (data.overlayText || data.arabicText || "").trim();
       if (type !== "video" && data.dataUrl && textToOverlay) {
         data.dataUrl = await this.overlayTextOnImage(data.dataUrl, textToOverlay);
@@ -406,10 +409,10 @@ class KaramAiAssistant {
     return { type: "video", query: topic };
   }
 
-  // ================= الكشف الذكي عن البحث المباشر (بدون تأخير الدردشة العادية) =================
+  // ================= الكشف الذكي عن البحث والبحث المباشر =================
   isRealTimeQuery(text, session) {
     const clean = String(text || "").trim();
-    if (!clean || clean.length < 6) return false;
+    if (!clean) return false;
 
     const mediaBoundaryRegex = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|youtube|صورة|صور|صوره)(?=$|[\s،؟!.:"'()\-])/i;
     if (mediaBoundaryRegex.test(clean)) {
@@ -418,13 +421,13 @@ class KaramAiAssistant {
 
     if (/^(?:ابحث|بحث|دور|جوجل)(?=$|[\s،؟!.:"'()\-])/i.test(clean)) return true;
 
-    const liveKeywords = /(?:سعر|أسعار|اسعار|بكام|بكم|صرف|الدولار|دولار|الجنيه|جنيه|الذهب|ذهب|عيار|اليورو|الريال|عملة|عملات|أخبار|اخبار|عاجل|طقس|درجة الحرارة|مباراة|نتيجة|بورصة)/i;
+    const liveKeywords = /(?:سعر|أسعار|اسعار|بكام|بكم|صرف|الدولار|دولار|الجنيه|جنيه|الذهب|ذهب|عيار|اليورو|الريال|عملة|عملات|اليوم|الآن|الان|حاليا|حالياً|مباشر|أخبار|اخبار|عاجل|طقس|درجة الحرارة|مباراة|نتيجة|بورصة|مقابل)/i;
     if (liveKeywords.test(clean)) return true;
 
     const msgs = session?.messages || [];
-    if (msgs.length >= 2 && clean.length >= 8 && clean.length <= 45) {
+    if (msgs.length >= 2 && clean.length <= 55) {
       const lastModelMsg = [...msgs].reverse().find((m) => m.role === "model")?.text || "";
-      if (/نتائج بحث جوجل|مصادر البحث/i.test(lastModelMsg)) {
+      if (/(?:محرك البحث|اتصال نشط|نتائج بحث جوجل|أسعار)/i.test(lastModelMsg)) {
         return true;
       }
     }
@@ -592,8 +595,8 @@ class KaramAiAssistant {
     }
   }
 
-  // ================= تعليمات الأدوات خفيفة الوزن (تُرسل فقط عند الحاجة لتسريع الرد) =================
-  getWorkspaceSystemPrompt(userText = "") {
+  // ================= ربط أدوات Google Workspace الشخصي + بحث جوجل ويوتيوب + توليد الوسائط =================
+  getWorkspaceSystemPrompt() {
     const now = new Date();
     const tzOffset = this.getLocalTimezoneOffset();
     const localIso = this.formatDateWithOffset(now, tzOffset);
@@ -601,29 +604,28 @@ class KaramAiAssistant {
     const hasWorkspace = Boolean(window.KaramWorkspace || window.KaramWorkspaceTools);
 
     const lines = [
-      `الوقت الحالي: ${localDate} (${localIso}).`,
-      "مهم: لا تكتب JSON ظاهراً أو روابط وسائط من ذاكرتك؛ لتنفيذ أداة اكتب الوسم [[WORKSPACE_ACTION:...]] فقط في نهاية ردك:",
-      '1) بحث ويب: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث","type":"web"}}]]',
-      '2) صور حقيقية (query بالإنجليزية): [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"english keywords","type":"image"}}]]',
-      '3) يوتيوب: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"اسم الفيديو أو الأغنية","type":"video"}}]]',
-      '4) توليد صورة/كتابة على صورة: [[WORKSPACE_ACTION:{"tool":"generateAiImage","params":{"prompt":"وصف الصورة والنص"}}]]',
-      '5) توليد فيديو AI: [[WORKSPACE_ACTION:{"tool":"generateAiVideo","params":{"title":"عنوان عربي","prompt":"English visual scene"}}]]'
+      `الوقت الحالي للمستخدم: ${localDate} (ISO المحلي: ${localIso}).`,
+      "مهم جداً: لا تكتب أبداً أكواد JSON داخل ```json أو كنص عادي للمستخدم. لتنفيذ أي أداة، اكتب الوسم [[WORKSPACE_ACTION:...]] فقط في نهاية ردك.",
+      "ممنوع منعاً باتاً كتابة أي رابط يوتيوب أو وسم [video](...) أو ![...](...) من ذاكرتك؛ لأن النظام هو الذي يجلب الفيديو أو الصورة الحقيقية ويعرضها. اكتب سطراً ترحيبياً قصيراً فقط وضع الوسم في النهاية.",
+      '1) للبحث النصي في الإنترنت: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث","type":"web"}}]]',
+      '2) لعرض صور حقيقية موجودة على الإنترنت (اكتب query بالإنجليزية دائماً لأدق النتائج): [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"english keywords","type":"image"}}]]',
+      '3) لعرض فيديوهات أو أغاني من يوتيوب: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"اسم الفيديو أو الأغنية","type":"video"}}]]',
+      '4) لتوليد أو رسم أو تصميم صورة جديدة أو كتابة نص/اسم على صورة: [[WORKSPACE_ACTION:{"tool":"generateAiImage","params":{"prompt":"وصف الصورة والنص المطلوب كتابته"}}]]',
+      '5) لإنشاء فيديو متحرك بالذكاء الاصطناعي (اكتب title بالعربية القصيرة و prompt بالإنجليزية لوصف المشهد): [[WORKSPACE_ACTION:{"tool":"generateAiVideo","params":{"title":"عنوان عربي قصير","prompt":"Detailed English visual scene description"}}]]'
     ];
 
-    const needsWorkspace = /(?:موعد|مواعيد|تقويم|جدول|مستند|ملف|درايف|مهمة|مهام|عرض|شريحة|تقييمات|متجر|افحص|رابط)/i.test(userText);
-
-    if (hasWorkspace && needsWorkspace) {
+    if (hasWorkspace) {
       const sampleStart = this.formatDateWithOffset(new Date(now.getTime() + 24 * 60 * 60 * 1000), tzOffset);
       const sampleEnd = this.formatDateWithOffset(new Date(now.getTime() + 25 * 60 * 60 * 1000), tzOffset);
       lines.push(
-        `أدوات Workspace (ISO مع ${tzOffset}):`,
-        `التقويم: [[WORKSPACE_ACTION:{"tool":"createCalendarEvent","params":{"title":"عنوان","startTime":"${sampleStart}","endTime":"${sampleEnd}","description":"وصف"}}]] | listUpcomingEvents | deleteCalendarEvent`,
-        'المستندات: [[WORKSPACE_ACTION:{"tool":"createGoogleDoc","params":{"title":"عنوان","content":"المحتوى"}}]] | appendToGoogleDoc',
-        'الجداول: [[WORKSPACE_ACTION:{"tool":"createGoogleSheet","params":{"title":"اسم","headers":["عمود1"],"rows":[["قيمة1"]]}}]] | appendSheetRow | readSheetRows',
-        'درايف: [[WORKSPACE_ACTION:{"tool":"listDriveFiles","params":{"query":"بحث","pageSize":10}}]] | listDriveActivity',
-        `المهام: [[WORKSPACE_ACTION:{"tool":"createTask","params":{"title":"مهمة","notes":"ملاحظات","due":"${sampleStart}"}}]] | listTasks | completeTask`,
-        'العروض: [[WORKSPACE_ACTION:{"tool":"createGoogleSlide","params":{"title":"عرض","firstSlideTitle":"عنوان","firstSlideBody":"نص"}}]] | addSlidePage',
-        'بلاي والروابط: [[WORKSPACE_ACTION:{"tool":"listPlayAppReviews","params":{"packageName":"io.github.karamegy.Ton2","maxResults":10}}]] | checkUrlSafety'
+        `أدوات Google Workspace المتاحة (استخدم الأرقام الإنجليزية 0-9 وصيغة ISO 8601 الكاملة مع فرق التوقيت ${tzOffset}):`,
+        `1) التقويم: [[WORKSPACE_ACTION:{"tool":"createCalendarEvent","params":{"title":"عنوان الموعد","startTime":"${sampleStart}","endTime":"${sampleEnd}","description":"وصف"}}]] | [[WORKSPACE_ACTION:{"tool":"listUpcomingEvents","params":{"maxResults":5}}]] | [[WORKSPACE_ACTION:{"tool":"deleteCalendarEvent","params":{"eventId":"ID"}}]]`,
+        '2) المستندات: [[WORKSPACE_ACTION:{"tool":"createGoogleDoc","params":{"title":"عنوان المستند","content":"المحتوى"}}]] | [[WORKSPACE_ACTION:{"tool":"appendToGoogleDoc","params":{"documentId":"ID","text":"النص"}}]]',
+        '3) الجداول: [[WORKSPACE_ACTION:{"tool":"createGoogleSheet","params":{"title":"اسم الجدول","headers":["عمود1","عمود2"],"rows":[["قيمة1","قيمة2"]]}}]] | [[WORKSPACE_ACTION:{"tool":"appendSheetRow","params":{"spreadsheetId":"ID","rowValues":["قيمة1","قيمة2"]}}]] | [[WORKSPACE_ACTION:{"tool":"readSheetRows","params":{"spreadsheetId":"ID","range":"A1:Z50"}}]]',
+        '4) درايف: [[WORKSPACE_ACTION:{"tool":"listDriveFiles","params":{"query":"كلمة البحث","pageSize":10}}]] | [[WORKSPACE_ACTION:{"tool":"listDriveActivity","params":{"pageSize":10}}]]',
+        `5) المهام: [[WORKSPACE_ACTION:{"tool":"createTask","params":{"title":"عنوان المهمة","notes":"ملاحظات","due":"${sampleStart}"}}]] | [[WORKSPACE_ACTION:{"tool":"listTasks","params":{"maxResults":10}}]] | [[WORKSPACE_ACTION:{"tool":"completeTask","params":{"taskId":"ID"}}]]`,
+        '6) العروض التقديمية: [[WORKSPACE_ACTION:{"tool":"createGoogleSlide","params":{"title":"عنوان العرض","firstSlideTitle":"عنوان الشريحة","firstSlideBody":"نص الشريحة"}}]] | [[WORKSPACE_ACTION:{"tool":"addSlidePage","params":{"presentationId":"ID","title":"العنوان","bodyText":"النص"}}]]',
+        '7) متجر بلاي وفحص الروابط: [[WORKSPACE_ACTION:{"tool":"listPlayAppReviews","params":{"packageName":"io.github.karamegy.Ton2","maxResults":10}}]] | [[WORKSPACE_ACTION:{"tool":"checkUrlSafety","params":{"uri":"https://..."}}]]'
       );
     }
 
@@ -1074,10 +1076,7 @@ class KaramAiAssistant {
         body: JSON.stringify({
           model: modelName,
           systemInstruction,
-          contents: apiContents,
-          generationConfig: {
-            thinkingConfig: { thinkingBudget: 0 }
-          }
+          contents: apiContents
         })
       });
 
@@ -1109,7 +1108,7 @@ class KaramAiAssistant {
     throw lastError || new Error("تعذر الاتصال بالنموذج.");
   }
 
-  // ================= إدارة الجلسات (سريعة وخفيفة دون تجميد الهاتف) =================
+  // ================= إدارة الجلسات =================
   loadLocalChats() {
     try {
       const parsed = JSON.parse(localStorage.getItem(this.keys.localChats) || "[]");
@@ -1120,26 +1119,34 @@ class KaramAiAssistant {
   }
 
   saveLocalChats() {
-    try {
-      let imgCount = 0;
-      const trimmed = this.sessions.slice(0, 25).map((s) => {
+    const buildTrimmed = (maxMediaItems, maxTotalChars) => {
+      let mediaCount = 0;
+      let totalBytes = 0;
+
+      return this.sessions.slice(0, 30).map((s) => {
         const msgs = [...(s.messages || [])].reverse().map((m) => {
           const updated = { ...m };
+
           if (updated.imageUrl) {
-            imgCount++;
-            if (imgCount > 4) delete updated.imageUrl;
-          }
-          if (typeof updated.text === "string" && updated.text.length > 25000) {
-            if (updated.text.includes("[[STORYBOARD_VIDEO:")) {
-              updated.text = updated.text.replace(
-                /\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g,
-                "🎬 *[تم إنشاء فيديو بالذكاء الاصطناعي سابقاً]*"
-              );
+            mediaCount++;
+            totalBytes += updated.imageUrl.length;
+            if (mediaCount > maxMediaItems || totalBytes > maxTotalChars) {
+              delete updated.imageUrl;
             }
-            if (updated.text.includes("data:image/")) {
-              imgCount++;
-              if (imgCount > 2) {
+          }
+
+          if (typeof updated.text === "string") {
+            updated.text = updated.text.replace(
+              /\[\[AI_IMAGE_DOWNLOAD:data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+\]\]/g,
+              "[[AI_IMAGE_DOWNLOAD]]"
+            );
+
+            if (updated.text.includes("data:image/") || updated.text.includes("[[STORYBOARD_VIDEO:")) {
+              mediaCount++;
+              totalBytes += updated.text.length;
+              if (mediaCount > maxMediaItems || totalBytes > maxTotalChars) {
                 updated.text = updated.text
+                  .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "🎬 *[تم إنشاء فيديو بالذكاء الاصطناعي سابقاً]*")
                   .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "🖼️ *[تم توليد صورة: $1]*")
                   .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "");
               }
@@ -1147,23 +1154,24 @@ class KaramAiAssistant {
           }
           return updated;
         }).reverse();
+
         return { ...s, messages: msgs };
       });
-      localStorage.setItem(this.keys.localChats, JSON.stringify(trimmed));
-    } catch (_) {
+    };
+
+    const tiers = [
+      [6, 2200000],
+      [3, 1200000],
+      [1, 500000],
+      [0, 0]
+    ];
+
+    for (const [maxItems, maxBytes] of tiers) {
       try {
-        const minimal = this.sessions.slice(0, 15).map((s) => ({
-          ...s,
-          messages: (s.messages || []).map(({ imageUrl, ...rest }) => ({
-            ...rest,
-            text: String(rest.text || "")
-              .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "🎬 *[فيديو AI]*")
-              .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "🖼️ *[صورة AI: $1]*")
-              .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "")
-          }))
-        }));
-        localStorage.setItem(this.keys.localChats, JSON.stringify(minimal));
-      } catch (__) {}
+        const payload = JSON.stringify(buildTrimmed(maxItems, maxBytes));
+        localStorage.setItem(this.keys.localChats, payload);
+        return;
+      } catch (_) {}
     }
   }
 
@@ -1260,7 +1268,7 @@ class KaramAiAssistant {
     });
   }
 
-  // ================= إرسال الرسائل إلى Gemini =================
+  // ================= إرسال الرسائل =================
   async sendMessage(rawText, options = {}) {
     const text = (rawText || "").trim();
     const liveFrameAttachment = options.liveAttachment || null;
@@ -1330,6 +1338,7 @@ class KaramAiAssistant {
         imageUrl: bubbleImageUrl
       });
       session.updatedAtLocal = new Date().toISOString();
+      this.saveLocalChats();
       this.renderSidebarHistory();
 
       // 1) التنفيذ الفوري لأوامر Google Workspace المباشرة
@@ -1399,7 +1408,7 @@ class KaramAiAssistant {
         }
       }
 
-      // 3) التنفيذ الفوري لطلبات يوتيوب والفيديو والأغاني دون انتظار الموديل
+      // 3) التنفيذ الفوري لطلبات يوتيوب والفيديو والأغاني عبر Google Apps Script
       if (!currentAttachment && text) {
         const directMedia = this.detectDirectMediaRequest(text);
         if (directMedia) {
@@ -1435,7 +1444,7 @@ class KaramAiAssistant {
 
       typingNode = this.renderTypingIndicator();
 
-      // 4) البحث الحي التلقائي في جوجل عند الحاجة فقط
+      // 4) البحث الحي التلقائي في جوجل
       let liveSearchContext = "";
       let liveSearchSourcesBlock = "";
 
@@ -1508,7 +1517,7 @@ class KaramAiAssistant {
       const activeModel = resolveValidModel(this.model, this.isOwnerUser());
       const baseProfile = (window.KARAM_AI_PROFILE || "").trim();
       const customPrompt = (this.systemPrompt || "").trim();
-      const workspacePrompt = this.getWorkspaceSystemPrompt(displayUserText);
+      const workspacePrompt = this.getWorkspaceSystemPrompt();
       const liveInstruction = isFromLive
         ? "أنت الآن في وضع محادثة صوتية حية (Karam Live). أجب باللغة العربية بأسلوب طبيعي ومباشر ومختصر يناسب الاستماع الصوتي، وتجنب الرموز المعقدة أو الأكواد الطويلة إلا إذا طُلبت."
         : "";
@@ -1567,7 +1576,6 @@ class KaramAiAssistant {
     } catch (err) {
       if (timeoutId) clearTimeout(timeoutId);
       typingNode?.remove();
-      this.saveLocalChats();
       let reason = err?.message || "حدث خطأ غير متوقع.";
       if (err?.name === "AbortError") {
         reason = "انتهت مهلة الاتصال (55 ثانية)، تأكد من سرعة الإنترنت وأعد المحاولة.";
@@ -2012,6 +2020,7 @@ class KaramAiAssistant {
 
     const startTime = Date.now();
 
+    // مهلة أمان: إذا لم يكتمل التسجيل في الموعد، انتقل فوراً للمشغل التفاعلي
     watchdogId = setTimeout(() => {
       if (!finished) fallbackNow();
     }, totalDurationMs + 2500);
@@ -2131,7 +2140,7 @@ class KaramAiAssistant {
       )
       .replace(
         /\[video\]\((?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{11})(?:[^\s)]*)\)/gi,
-        '<div class="chat-video-box"><iframe src="[https://www.youtube.com/embed/$1](https://www.youtube.com/embed/$1)" title="YouTube video" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe></div>'
+        '<div class="chat-video-box"><iframe src="https://www.youtube.com/embed/$1" title="YouTube video" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe></div>'
       )
       .replace(
         /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
@@ -2827,7 +2836,6 @@ class KaramAiAssistant {
       modal?.classList.remove("open");
     });
 
-    // بطاقات الاقتراحات
     document.querySelectorAll(".suggestion-card[data-prompt]").forEach((card) => {
       card.addEventListener("click", () => {
         const prompt = card.getAttribute("data-prompt");
@@ -2837,7 +2845,6 @@ class KaramAiAssistant {
 
     document.getElementById("welcome-live-card")?.addEventListener("click", () => this.openLiveMode());
 
-    // قائمة المرفقات (كاميرا / صور / ملفات)
     document.getElementById("attach-menu-btn")?.addEventListener("click", (e) => {
       e.stopPropagation();
       const pop = document.getElementById("attach-popover");
@@ -2877,13 +2884,11 @@ class KaramAiAssistant {
       this.clearAttachment();
     });
 
-    // عارض تكبير الصور
     document.getElementById("lightbox-close")?.addEventListener("click", () => this.closeLightbox());
     document.getElementById("image-lightbox")?.addEventListener("click", (e) => {
       if (e.target.id === "image-lightbox") this.closeLightbox();
     });
 
-    // أحداث وضع Karam Live
     document.getElementById("live-mode-btn")?.addEventListener("click", () => this.openLiveMode());
     document.getElementById("header-live-btn")?.addEventListener("click", () => this.openLiveMode());
     document.getElementById("live-close-btn")?.addEventListener("click", () => this.closeLiveMode());
@@ -2954,7 +2959,6 @@ class KaramAiAssistant {
       this.sendMessage(val);
     });
 
-    // أحداث المزامنة من Firebase
     window.addEventListener("karamAiSettingsUpdated", (e) => {
       this.applySettings(e.detail?.aiSettings);
     });
