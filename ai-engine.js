@@ -317,12 +317,16 @@ class KaramAiAssistant {
     }
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 70000);
+    const timeoutId = setTimeout(() => controller.abort(), 75000);
 
     try {
       const payload =
         type === "video"
-          ? { action: "video", prompt: cleanPrompt }
+          ? {
+              action: "video",
+              prompt: cleanPrompt,
+              title: String(options.title || "").trim()
+            }
           : {
               action: "image",
               prompt: cleanPrompt,
@@ -363,7 +367,7 @@ class KaramAiAssistant {
       return {
         mediaWorkerResult: true,
         mediaType: type === "video" ? "video" : "image",
-        prompt: cleanPrompt,
+        prompt: data.title || cleanPrompt,
         data
       };
     } catch (err) {
@@ -607,7 +611,7 @@ class KaramAiAssistant {
       '2) لعرض صور حقيقية موجودة على الإنترنت (اكتب query بالإنجليزية دائماً لأدق النتائج): [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"english keywords","type":"image"}}]]',
       '3) لعرض فيديوهات أو أغاني من يوتيوب: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"اسم الفيديو أو الأغنية","type":"video"}}]]',
       '4) لتوليد أو رسم أو تصميم صورة جديدة أو كتابة نص/اسم على صورة: [[WORKSPACE_ACTION:{"tool":"generateAiImage","params":{"prompt":"وصف الصورة والنص المطلوب كتابته"}}]]',
-      '5) لإنشاء فيديو متحرك بالذكاء الاصطناعي: [[WORKSPACE_ACTION:{"tool":"generateAiVideo","params":{"prompt":"موضوع الفيديو"}}]]'
+      '5) لإنشاء فيديو متحرك بالذكاء الاصطناعي (اكتب title بالعربية القصيرة و prompt بالإنجليزية لوصف المشهد): [[WORKSPACE_ACTION:{"tool":"generateAiVideo","params":{"title":"عنوان عربي قصير","prompt":"Detailed English visual scene description"}}]]'
     ];
 
     if (hasWorkspace) {
@@ -962,12 +966,14 @@ class KaramAiAssistant {
       if (toolMatch) {
         const queryMatch = partialSnippet.match(/"query"\s*:\s*"([^"]+)"/);
         const promptMatch = partialSnippet.match(/"prompt"\s*:\s*"([^"]+)"/);
+        const titleMatch = partialSnippet.match(/"title"\s*:\s*"([^"]+)"/);
         const typeMatch = partialSnippet.match(/"type"\s*:\s*"([^"]+)"/);
         directive = {
           tool: toolMatch[1],
           params: {
             ...(queryMatch ? { query: queryMatch[1] } : {}),
             ...(promptMatch ? { prompt: promptMatch[1] } : {}),
+            ...(titleMatch ? { title: titleMatch[1] } : {}),
             ...(typeMatch ? { type: typeMatch[1] } : {})
           }
         };
@@ -992,7 +998,9 @@ class KaramAiAssistant {
           cleanText = "";
         }
       } else if (toolName === "generateAiVideo") {
-        res = await this.generateCloudflareMedia("video", params.prompt || params.query || "");
+        res = await this.generateCloudflareMedia("video", params.prompt || params.query || "", {
+          title: params.title || ""
+        });
         if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(cleanText)) {
           cleanText = "";
         }
@@ -1369,7 +1377,11 @@ class KaramAiAssistant {
         const aiGenReq = this.detectAiMediaGenerationRequest(text);
         if (aiGenReq) {
           typingNode = this.renderTypingIndicator();
-          const mediaRes = await this.generateCloudflareMedia(aiGenReq.type, aiGenReq.prompt);
+          const mediaRes = await this.generateCloudflareMedia(
+            aiGenReq.type,
+            aiGenReq.prompt,
+            aiGenReq.type === "video" ? { title: aiGenReq.prompt } : {}
+          );
           typingNode?.remove();
           typingNode = null;
 
@@ -1838,6 +1850,8 @@ class KaramAiAssistant {
     const canvas = document.createElement("canvas");
     canvas.width = 854;
     canvas.height = 480;
+    canvas.style.cssText = "position:fixed;left:-9999px;top:0;width:854px;height:480px;opacity:0;pointer-events:none;";
+    document.body.appendChild(canvas);
     const ctx = canvas.getContext("2d");
 
     const mimeCandidates = [
@@ -1861,6 +1875,7 @@ class KaramAiAssistant {
         ? new MediaRecorder(stream, { mimeType: selectedMime, videoBitsPerSecond: 2000000 })
         : new MediaRecorder(stream);
     } catch (_) {
+      try { canvas.remove(); } catch (_) {}
       this.renderInteractiveVideoFallback(hostEl, readyScenes, safeTitle, fullNarration);
       return;
     }
@@ -1873,6 +1888,7 @@ class KaramAiAssistant {
     const cleanupTimers = () => {
       if (timerId) clearInterval(timerId);
       if (watchdogId) clearTimeout(watchdogId);
+      try { canvas.remove(); } catch (_) {}
     };
 
     const fallbackNow = () => {
