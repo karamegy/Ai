@@ -663,8 +663,7 @@ class KaramAiAssistant {
         if (blocks.length === 0) {
           return "⚠️ تعذر استخراج الصورة المولدة من الخادم.";
         }
-        const providerNote = data.provider ? `✨ **تم التوليد بواسطة:** ${data.provider}\n` : "";
-        return `${providerNote}${blocks.join("\n\n")}`;
+        return blocks.join("\n\n");
       }
 
       if (res.mediaType === "video") {
