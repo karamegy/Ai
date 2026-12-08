@@ -177,26 +177,24 @@ class KaramAiAssistant {
     const clean = String(text || "").trim();
     if (!clean) return null;
 
-    // استثناء الأسئلة البرمجية المتعلقة بالأكواد أو السكربت أو الوركر
     if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|\bapi\b|\bgs\b|\bjs\b|\bhtml\b|github|worker|وركر)/i.test(clean)) {
       return null;
     }
 
-    // استثناء طلبات البحث في يوتيوب أو تشغيل الأغاني
     if (/(?:يوتيوب|اليوتيوب|youtube|أغنية|اغنية|أغاني|اغاني|شغل\s+لي|اسمع|كليب)/i.test(clean)) {
       return null;
     }
 
-    // 1) طلب توليد فيديو بالذكاء الاصطناعي (عربي أو إنجليزي)
+    // الكشف عن طلبات الفيديو (بما فيها "صمم فيديو لاهرامات الجيزة")
     const isAiVideoGen =
-      /(?:اصنع|أنشئ|انشئ|ولد|اعمل|اعملي|صمم|انتج|أنتج|تخيل)\s+(?:لي\s+)?(?:فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)/i.test(clean) ||
+      /(?:اصنع|أنشئ|انشئ|ولد|اعمل|اعملي|صمم|صمملي|انتج|أنتج|تخيل)\s+(?:لي\s+)?(?:فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)/i.test(clean) ||
       /(?:فيديو\s+بالذكاء\s+الاصطناعي|قصة\s+مصورة|ستوري\s+بورد|storyboard)/i.test(clean) ||
       /^(?:create|generate|make|produce)\s+(?:an?\s+)?(?:ai\s+)?(?:video|animation|storyboard)\b/i.test(clean);
 
     if (isAiVideoGen) {
       const topic = clean
         .replace(/^(?:من\s+فضلك|لو\s+سمحت|يا\s+صديقي|صديقي|please)[،!؟.,\s]*/gi, "")
-        .replace(/(?:عايز|عاوز|محتاج|اريد|أريد)?\s*(?:تعمل|تصنع|تنشئ|تولد|اصنع|أنشئ|انشئ|ولد|اعمل|اعملي|صمم|انتج|أنتج)\s+(?:لي\s+)?(?:فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)\s*(?:قصير\s+)?(?:عن\s+|بخصوص\s+|لـ\s*|ل)?/gi, "")
+        .replace(/(?:عايز|عاوز|محتاج|اريد|أريد)?\s*(?:تعمل|تصنع|تنشئ|تولد|اصنع|أنشئ|انشئ|ولد|اعمل|اعملي|صمم|صمملي|انتج|أنتج)\s+(?:لي\s+)?(?:فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)\s*(?:قصير\s+)?(?:عن\s+|بخصوص\s+|لـ\s*|ل)?/gi, "")
         .replace(/^(?:create|generate|make|produce)\s+(?:an?\s+)?(?:ai\s+)?(?:video|animation|storyboard)\s*(?:about|of|for)?\s*/i, "")
         .replace(/(?:بالذكاء\s+الاصطناعي|\bai\b)/gi, "")
         .replace(/\s+/g, " ")
@@ -205,7 +203,6 @@ class KaramAiAssistant {
       return { type: "video", prompt: topic };
     }
 
-    // 2) طلب توليد صورة أو كتابة نص/اسم على صورة (عربي أو إنجليزي)
     const isAiImageGen =
       /(?:ارسم|ارسملي|صمم|صمملي|ولد|أنشئ|انشئ|اعمل|اعملي|تخيل|ابتكر)\s+(?:لي\s+)?(?:صورة|صوره|صور|لوجو|شعار|بوستر|إعلان|اعلان|رسمة|تصميم|غلاف|أيقونة|ايقونة|خلفي[ةه])/i.test(clean) ||
       /^(?:ارسم|ارسملي|تخيل)\s+\S+/i.test(clean) ||
@@ -232,8 +229,19 @@ class KaramAiAssistant {
 
   // ================= رسم النص العربي المتصل (عربي مشبك) أو الإنجليزي بدقة فوق الصورة =================
   async overlayTextOnImage(dataUrl, overlayText) {
-    const cleanText = String(overlayText || "").trim();
+    let cleanText = String(overlayText || "").trim();
     if (!dataUrl || !cleanText) return dataUrl;
+
+    // حماية إضافية: إذا تسرب وصف إنجليزي مع نص عربي داخله، استخرج النص العربي فقط
+    const embeddedArabic = cleanText.match(/['"«]([\u0600-\u06FF\s\d]{2,45})['"»]/);
+    if (embeddedArabic && embeddedArabic[1]) {
+      cleanText = embeddedArabic[1].trim();
+    } else if (/[a-zA-Z]{12,}/.test(cleanText) && /[\u0600-\u06FF]/.test(cleanText)) {
+      const arOnly = cleanText.match(/[\u0600-\u06FF][\u0600-\u06FF\s\d]*/);
+      if (arOnly) cleanText = arOnly[0].trim();
+    }
+
+    if (!cleanText) return dataUrl;
 
     try {
       if (document.fonts && document.fonts.ready) {
@@ -259,9 +267,8 @@ class KaramAiAssistant {
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
 
-        // ضبط حجم الخط تلقائياً حسب طول النص وعرض الصورة
-        const baseRatio = cleanText.length <= 10 ? 0.088 : cleanText.length <= 22 ? 0.065 : 0.048;
-        let fontSize = Math.max(34, Math.round(canvas.width * baseRatio));
+        const baseRatio = cleanText.length <= 10 ? 0.092 : cleanText.length <= 22 ? 0.068 : 0.05;
+        let fontSize = Math.max(36, Math.round(canvas.width * baseRatio));
         const fontFamily = hasArabic
           ? '"Cairo", "Tajawal", "Noto Sans Arabic", "Segoe UI", Tahoma, sans-serif'
           : '"Poppins", "Inter", "Segoe UI", Arial, sans-serif';
@@ -277,25 +284,26 @@ class KaramAiAssistant {
         const x = canvas.width / 2;
         const y = canvas.height * 0.5;
 
-        // ظل ناعم لإبراز الكتابة
         ctx.save();
-        ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
-        ctx.shadowBlur = Math.round(fontSize * 0.28);
+        ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
+        ctx.shadowBlur = Math.round(fontSize * 0.3);
         ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = Math.max(3, Math.round(fontSize * 0.07));
+        ctx.shadowOffsetY = Math.max(4, Math.round(fontSize * 0.08));
 
-        // إطار خارجي داكن متناسق
         ctx.lineJoin = "round";
-        ctx.lineWidth = Math.max(4, Math.round(fontSize * 0.1));
-        ctx.strokeStyle = "rgba(15, 23, 42, 0.92)";
+        ctx.lineWidth = Math.max(5, Math.round(fontSize * 0.11));
+        ctx.strokeStyle = "rgba(10, 15, 30, 0.95)";
         ctx.strokeText(cleanText, x, y);
 
-        // تعبئة النص بلون أبيض ناصع
-        ctx.fillStyle = "#ffffff";
+        const textGrad = ctx.createLinearGradient(0, y - fontSize * 0.6, 0, y + fontSize * 0.6);
+        textGrad.addColorStop(0, "#ffffff");
+        textGrad.addColorStop(0.55, "#fef3c7");
+        textGrad.addColorStop(1, "#f59e0b");
+        ctx.fillStyle = textGrad;
         ctx.fillText(cleanText, x, y);
         ctx.restore();
 
-        resolve(canvas.toDataURL("image/jpeg", 0.93));
+        resolve(canvas.toDataURL("image/jpeg", 0.94));
       };
       img.onerror = () => resolve(dataUrl);
       img.src = dataUrl;
@@ -1797,7 +1805,6 @@ class KaramAiAssistant {
     const fullNarration = validScenes.map((s) => s.narration || "").filter(Boolean).join(" . ");
     const safeTitle = this.escapeHtml(payload.title || "فيديو بالذكاء الاصطناعي");
 
-    // تحميل صور المشاهد مسبقاً
     const loadedImgs = await Promise.all(
       validScenes.map(
         (sc) =>
@@ -1819,8 +1826,10 @@ class KaramAiAssistant {
       return;
     }
 
-    // التحقق من دعم تسجيل الفيديو في المتصفح
-    const canRecord = typeof MediaRecorder !== "undefined" && HTMLCanvasElement.prototype.captureStream;
+    const canRecord =
+      typeof MediaRecorder !== "undefined" &&
+      typeof HTMLCanvasElement.prototype.captureStream === "function";
+
     if (!canRecord) {
       this.renderInteractiveVideoFallback(hostEl, readyScenes, safeTitle, fullNarration);
       return;
@@ -1832,10 +1841,9 @@ class KaramAiAssistant {
     const ctx = canvas.getContext("2d");
 
     const mimeCandidates = [
-      "video/mp4",
-      "video/webm;codecs=vp9",
       "video/webm;codecs=vp8",
-      "video/webm"
+      "video/webm",
+      "video/mp4"
     ];
     const selectedMime = mimeCandidates.find((m) => {
       try {
@@ -1845,11 +1853,12 @@ class KaramAiAssistant {
       }
     }) || "";
 
-    const stream = canvas.captureStream(24);
+    let stream;
     let recorder;
     try {
+      stream = canvas.captureStream(20);
       recorder = selectedMime
-        ? new MediaRecorder(stream, { mimeType: selectedMime, videoBitsPerSecond: 2500000 })
+        ? new MediaRecorder(stream, { mimeType: selectedMime, videoBitsPerSecond: 2000000 })
         : new MediaRecorder(stream);
     } catch (_) {
       this.renderInteractiveVideoFallback(hostEl, readyScenes, safeTitle, fullNarration);
@@ -1857,19 +1866,52 @@ class KaramAiAssistant {
     }
 
     const chunks = [];
+    let finished = false;
+    let timerId = null;
+    let watchdogId = null;
+
+    const cleanupTimers = () => {
+      if (timerId) clearInterval(timerId);
+      if (watchdogId) clearTimeout(watchdogId);
+    };
+
+    const fallbackNow = () => {
+      if (finished) return;
+      finished = true;
+      cleanupTimers();
+      try { if (recorder.state !== "inactive") recorder.stop(); } catch (_) {}
+      this.renderInteractiveVideoFallback(hostEl, readyScenes, safeTitle, fullNarration);
+    };
+
     recorder.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) chunks.push(e.data);
     };
 
-    const sceneDurationMs = 3000; // 3 ثوانٍ لكل مشهد = 9 ثوانٍ للفيديو الكامل
+    recorder.onerror = () => fallbackNow();
+
+    const sceneDurationMs = 2600;
     const totalDurationMs = readyScenes.length * sceneDurationMs;
     const statusLabel = hostEl.querySelector(".vid-status-label");
     const progressBar = hostEl.querySelector(".vid-progress-bar");
 
     recorder.onstop = () => {
+      if (finished) return;
+      finished = true;
+      cleanupTimers();
+
+      if (chunks.length === 0) {
+        this.renderInteractiveVideoFallback(hostEl, readyScenes, safeTitle, fullNarration);
+        return;
+      }
+
       const finalMime = recorder.mimeType || selectedMime || "video/webm";
       const ext = finalMime.includes("mp4") ? "mp4" : "webm";
       const blob = new Blob(chunks, { type: finalMime });
+      if (blob.size < 1000) {
+        this.renderInteractiveVideoFallback(hostEl, readyScenes, safeTitle, fullNarration);
+        return;
+      }
+
       const videoUrl = URL.createObjectURL(blob);
 
       hostEl.innerHTML = `
@@ -1894,20 +1936,7 @@ class KaramAiAssistant {
       this.scrollToBottom();
     };
 
-    recorder.start(200);
-    const startTime = performance.now();
-
-    const drawFrame = (now) => {
-      const elapsed = now - startTime;
-      if (elapsed >= totalDurationMs) {
-        if (recorder.state !== "inactive") recorder.stop();
-        return;
-      }
-
-      const pct = Math.min(99, Math.round((elapsed / totalDurationMs) * 100));
-      if (statusLabel) statusLabel.textContent = `جاري دمج المشاهد وإخراج الفيديو... ${pct}%`;
-      if (progressBar) progressBar.style.width = `${pct}%`;
-
+    const renderSceneFrame = (elapsed) => {
       const sceneIdx = Math.min(readyScenes.length - 1, Math.floor(elapsed / sceneDurationMs));
       const sceneProgress = (elapsed % sceneDurationMs) / sceneDurationMs;
       const sc = readyScenes[sceneIdx];
@@ -1915,7 +1944,6 @@ class KaramAiAssistant {
       ctx.fillStyle = "#090d16";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      // حركة تكبير وتحريك سينمائية (Ken Burns Motion)
       const zoom = 1.0 + sceneProgress * 0.12;
       const panX = (sceneIdx % 2 === 0 ? -1 : 1) * sceneProgress * 18;
       const drawW = canvas.width * zoom;
@@ -1923,24 +1951,21 @@ class KaramAiAssistant {
       const offsetX = (canvas.width - drawW) / 2 + panX;
       const offsetY = (canvas.height - drawH) / 2;
 
-      // تلاشي ناعم عند بداية ونهاية كل مشهد
       let alpha = 1;
       if (sceneProgress < 0.12) alpha = sceneProgress / 0.12;
       else if (sceneProgress > 0.9 && sceneIdx < readyScenes.length - 1) alpha = (1 - sceneProgress) / 0.1;
 
       ctx.save();
-      ctx.globalAlpha = Math.max(0.15, Math.min(1, alpha));
+      ctx.globalAlpha = Math.max(0.2, Math.min(1, alpha));
       ctx.drawImage(sc.img, offsetX, offsetY, drawW, drawH);
       ctx.restore();
 
-      // شريط تدرج سفلي للترجمة النصية
       const grad = ctx.createLinearGradient(0, canvas.height - 130, 0, canvas.height);
       grad.addColorStop(0, "rgba(0,0,0,0)");
       grad.addColorStop(1, "rgba(0,0,0,0.88)");
       ctx.fillStyle = grad;
       ctx.fillRect(0, canvas.height - 130, canvas.width, 130);
 
-      // رسم التعليق النصي بالعربية المتصلة (عربي مشبك) أو الإنجليزية
       const caption = String(sc.narration || "").trim();
       if (caption) {
         const isAr = /[\u0600-\u06FF]/.test(caption);
@@ -1964,39 +1989,110 @@ class KaramAiAssistant {
         ctx.restore();
       }
 
-      requestAnimationFrame(drawFrame);
+      const track = stream.getVideoTracks()[0];
+      if (track && typeof track.requestFrame === "function") {
+        track.requestFrame();
+      }
     };
 
-    requestAnimationFrame(drawFrame);
+    try {
+      renderSceneFrame(0);
+      recorder.start(250);
+    } catch (_) {
+      fallbackNow();
+      return;
+    }
+
+    const startTime = Date.now();
+
+    // مهلة أمان: إذا لم يكتمل التسجيل في الموعد، انتقل فوراً للمشغل التفاعلي
+    watchdogId = setTimeout(() => {
+      if (!finished) fallbackNow();
+    }, totalDurationMs + 2500);
+
+    timerId = setInterval(() => {
+      if (finished) return;
+      const elapsed = Date.now() - startTime;
+
+      if (elapsed >= totalDurationMs) {
+        clearInterval(timerId);
+        if (statusLabel) statusLabel.textContent = "جاري حفظ ملف الفيديو... 100%";
+        if (progressBar) progressBar.style.width = "100%";
+        try {
+          if (recorder.state !== "inactive") recorder.stop();
+        } catch (_) {
+          fallbackNow();
+        }
+        return;
+      }
+
+      const pct = Math.min(99, Math.max(1, Math.round((elapsed / totalDurationMs) * 100)));
+      if (statusLabel) statusLabel.textContent = `جاري دمج المشاهد وإخراج الفيديو... ${pct}%`;
+      if (progressBar) progressBar.style.width = `${pct}%`;
+
+      renderSceneFrame(elapsed);
+    }, 50);
   }
 
   renderInteractiveVideoFallback(hostEl, readyScenes, safeTitle, fullNarration) {
     let idx = 0;
+    let playing = true;
+
     hostEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <strong style="color:#38bdf8;">🎬 ${safeTitle}</strong>
-        <span class="fb-counter" style="font-size:0.8rem;color:#94a3b8;">1 / ${readyScenes.length}</span>
+        <strong style="color:#38bdf8;font-size:0.96rem;">🎬 ${safeTitle}</strong>
+        <span class="fb-counter" style="font-size:0.78rem;color:#94a3b8;background:rgba(56,189,248,0.12);padding:2px 8px;border-radius:99px;">مشهد 1 / ${readyScenes.length}</span>
       </div>
-      <div style="position:relative;border-radius:10px;overflow:hidden;">
-        <img class="fb-img" src="${readyScenes[0].imageDataUrl}" style="width:100%;display:block;transition:transform 3s ease;">
-        <div class="fb-cap" style="position:absolute;bottom:0;inset-inline:0;padding:12px;background:linear-gradient(transparent,rgba(0,0,0,0.88));color:#fff;text-align:center;font-weight:700;">${this.escapeHtml(readyScenes[0].narration)}</div>
+      <div style="position:relative;border-radius:10px;overflow:hidden;background:#000;aspect-ratio:16/9;">
+        <img class="fb-img" src="${readyScenes[0].imageDataUrl}" style="width:100%;height:100%;object-fit:cover;display:block;transform:scale(1.06);transition:transform 3.2s ease-out;">
+        <div class="fb-cap" style="position:absolute;bottom:0;inset-inline:0;padding:14px 12px;background:linear-gradient(transparent,rgba(0,0,0,0.9));color:#fff;text-align:center;font-weight:700;font-size:0.95rem;">${this.escapeHtml(readyScenes[0].narration)}</div>
       </div>
-      <div style="margin-top:8px;">
-        <button type="button" class="msg-mini-btn fb-speak"><i class="fa-solid fa-volume-high"></i> تشغيل الصوت</button>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
+        <button type="button" class="msg-mini-btn fb-toggle"><i class="fa-solid fa-pause"></i> إيقاف مؤقت</button>
+        <button type="button" class="msg-mini-btn fb-next"><i class="fa-solid fa-forward-step"></i> المشهد التالي</button>
+        <button type="button" class="msg-mini-btn fb-speak"><i class="fa-solid fa-volume-high"></i> التعليق الصوتي</button>
       </div>
     `;
+
     const imgEl = hostEl.querySelector(".fb-img");
     const capEl = hostEl.querySelector(".fb-cap");
     const cntEl = hostEl.querySelector(".fb-counter");
+    const toggleBtn = hostEl.querySelector(".fb-toggle");
+
+    const showScene = (newIdx) => {
+      idx = (newIdx + readyScenes.length) % readyScenes.length;
+      if (imgEl) {
+        imgEl.style.transition = "none";
+        imgEl.style.transform = "scale(1.0)";
+        imgEl.src = readyScenes[idx].imageDataUrl;
+        requestAnimationFrame(() => {
+          imgEl.style.transition = "transform 3.2s ease-out";
+          imgEl.style.transform = "scale(1.08)";
+        });
+      }
+      if (capEl) capEl.textContent = readyScenes[idx].narration;
+      if (cntEl) cntEl.textContent = `مشهد ${idx + 1} / ${readyScenes.length}`;
+    };
+
+    toggleBtn?.addEventListener("click", () => {
+      playing = !playing;
+      toggleBtn.innerHTML = playing
+        ? '<i class="fa-solid fa-pause"></i> إيقاف مؤقت'
+        : '<i class="fa-solid fa-play"></i> تشغيل';
+    });
+
+    hostEl.querySelector(".fb-next")?.addEventListener("click", () => showScene(idx + 1));
     hostEl.querySelector(".fb-speak")?.addEventListener("click", () => this.speakArabic(fullNarration, true));
 
-    setInterval(() => {
-      if (!document.body.contains(hostEl)) return;
-      idx = (idx + 1) % readyScenes.length;
-      if (imgEl) imgEl.src = readyScenes[idx].imageDataUrl;
-      if (capEl) capEl.textContent = readyScenes[idx].narration;
-      if (cntEl) cntEl.textContent = `${idx + 1} / ${readyScenes.length}`;
+    const slideTimer = setInterval(() => {
+      if (!document.body.contains(hostEl)) {
+        clearInterval(slideTimer);
+        return;
+      }
+      if (playing) showScene(idx + 1);
     }, 3200);
+
+    this.scrollToBottom();
   }
 
   formatRichText(raw) {
