@@ -3,7 +3,7 @@
  * نواة الربط المباشر لـ Karam AI (متوافق 100% مع ai-engine.js)
  * - يعترض detectDirectMediaRequest و searchGoogleWeb لمنع تحويل الخرائط إلى يوتيوب
  * - يبحث في خرائط جوجل عبر Generative Language API (Google Maps Grounding)
- * - يعرض خريطة تفاعلية مدمجة مباشرة + بطاقات الأماكن والعناوين
+ * - يعرض خريطة تفاعلية متطورة حرة اللمس والتحكم + وضع ملء الشاشة + بطاقات الأماكن
  */
 (function () {
   "use strict";
@@ -124,7 +124,7 @@
     let q = String(text || "").trim();
 
     q = q.replace(
-      /^(?:ابحث|دور|هات|اعرض|وريني|طلع|جيب|فين|أين|اين|عرض|موقع|لوكيشن|مكان|عنوان)\s*(?:لي\s*)?(?:عن|على|علي|في|لـ|ل)?\s*/gi,
+      /^(?:(?:ممكن|لو\s*سمحت|من\s*فضلك|اريد|أريد|عايز|عاوز|محتاج|ابغي|أبغي|ودي)\s*)?(?:ال)?(?:بحث|ابحث|دور|هات|اعرض|وريني|طلع|جيب|فين|أين|اين|عرض|موقع|لوكيشن|مكان|عنوان)\s*(?:لي\s*)?(?:عن|على|علي|في|لـ|ل)?\s*/gi,
       ""
     );
 
@@ -150,9 +150,103 @@
     return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeQuery)}`;
   }
 
-  function buildGoogleMapsEmbedUrl(placeQuery) {
+  function buildGoogleMapsEmbedUrl(placeQuery, mapType = "m") {
     const cleanPlace = extractCleanPlaceQuery(placeQuery);
-    return `https://maps.google.com/maps?q=${encodeURIComponent(cleanPlace)}&hl=ar&t=&z=15&ie=UTF8&iwloc=&output=embed`;
+    const layer = mapType === "h" ? "h" : "m";
+    return `https://maps.google.com/maps?q=${encodeURIComponent(cleanPlace)}&hl=ar&t=${layer}&z=16&ie=UTF8&iwloc=&output=embed`;
+  }
+
+  function openFullscreenMapModal(placeQuery, initialLayer = "m") {
+    if (typeof document === "undefined") return;
+    const existing = document.getElementById("karam-fullscreen-map-modal");
+    if (existing) existing.remove();
+
+    let currentLayer = initialLayer;
+
+    const overlay = document.createElement("div");
+    overlay.id = "karam-fullscreen-map-modal";
+    overlay.setAttribute("dir", "rtl");
+    overlay.style.cssText = [
+      "position:fixed",
+      "inset:0",
+      "width:100vw",
+      "height:100vh",
+      "z-index:999999",
+      "background:#020617",
+      "display:flex",
+      "flex-direction:column",
+      "touch-action:none"
+    ].join(";");
+
+    const header = document.createElement("div");
+    header.style.cssText = [
+      "display:flex",
+      "align-items:center",
+      "justify-content:space-between",
+      "gap:8px",
+      "padding:10px 12px",
+      "background:linear-gradient(135deg,#0f172a,#1e293b)",
+      "border-bottom:1px solid rgba(34,197,94,0.4)",
+      "flex-shrink:0"
+    ].join(";");
+
+    const titleWrap = document.createElement("div");
+    titleWrap.style.cssText = "display:flex;align-items:center;gap:6px;min-width:0;flex:1;";
+    const titleSpan = document.createElement("span");
+    titleSpan.textContent = `🗺️ ${placeQuery}`;
+    titleSpan.style.cssText =
+      "font-size:13px;font-weight:700;color:#4ade80;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+    titleWrap.appendChild(titleSpan);
+
+    const controls = document.createElement("div");
+    controls.style.cssText = "display:flex;align-items:center;gap:6px;flex-shrink:0;";
+
+    const layerBtn = document.createElement("button");
+    layerBtn.type = "button";
+    layerBtn.textContent = currentLayer === "h" ? "🗺️ خريطة" : "🛰️ قمر صناعي";
+    layerBtn.style.cssText =
+      "border:1px solid rgba(148,163,184,0.35);background:#0f172a;color:#f8fafc;padding:5px 9px;border-radius:8px;font-size:11.5px;font-weight:700;cursor:pointer;";
+
+    const gmapsLink = document.createElement("a");
+    gmapsLink.href = buildGoogleMapsUrl(placeQuery);
+    gmapsLink.target = "_blank";
+    gmapsLink.rel = "noopener noreferrer";
+    gmapsLink.textContent = "جوجل ماب ↗";
+    gmapsLink.style.cssText =
+      "background:#16a34a;color:#ffffff;padding:5px 10px;border-radius:8px;text-decoration:none;font-size:11.5px;font-weight:700;";
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.textContent = "✕";
+    closeBtn.setAttribute("aria-label", "إغلاق الخريطة");
+    closeBtn.style.cssText =
+      "border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.16);color:#fca5a5;width:30px;height:30px;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;";
+
+    const fullIframe = document.createElement("iframe");
+    fullIframe.src = buildGoogleMapsEmbedUrl(placeQuery, currentLayer);
+    fullIframe.allow = "geolocation";
+    fullIframe.referrerPolicy = "no-referrer-when-downgrade";
+    fullIframe.style.cssText =
+      "width:100%;flex:1;height:100%;border:0;display:block;background:#0f172a;touch-action:auto;";
+
+    layerBtn.addEventListener("click", () => {
+      currentLayer = currentLayer === "m" ? "h" : "m";
+      layerBtn.textContent = currentLayer === "h" ? "🗺️ خريطة" : "🛰️ قمر صناعي";
+      fullIframe.src = buildGoogleMapsEmbedUrl(placeQuery, currentLayer);
+    });
+
+    closeBtn.addEventListener("click", () => {
+      overlay.remove();
+    });
+
+    controls.appendChild(layerBtn);
+    controls.appendChild(gmapsLink);
+    controls.appendChild(closeBtn);
+    header.appendChild(titleWrap);
+    header.appendChild(controls);
+    overlay.appendChild(header);
+    overlay.appendChild(fullIframe);
+    document.body.appendChild(overlay);
   }
 
   class KaramAiCore {
@@ -389,14 +483,14 @@
       return { status: "error", message: lastError };
     }
 
-    // ================= بناء الخريطة التفاعلية المدمجة + شريط البطاقات =================
+    // ================= بناء الخريطة التفاعلية المتطورة حرة اللمس + شريط البطاقات =================
     buildSearchCardsElement(items, isMapsContext = false, fallbackPlace = "") {
       if (!Array.isArray(items) || items.length === 0 || typeof document === "undefined") return null;
 
       const root = document.createElement("div");
       root.className = "karam-maps-web-container";
       root.setAttribute("dir", "rtl");
-      root.style.cssText = "margin:10px 0 6px;display:flex;flex-direction:column;gap:10px;width:100%;";
+      root.style.cssText = "margin:12px 0 8px;display:flex;flex-direction:column;gap:12px;width:100%;max-width:100%;";
 
       const hasMapCard =
         isMapsContext ||
@@ -410,39 +504,101 @@
         const primaryPlace = extractCleanPlaceQuery(rawPrimary);
 
         if (primaryPlace) {
+          let activeLayer = "m";
+
           const mapFrameBox = document.createElement("div");
           mapFrameBox.className = "karam-embedded-map-box";
-          mapFrameBox.style.cssText =
-            "width:100%;min-height:245px;flex-shrink:0;border-radius:12px;overflow:hidden;border:1px solid rgba(34,197,94,0.55);background:#0f172a;box-shadow:0 4px 14px rgba(0,0,0,0.4);display:flex;flex-direction:column;";
+          mapFrameBox.style.cssText = [
+            "width:100%",
+            "min-height:415px",
+            "flex-shrink:0",
+            "border-radius:16px",
+            "overflow:hidden",
+            "border:1.5px solid rgba(34,197,94,0.6)",
+            "background:linear-gradient(180deg,#0f172a 0%,#020617 100%)",
+            "box-shadow:0 10px 28px rgba(0,0,0,0.5),0 0 0 1px rgba(255,255,255,0.05) inset",
+            "display:flex",
+            "flex-direction:column"
+          ].join(";");
 
+          // الشريط العلوي المتطور للإطار
           const mapTopBar = document.createElement("div");
-          mapTopBar.style.cssText =
-            "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;background:#1e293b;border-bottom:1px solid rgba(34,197,94,0.25);font-size:11.5px;color:#4ade80;font-weight:700;";
+          mapTopBar.style.cssText = [
+            "display:flex",
+            "align-items:center",
+            "justify-content:space-between",
+            "gap:6px",
+            "padding:9px 11px",
+            "background:linear-gradient(90deg,#0f172a,#1e293b)",
+            "border-bottom:1px solid rgba(34,197,94,0.3)",
+            "flex-wrap:wrap"
+          ].join(";");
 
-          const mapLabel = document.createElement("span");
+          const mapLabel = document.createElement("div");
           mapLabel.textContent = `🗺️ ${primaryPlace}`;
-          mapLabel.style.cssText = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+          mapLabel.style.cssText =
+            "font-size:12.5px;color:#4ade80;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;flex:1 1 auto;";
 
+          const actionsRow = document.createElement("div");
+          actionsRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-shrink:0;";
+
+          // زر تبديل خريطة / قمر صناعي
+          const toggleLayerBtn = document.createElement("button");
+          toggleLayerBtn.type = "button";
+          toggleLayerBtn.textContent = "🛰️ قمر صناعي";
+          toggleLayerBtn.style.cssText =
+            "border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.9);color:#e2e8f0;padding:4px 8px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;";
+
+          // زر تكبير الخريطة ملء الشاشة
+          const fullscreenBtn = document.createElement("button");
+          fullscreenBtn.type = "button";
+          fullscreenBtn.textContent = "⛶ ملء الشاشة";
+          fullscreenBtn.style.cssText =
+            "border:1px solid rgba(56,189,248,0.45);background:rgba(14,165,233,0.16);color:#7dd3fc;padding:4px 8px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;";
+
+          // زر الانتقال المباشر لتطبيق خرائط جوجل
           const openExtBtn = document.createElement("a");
           openExtBtn.href = buildGoogleMapsUrl(primaryPlace);
           openExtBtn.target = "_blank";
           openExtBtn.rel = "noopener noreferrer";
-          openExtBtn.textContent = "فتح الخريطة ↗";
+          openExtBtn.textContent = "جوجل ماب ↗";
           openExtBtn.style.cssText =
-            "flex-shrink:0;color:#ffffff;background:#16a34a;padding:3px 9px;border-radius:6px;text-decoration:none;font-size:11px;";
+            "color:#ffffff;background:linear-gradient(135deg,#16a34a,#15803d);padding:4px 9px;border-radius:8px;text-decoration:none;font-size:11px;font-weight:700;box-shadow:0 2px 6px rgba(22,163,74,0.35);";
+
+          actionsRow.appendChild(toggleLayerBtn);
+          actionsRow.appendChild(fullscreenBtn);
+          actionsRow.appendChild(openExtBtn);
 
           mapTopBar.appendChild(mapLabel);
-          mapTopBar.appendChild(openExtBtn);
+          mapTopBar.appendChild(actionsRow);
           mapFrameBox.appendChild(mapTopBar);
 
-          const iframe = document.createElement("iframe");
-          iframe.src = buildGoogleMapsEmbedUrl(primaryPlace);
-          iframe.loading = "eager";
-          iframe.allow = "geolocation";
-          iframe.referrerPolicy = "no-referrer-when-downgrade";
-          iframe.style.cssText = "width:100%;height:220px;min-height:220px;border:0;display:block;background:#0f172a;";
+          // حاوية الخريطة بأبعاد كبيرة (370px) لمنع ظهور مؤشرات الاتجاهات وضمان اللمس والتدوير الحر
+          const iframeWrap = document.createElement("div");
+          iframeWrap.style.cssText =
+            "position:relative;width:100%;height:370px;min-height:370px;overflow:hidden;touch-action:auto;background:#0f172a;";
 
-          mapFrameBox.appendChild(iframe);
+          const iframe = document.createElement("iframe");
+          iframe.src = buildGoogleMapsEmbedUrl(primaryPlace, activeLayer);
+          iframe.loading = "eager";
+          iframe.allow = "geolocation; accelerometer; gyroscope; fullscreen";
+          iframe.setAttribute("allowfullscreen", "true");
+          iframe.referrerPolicy = "no-referrer-when-downgrade";
+          iframe.style.cssText =
+            "width:100%;height:100%;min-height:370px;border:0;display:block;touch-action:auto;pointer-events:auto;background:#0f172a;";
+
+          toggleLayerBtn.addEventListener("click", () => {
+            activeLayer = activeLayer === "m" ? "h" : "m";
+            toggleLayerBtn.textContent = activeLayer === "h" ? "🗺️ خريطة" : "🛰️ قمر صناعي";
+            iframe.src = buildGoogleMapsEmbedUrl(primaryPlace, activeLayer);
+          });
+
+          fullscreenBtn.addEventListener("click", () => {
+            openFullscreenMapModal(primaryPlace, activeLayer);
+          });
+
+          iframeWrap.appendChild(iframe);
+          mapFrameBox.appendChild(iframeWrap);
           root.appendChild(mapFrameBox);
         }
       }
@@ -903,6 +1059,7 @@
 
             if (lastModelBody) {
               if (core._lastTurnWasMaps) {
+                lastModelBody.style.width = "100%";
                 lastModelBody.querySelectorAll(".chat-video-box, a[href*='youtube.com'], a[href*='youtu.be']").forEach((el) => {
                   const cardContainer = el.closest("[class*='card'], [class*='strip'], .chat-video-box") || el;
                   cardContainer.remove();
