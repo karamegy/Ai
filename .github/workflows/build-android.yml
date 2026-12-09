@@ -439,9 +439,7 @@ jobs:
                 "script.googleusercontent.com",
                 "*.firebaseapp.com",
                 "*.googleapis.com",
-                "accounts.google.com",
-                "maps.google.com",
-                "www.google.com"
+                "accounts.google.com"
               ]
             },
             "plugins": {
@@ -544,7 +542,7 @@ jobs:
           }
           EOF
 
-          # كتابة MainActivity.java مع محرك النطق الصوتي المدمج، والتعرف الصوتي، وأذونات الكاميرا الحية
+          # كتابة MainActivity.java مع محرك النطق الصوتي المدمج، والتعرف الصوتي، وأذونات الكاميرا الحية، ومعالجة روابط الخرائط و intent://
           rm -rf android/app/src/main/java/io/github/karamegy/Karam
           JAVA_DIR="android/app/src/main/java/io/github/karamegy/ai"
           mkdir -p "$JAVA_DIR"
@@ -552,11 +550,13 @@ jobs:
           package io.github.karamegy.ai;
 
           import android.Manifest;
+          import android.content.ActivityNotFoundException;
           import android.content.Context;
           import android.content.Intent;
           import android.content.pm.PackageManager;
           import android.media.AudioAttributes;
           import android.media.AudioManager;
+          import android.net.Uri;
           import android.os.Bundle;
           import android.speech.RecognitionListener;
           import android.speech.RecognizerIntent;
@@ -564,11 +564,14 @@ jobs:
           import android.speech.tts.TextToSpeech;
           import android.speech.tts.UtteranceProgressListener;
           import android.webkit.PermissionRequest;
+          import android.webkit.WebResourceRequest;
           import android.webkit.WebSettings;
+          import android.webkit.WebView;
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
           import com.getcapacitor.BridgeActivity;
           import com.getcapacitor.BridgeWebChromeClient;
+          import com.getcapacitor.BridgeWebViewClient;
           import com.getcapacitor.JSObject;
           import com.getcapacitor.PermissionState;
           import com.getcapacitor.Plugin;
@@ -577,12 +580,71 @@ jobs:
           import com.getcapacitor.annotation.CapacitorPlugin;
           import com.getcapacitor.annotation.Permission;
           import com.getcapacitor.annotation.PermissionCallback;
+          import java.net.URISyntaxException;
           import java.util.ArrayList;
           import java.util.List;
           import java.util.Locale;
 
           public class MainActivity extends BridgeActivity {
               private PermissionRequest pendingWebPermissionRequest = null;
+
+              private boolean handleExternalOrIntentUri(Uri uri) {
+                  if (uri == null) return false;
+                  String url = uri.toString();
+                  String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+
+                  // 1) معالجة روابط intent:// القادمة من خرائط جوجل أو المواقع الخارجية
+                  if ("intent".equals(scheme)) {
+                      try {
+                          Intent intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+                          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                          try {
+                              startActivity(intent);
+                          } catch (ActivityNotFoundException notFound) {
+                              String fallbackUrl = intent.getStringExtra("browser_fallback_url");
+                              if (fallbackUrl != null && !fallbackUrl.isEmpty()) {
+                                  Intent fallbackIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl));
+                                  fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                  startActivity(fallbackIntent);
+                              } else if (intent.getData() != null) {
+                                  Intent dataIntent = new Intent(Intent.ACTION_VIEW, intent.getData());
+                                  dataIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                  startActivity(dataIntent);
+                              }
+                          }
+                      } catch (URISyntaxException | ActivityNotFoundException ignored) {}
+                      return true;
+                  }
+
+                  // 2) فتح روابط خرائط جوجل الخارجية في تطبيق الخرائط (مع ترك الـ iframe المدمج يعمل داخل الصفحة)
+                  if (("http".equals(scheme) || "https".equals(scheme)) && !url.contains("output=embed")) {
+                      String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+                      String path = uri.getPath() != null ? uri.getPath().toLowerCase(Locale.ROOT) : "";
+                      if (host.equals("maps.app.goo.gl") ||
+                          host.equals("maps.google.com") ||
+                          ((host.equals("www.google.com") || host.equals("google.com")) && path.startsWith("/maps"))) {
+                          try {
+                              Intent mapIntent = new Intent(Intent.ACTION_VIEW, uri);
+                              mapIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                              startActivity(mapIntent);
+                              return true;
+                          } catch (ActivityNotFoundException ignored) {}
+                      }
+                  }
+
+                  // 3) معالجة أي بروتوكول خارجي آخر مثل geo: أو tel: أو mailto: أو whatsapp:
+                  if (!"http".equals(scheme) && !"https".equals(scheme) && !"file".equals(scheme)
+                          && !"about".equals(scheme) && !"data".equals(scheme) && !"blob".equals(scheme)) {
+                      try {
+                          Intent extIntent = new Intent(Intent.ACTION_VIEW, uri);
+                          extIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                          startActivity(extIntent);
+                      } catch (ActivityNotFoundException ignored) {}
+                      return true;
+                  }
+
+                  return false;
+              }
 
               @Override
               public void onCreate(Bundle savedInstanceState) {
@@ -593,6 +655,25 @@ jobs:
                   if (this.bridge != null && this.bridge.getWebView() != null) {
                       WebSettings settings = this.bridge.getWebView().getSettings();
                       settings.setMediaPlaybackRequiresUserGesture(false);
+
+                      this.bridge.getWebView().setWebViewClient(new BridgeWebViewClient(this.bridge) {
+                          @Override
+                          public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                              if (request != null && handleExternalOrIntentUri(request.getUrl())) {
+                                  return true;
+                              }
+                              return super.shouldOverrideUrlLoading(view, request);
+                          }
+
+                          @Override
+                          @SuppressWarnings("deprecation")
+                          public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                              if (url != null && handleExternalOrIntentUri(Uri.parse(url))) {
+                                  return true;
+                              }
+                              return super.shouldOverrideUrlLoading(view, url);
+                          }
+                      });
 
                       this.bridge.getWebView().setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
                           @Override
@@ -992,7 +1073,7 @@ jobs:
           # حماية NativeTTSPlugin و NativeSTTPlugin من الحذف في نسخة Release
           echo "-keep class io.github.karamegy.ai.** { *; }" >> android/app/proguard-rules.pro
 
-          # إضافة الصلاحيات وتصاريح محرك الصوت والتعرف الصوتي في AndroidManifest.xml
+          # إضافة الصلاحيات وتصاريح محرك الصوت والتعرف الصوتي والخرائط في AndroidManifest.xml
           node -e '
             const fs = require("fs");
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
@@ -1022,7 +1103,7 @@ jobs:
             }
 
             if (!xml.includes("com.google.android.tts")) {
-              const serviceQueries = `    <queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n        <intent>\n            <action android:name="android.speech.RecognitionService" />\n        </intent>\n        <package android:name="com.google.android.tts" />\n    </queries>\n\n`;
+              const serviceQueries = `    <queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n        <intent>\n            <action android:name="android.speech.RecognitionService" />\n        </intent>\n        <package android:name="com.google.android.tts" />\n        <package android:name="com.google.android.apps.maps" />\n    </queries>\n\n`;
               xml = xml.replace("<application", `${serviceQueries}    <application`);
             }
 
