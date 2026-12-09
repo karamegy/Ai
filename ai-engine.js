@@ -1,7 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (متناغم 100% مع ai-core.js و Google Apps Script و Android Capacitor)
- * يدعم الصور + الكتابة العربية المتصلة والإنجليزية + الفيديو الحقيقي + الكاميرا + Karam Live + Google Workspace + YouTube المستقل + البحث الحي + Cloudflare Media Worker
+ * محرك Karam AI الكامل (يدعم الصور + الكتابة العربية المتصلة والإنجليزية + الفيديو الحقيقي + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي + Cloudflare Media Worker)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -182,7 +181,7 @@ class KaramAiAssistant {
       return null;
     }
 
-    if (/(?:^|[\s،؟!.:"'()\-])(?:ب|ل|و|ف|ك)?(?:ال)?(?:يوتيوب|يتيوب|تيوب|youtube|youtu\.be|أغنية|اغنية|أغاني|اغاني|شغل\s+لي|اسمع|كليب)(?=$|[\s،؟!.:"'()\-])/i.test(clean)) {
+    if (/(?:يوتيوب|اليوتيوب|youtube|أغنية|اغنية|أغاني|اغاني|شغل\s+لي|اسمع|كليب)/i.test(clean)) {
       return null;
     }
 
@@ -390,22 +389,21 @@ class KaramAiAssistant {
       return null;
     }
 
-    const isVideoReq = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|(?:ب|ل|و|ف|ك)?(?:ال)?(?:يوتيوب|يتيوب|تيوب|youtube|youtu\.be)|شغل\s+لي|اسمع)(?=$|[\s،؟!.:"'()\-])/i.test(clean);
+    const isVideoReq = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|اليوتيوب|youtube|شغل\s+لي|اسمع)(?=$|[\s،؟!.:"'()\-])/i.test(clean);
     if (!isVideoReq) return null;
 
     let topic = clean
       .replace(/site:(?:www\.|m\.)?youtube\.com/gi, "")
       .replace(/(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/\S*/gi, "")
       .replace(/(?:مرحبا|أهلا|اهلا|السلام\s+عليكم|صديقي|يا\s+صديقي|يا\s+صاحبي|كيف\s+حالك|عامل\s+ايه|ازيك|من\s+فضلك|لو\s+سمحت)[،!؟.\s]*/gi, " ")
-      .replace(/(?:أنا\s+|انا\s+)?(?:عايز|عاوز|محتاج|هات|هاتلي|شغل|شغل\s+لي|ابحث|بحث|دور|جيب|جيبلي)\s*(?:لي\s*)?(?:عن|على|علي|في)?\s*/gi, " ")
-      .replace(/(?:على\s+|في\s+|من\s+)?(?:ب|ل|و|ف|ك)?(?:ال)?(?:يوتيوب|يتيوب|تيوب|youtube)\s*/gi, " ")
-      .replace(/^(?:عن|على|علي|في)\s+/gi, " ")
+      .replace(/(?:أنا\s+|انا\s+)?(?:عايز|عاوز|محتاج|هات|هاتلي|شغل|شغل\s+لي|ابحث\s+عن|دور\s+على|جيب|جيبلي)\s*/gi, " ")
+      .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|youtube)\s*/gi, " ")
       .replace(/\b(?:يكون|عايزه|عاوزه)\b/gi, " ")
       .replace(/\s+/g, " ")
       .trim();
 
     if (!topic) {
-      topic = "أجمل الأغاني العربية الطربية";
+      topic = clean;
     }
 
     return { type: "video", query: topic };
@@ -416,7 +414,7 @@ class KaramAiAssistant {
     const clean = String(text || "").trim();
     if (!clean) return false;
 
-    const mediaBoundaryRegex = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|(?:ب|ل|و|ف|ك)?(?:ال)?(?:يوتيوب|يتيوب|تيوب|youtube|youtu\.be)|صورة|صور|صوره)(?=$|[\s،؟!.:"'()\-])/i;
+    const mediaBoundaryRegex = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|youtube|صورة|صور|صوره)(?=$|[\s،؟!.:"'()\-])/i;
     if (mediaBoundaryRegex.test(clean)) {
       return false;
     }
@@ -501,10 +499,10 @@ class KaramAiAssistant {
       }
     }
 
-    if (type === "video" || type === "youtube") {
+    if (type === "video") {
       let pureVideoQuery = cleanQuery
         .replace(/site:(?:www\.|m\.)?youtube\.com/gi, "")
-        .replace(/(?:على\s+|في\s+|من\s+)?(?:ب|ل|و|ف|ك)?(?:ال)?(?:يوتيوب|يتيوب|تيوب|youtube)\s*/gi, " ")
+        .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|youtube)/gi, "")
         .replace(/\s+/g, " ")
         .trim();
 
@@ -597,7 +595,7 @@ class KaramAiAssistant {
     }
   }
 
-  // ================= ربط أدوات Google Workspace الشخصي + بحث جوجل ويوتيوب المستقل + توليد الوسائط =================
+  // ================= ربط أدوات Google Workspace الشخصي + بحث جوجل ويوتيوب + توليد الوسائط =================
   getWorkspaceSystemPrompt() {
     const now = new Date();
     const tzOffset = this.getLocalTimezoneOffset();
@@ -611,7 +609,7 @@ class KaramAiAssistant {
       "ممنوع منعاً باتاً كتابة أي رابط يوتيوب أو وسم [video](...) أو ![...](...) من ذاكرتك؛ لأن النظام هو الذي يجلب الفيديو أو الصورة الحقيقية ويعرضها. اكتب سطراً ترحيبياً قصيراً فقط وضع الوسم في النهاية.",
       '1) للبحث النصي في الإنترنت: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث","type":"web"}}]]',
       '2) لعرض صور حقيقية موجودة على الإنترنت (اكتب query بالإنجليزية دائماً لأدق النتائج): [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"english keywords","type":"image"}}]]',
-      '3) لعرض فيديوهات أو أغاني من يوتيوب: [[WORKSPACE_ACTION:{"tool":"youtubeSearch","params":{"query":"اسم الفيديو أو الأغنية"}}]]',
+      '3) لعرض فيديوهات أو أغاني من يوتيوب: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"اسم الفيديو أو الأغنية","type":"video"}}]]',
       '4) لتوليد أو رسم أو تصميم صورة جديدة أو كتابة نص/اسم على صورة: [[WORKSPACE_ACTION:{"tool":"generateAiImage","params":{"prompt":"وصف الصورة والنص المطلوب كتابته"}}]]',
       '5) لإنشاء فيديو متحرك بالذكاء الاصطناعي (اكتب title بالعربية القصيرة و prompt بالإنجليزية لوصف المشهد): [[WORKSPACE_ACTION:{"tool":"generateAiVideo","params":{"title":"عنوان عربي قصير","prompt":"Detailed English visual scene description"}}]]'
     ];
@@ -852,9 +850,6 @@ class KaramAiAssistant {
       google_search: "googleSearch",
       web_search: "googleSearch",
       search_google: "googleSearch",
-      youtube: "youtubeSearch",
-      youtube_search: "youtubeSearch",
-      youtubeSearch: "youtubeSearch",
       generate_ai_image: "generateAiImage",
       generate_image: "generateAiImage",
       generate_ai_video: "generateAiVideo",
@@ -1006,11 +1001,6 @@ class KaramAiAssistant {
           title: params.title || ""
         });
         if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(cleanText)) {
-          cleanText = "";
-        }
-      } else if (toolName === "youtubeSearch") {
-        res = await this.searchGoogleWeb(params.query || params.q || "", "video");
-        if (/(?:أعتذر|لا أستطيع|لا يمكنني|عدم توفر اتصال|مساعد ذكي نصي)/i.test(cleanText)) {
           cleanText = "";
         }
       } else if (toolName === "googleSearch") {
