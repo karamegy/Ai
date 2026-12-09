@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (يدعم الصور + الكتابة العربية المتصلة والإنجليزية + الفيديو الحقيقي + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي + Cloudflare Media Worker + Google API Key)
+ * محرك Karam AI الكامل (يدعم الصور + الكتابة العربية المتصلة والإنجليزية + الفيديو الحقيقي + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي + Cloudflare Media Worker)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -11,9 +11,6 @@ const LEGACY_GAS_URLS = [
 
 // رابط Cloudflare Worker لتوليد الصور والفيديوهات
 const MEDIA_WORKER_URL = "https://karam-media.eelkady188.workers.dev/";
-
-// مفتاح Google API المرتبط بأسرار GitHub Actions أثناء البناء
-const BUILTIN_GOOGLE_API_KEY = "__GOOGLE_API_KEY__";
 
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const FLASH_MODEL = "gemini-3-flash-preview";
@@ -39,34 +36,10 @@ function resolveValidModel(candidateModel, isOwner = false) {
   return DEFAULT_MODEL;
 }
 
-function resolveValidGoogleApiKey(candidateKey = "") {
-  const metaKey =
-    typeof document !== "undefined"
-      ? document.querySelector('meta[name="google-api-key"]')?.getAttribute("content") || ""
-      : "";
-  const candidates = [
-    candidateKey,
-    window.GOOGLE_API_KEY,
-    window.KARAM_ENV?.GOOGLE_API_KEY,
-    window.KARAM_CONFIG?.GOOGLE_API_KEY,
-    window.KARAM_CONFIG?.googleApiKey,
-    metaKey,
-    BUILTIN_GOOGLE_API_KEY
-  ];
-  for (const item of candidates) {
-    const clean = String(item || "").trim();
-    if (clean && !clean.includes("GOOGLE_API_KEY") && !clean.includes("{{")) {
-      return clean;
-    }
-  }
-  return "";
-}
-
 class KaramAiAssistant {
   constructor() {
     this.keys = {
       gasUrl: "karam_ai_gas_endpoint",
-      googleApiKey: "karam_ai_google_api_key",
       model: "karam_ai_selected_model",
       systemPrompt: "karam_ai_system_prompt",
       voiceEnabled: "karam_ai_voice_enabled",
@@ -77,7 +50,6 @@ class KaramAiAssistant {
 
     this.userEmail = window.KaramFirebase?.getUserEmail?.() || "";
     this.mediaWorkerUrl = MEDIA_WORKER_URL;
-    this.googleApiKey = resolveValidGoogleApiKey(localStorage.getItem(this.keys.googleApiKey) || "");
 
     const savedUrl = (localStorage.getItem(this.keys.gasUrl) || "").trim();
     this.gasUrl = resolveValidGasUrl(savedUrl);
@@ -489,93 +461,6 @@ class KaramAiAssistant {
     return clean.trim();
   }
 
-  // ================= البحث الحي عبر Google API Key (Google Search Grounding) =================
-  async searchWithGoogleApiKey(cleanQuery) {
-    const apiKey = resolveValidGoogleApiKey(this.googleApiKey);
-    if (!apiKey) {
-      return { status: "error", message: "مفتاح GOOGLE_API_KEY غير متوفر." };
-    }
-
-    const candidateModels = [FLASH_MODEL, "gemini-2.5-flash"];
-    let lastError = "تعذر البحث عبر Google API.";
-
-    for (const modelName of candidateModels) {
-      try {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const res = await fetch(endpoint, {
-          method: "POST",
-          cache: "no-store",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: "user",
-                parts: [
-                  {
-                    text: `ابحث في الإنترنت الآن وقدم أحدث النتائج والحقائق والأرقام بدقة ووضوح حول: ${cleanQuery}`
-                  }
-                ]
-              }
-            ],
-            tools: [{ google_search: {} }]
-          })
-        });
-
-        const data = await res.json();
-        if (!res.ok || data.error) {
-          lastError = data.error?.message || `خطأ في Google API (${res.status})`;
-          continue;
-        }
-
-        const candidate = data?.candidates?.[0] || {};
-        const summaryText = (candidate?.content?.parts || [])
-          .map((p) => p.text || "")
-          .join("")
-          .trim();
-
-        const chunks = candidate?.groundingMetadata?.groundingChunks || [];
-        const items = [];
-        const seenUris = new Set();
-
-        for (const ch of chunks) {
-          const uri = ch?.web?.uri || "";
-          const title = ch?.web?.title || "مصدر بحث جوجل";
-          if (uri && !seenUris.has(uri)) {
-            seenUris.add(uri);
-            items.push({
-              title,
-              link: uri,
-              snippet: ""
-            });
-          }
-          if (items.length >= 5) break;
-        }
-
-        if (summaryText) {
-          if (items.length > 0) {
-            items[0].snippet = summaryText;
-          } else {
-            items.push({
-              title: `نتيجة بحث جوجل الحية: ${cleanQuery}`,
-              link: `https://www.google.com/search?q=${encodeURIComponent(cleanQuery)}`,
-              snippet: summaryText
-            });
-          }
-        }
-
-        return {
-          searchQuery: cleanQuery,
-          mediaType: "web",
-          items
-        };
-      } catch (err) {
-        lastError = err?.message || lastError;
-      }
-    }
-
-    return { status: "error", message: lastError };
-  }
-
   async searchGoogleWeb(query, type = "web") {
     const cleanQuery = String(query || "").trim();
     if (!cleanQuery) {
@@ -668,8 +553,6 @@ class KaramAiAssistant {
       }
     }
 
-    // البحث النصي الحي: يجرب Google Apps Script أولاً وبجواره Google API Key (Google Search Grounding)
-    let gasErrorMessage = "";
     try {
       const searchUrl = `${this.gasUrl}?q=${encodeURIComponent(cleanQuery)}`;
       const res = await fetch(searchUrl, {
@@ -683,52 +566,33 @@ class KaramAiAssistant {
       try {
         data = JSON.parse(rawText);
       } catch (_) {
-        gasErrorMessage = "تعذر قراءة نتائج البحث من الخادم.";
+        return {
+          status: "error",
+          message: "تعذر قراءة نتائج البحث من الخادم."
+        };
       }
 
-      if (!gasErrorMessage) {
-        if (!res.ok || data.error) {
-          gasErrorMessage =
+      if (!res.ok || data.error) {
+        return {
+          status: "error",
+          message:
             typeof data.error === "string"
               ? data.error
-              : data.error?.message || "حدث خطأ أثناء البحث في جوجل.";
-        } else {
-          const gasItems = Array.isArray(data.items) ? data.items : [];
-          if (gasItems.length > 0) {
-            return {
-              searchQuery: cleanQuery,
-              mediaType: type,
-              items: gasItems
-            };
-          }
-        }
+              : data.error?.message || "حدث خطأ أثناء البحث في جوجل."
+        };
       }
+
+      return {
+        searchQuery: cleanQuery,
+        mediaType: type,
+        items: Array.isArray(data.items) ? data.items : []
+      };
     } catch (err) {
-      gasErrorMessage = err?.message || "تعذر الاتصال بخدمة البحث.";
-    }
-
-    if (resolveValidGoogleApiKey(this.googleApiKey)) {
-      const apiSearchRes = await this.searchWithGoogleApiKey(cleanQuery);
-      if (Array.isArray(apiSearchRes.items) && apiSearchRes.items.length > 0) {
-        return apiSearchRes;
-      }
-      if (apiSearchRes.status === "error" && !gasErrorMessage) {
-        gasErrorMessage = apiSearchRes.message;
-      }
-    }
-
-    if (gasErrorMessage) {
       return {
         status: "error",
-        message: gasErrorMessage
+        message: err?.message || "تعذر الاتصال بخدمة البحث."
       };
     }
-
-    return {
-      searchQuery: cleanQuery,
-      mediaType: type,
-      items: []
-    };
   }
 
   // ================= ربط أدوات Google Workspace الشخصي + بحث جوجل ويوتيوب + توليد الوسائط =================
@@ -1194,72 +1058,6 @@ class KaramAiAssistant {
     return cleanText.trim();
   }
 
-  // ================= استدعاء النموذج عبر Google API Key المباشر مع البحث الحي =================
-  async requestDirectGeminiApi(primaryModel, systemInstruction, apiContents, signal) {
-    const apiKey = resolveValidGoogleApiKey(this.googleApiKey);
-    if (!apiKey) {
-      throw new Error("مفتاح GOOGLE_API_KEY غير مضبوط.");
-    }
-
-    const modelsToTry = Array.from(
-      new Set([primaryModel, FLASH_MODEL, "gemini-2.5-flash"].filter(Boolean))
-    );
-
-    let lastError = null;
-
-    for (const modelName of modelsToTry) {
-      for (const useSearchTool of [true, false]) {
-        try {
-          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-          const bodyPayload = {
-            contents: apiContents
-          };
-          if (systemInstruction) {
-            bodyPayload.systemInstruction = {
-              parts: [{ text: systemInstruction }]
-            };
-          }
-          if (useSearchTool) {
-            bodyPayload.tools = [{ google_search: {} }];
-          }
-
-          const response = await fetch(endpoint, {
-            method: "POST",
-            cache: "no-store",
-            signal,
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(bodyPayload)
-          });
-
-          const rawText = await response.text();
-          let data;
-          try {
-            data = JSON.parse(rawText);
-          } catch (_) {
-            lastError = new Error("استجابة غير صالحة من Google API.");
-            continue;
-          }
-
-          if (!response.ok || data.error) {
-            const errMsg =
-              typeof data.error === "string"
-                ? data.error
-                : data.error?.message || `خطأ في Google API (${response.status})`;
-            lastError = new Error(errMsg);
-            continue;
-          }
-
-          return data;
-        } catch (err) {
-          if (err?.name === "AbortError") throw err;
-          lastError = err;
-        }
-      }
-    }
-
-    throw lastError || new Error("تعذر الاتصال بـ Google API.");
-  }
-
   // ================= استدعاء النموذج مع تبديل تلقائي عند الضغط =================
   async requestModelWithFallback(primaryModel, systemInstruction, apiContents, signal) {
     const modelsToTry =
@@ -1269,52 +1067,42 @@ class KaramAiAssistant {
 
     for (let i = 0; i < modelsToTry.length; i++) {
       const modelName = modelsToTry[i];
+      const response = await fetch(this.gasUrl, {
+        method: "POST",
+        redirect: "follow",
+        cache: "no-store",
+        signal,
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          model: modelName,
+          systemInstruction,
+          contents: apiContents
+        })
+      });
+
+      const rawResponseText = await response.text();
+      let data;
       try {
-        const response = await fetch(this.gasUrl, {
-          method: "POST",
-          redirect: "follow",
-          cache: "no-store",
-          signal,
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({
-            model: modelName,
-            systemInstruction,
-            contents: apiContents
-          })
-        });
-
-        const rawResponseText = await response.text();
-        let data;
-        try {
-          data = JSON.parse(rawResponseText);
-        } catch (_) {
-          throw new Error("استجابة غير صالحة من الخادم، تأكد من صلاحيات النشر.");
-        }
-
-        if (!response.ok || data.error) {
-          const errMsg =
-            typeof data.error === "string"
-              ? data.error
-              : data.error?.message || `خطأ في الخادم (${response.status})`;
-          lastError = new Error(errMsg);
-
-          const isOverloaded = /high demand|overloaded|unavailable|503|429|resource_exhausted/i.test(errMsg);
-          if (isOverloaded && i < modelsToTry.length - 1) {
-            continue;
-          }
-          throw lastError;
-        }
-
-        return data;
-      } catch (err) {
-        if (err?.name === "AbortError") throw err;
-        lastError = err;
+        data = JSON.parse(rawResponseText);
+      } catch (_) {
+        throw new Error("استجابة غير صالحة من الخادم، تأكد من صلاحيات النشر.");
       }
-    }
 
-    // في حال تعذر Google Apps Script أو تجاوز الحصة، الانتقال تلقائياً إلى GOOGLE_API_KEY مع البحث الحي
-    if (resolveValidGoogleApiKey(this.googleApiKey)) {
-      return await this.requestDirectGeminiApi(primaryModel, systemInstruction, apiContents, signal);
+      if (!response.ok || data.error) {
+        const errMsg =
+          typeof data.error === "string"
+            ? data.error
+            : data.error?.message || `خطأ في الخادم (${response.status})`;
+        lastError = new Error(errMsg);
+
+        const isOverloaded = /high demand|overloaded|unavailable|503|429|resource_exhausted/i.test(errMsg);
+        if (isOverloaded && i < modelsToTry.length - 1) {
+          continue;
+        }
+        throw lastError;
+      }
+
+      return data;
     }
 
     throw lastError || new Error("تعذر الاتصال بالنموذج.");
@@ -1488,10 +1276,8 @@ class KaramAiAssistant {
 
     if (!text && !this.pendingAttachment && !liveFrameAttachment) return;
 
-    const hasGas = Boolean(this.gasUrl && this.gasUrl.includes("/exec"));
-    const hasGoogleApi = Boolean(resolveValidGoogleApiKey(this.googleApiKey));
-    if (!hasGas && !hasGoogleApi) {
-      this.renderErrorBubble("يرجى ضبط رابط Google Apps Script أو مفتاح Google API أولاً.");
+    if (!this.gasUrl || !this.gasUrl.includes("/exec")) {
+      this.renderErrorBubble("يرجى ضبط رابط Google Apps Script الصحيح أولاً.");
       return;
     }
 
@@ -1658,7 +1444,7 @@ class KaramAiAssistant {
 
       typingNode = this.renderTypingIndicator();
 
-      // 4) البحث الحي التلقائي في جوجل (Google Apps Script + GOOGLE_API_KEY)
+      // 4) البحث الحي التلقائي في جوجل
       let liveSearchContext = "";
       let liveSearchSourcesBlock = "";
 
@@ -2990,13 +2776,6 @@ class KaramAiAssistant {
       if (this.gasUrl !== DEFAULT_GAS_URL || candidate === DEFAULT_GAS_URL) {
         this.gasUrl = candidate;
         localStorage.setItem(this.keys.gasUrl, this.gasUrl);
-      }
-    }
-    if (typeof s.googleApiKey === "string") {
-      const resolvedKey = resolveValidGoogleApiKey(s.googleApiKey);
-      if (resolvedKey) {
-        this.googleApiKey = resolvedKey;
-        localStorage.setItem(this.keys.googleApiKey, this.googleApiKey);
       }
     }
     if (s.model) {
