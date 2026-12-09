@@ -2,9 +2,8 @@
  * ai-core.js
  * نواة الربط المباشر لـ Karam AI (متوافق 100% مع ai-engine.js و Google Apps Script و Android Capacitor)
  * 1) الأساس أولاً: المحادثة المباشرة مع Gemini عبر GAS doPost دون تدخل قسري من البحث أو الخرائط
- * 2) يوتيوب: مسار مستقل تماماً عبر GAS doGet (type=video) لجميع صيغ "يوتيوب / يتيوب / أغنية / فيديو"
- * 3) بحث جوجل للويب: يعمل عبر GAS doGet (karamGoogleSearch) عند الطلب الصريح أو الروابط أو الأسعار/الأخبار اللحظية فقط
- * 4) خرائط جوجل: معزولة بالطلب الصريح ("خرائط" أو "جوجل ماب") مع خريطة لمس حرة 360°
+ * 2) بحث جوجل للويب: يعمل عبر GAS doGet (karamGoogleSearch) عند الطلب الصريح أو الروابط أو الأسعار/الأخبار اللحظية فقط
+ * 3) خرائط جوجل: معزولة بالطلب الصريح ("خرائط" أو "جوجل ماب") مع خريطة لمس حرة 360°
  */
 (function () {
   "use strict";
@@ -109,8 +108,7 @@
 
   function hasExplicitYouTubeIntent(text) {
     const q = String(text || "").trim();
-    if (!q) return false;
-    return /(?:^|[\s،؟!.:"'()\-])(?:ب|ل|و|ف|ك)?(?:ال)?(?:يوتيوب|يتيوب|تيوب|youtube|youtu\.be|أغنية|اغنية|أغاني|اغاني|كليب|شغل\s+لي|اسمع|قناة\s+يوتيوب)(?=$|[\s،؟!.:"'()\-])/i.test(q);
+    return /(?:يوتيوب|يتيوب|youtube|youtu\.be|أغنية|اغنية|أغاني|اغاني|كليب|شغل\s+لي|اسمع|قناة\s+يوتيوب)/i.test(q);
   }
 
   function hasExplicitAiArtIntent(text) {
@@ -1149,7 +1147,6 @@
       this._turnSearchExecutedAt = 0;
       this._lastTurnWasMaps = false;
       this._lastMapsPlaceQuery = "";
-      this._lastUserText = "";
       this._pendingCardsItems = null;
 
       window.KARAM_ENV = Object.assign({}, window.KARAM_ENV, {
@@ -1160,7 +1157,6 @@
     resetTurnState() {
       this._lastTurnWasMaps = false;
       this._lastMapsPlaceQuery = "";
-      this._lastUserText = "";
       this._pendingCardsItems = null;
     }
 
@@ -1894,7 +1890,6 @@
         throw new Error("مفتاح GOOGLE_API_KEY غير مضبوط.");
       }
 
-      const isYouTubeTurn = hasExplicitYouTubeIntent(this._lastUserText);
       const orderedModels = this._lastTurnWasMaps
         ? [CORE_MAPS_MODEL, primaryModel, CORE_LITE_MODEL, CORE_FLASH_MODEL]
         : [primaryModel, CORE_LITE_MODEL, CORE_FLASH_MODEL];
@@ -1902,8 +1897,6 @@
       const modelsToTry = Array.from(new Set(orderedModels.filter(Boolean)));
       const toolConfigs = this._lastTurnWasMaps
         ? [[{ google_maps: {} }], [{ google_search: {} }], []]
-        : isYouTubeTurn
-        ? [[]]
         : [[{ google_search: {} }], []];
 
       let lastError = null;
@@ -2142,37 +2135,30 @@
         };
       }
 
-      // 2) تصفير حالة الدور وحفظ نص المستخدم ومنع يوتيوب أو الخرائط أو بحث جوجل من التحول لتوليد صور
+      // 2) تصفير حالة الدور ومنع detectAiMediaGenerationRequest من اعتراض طلبات الخرائط الصريحة
       if (typeof assistant.detectAiMediaGenerationRequest === "function") {
         const origDetectAiGen = assistant.detectAiMediaGenerationRequest.bind(assistant);
         assistant.detectAiMediaGenerationRequest = function (text) {
           core.resetTurnState();
-          core._lastUserText = String(text || "").trim();
-          if (hasExplicitYouTubeIntent(text)) {
-            return null;
-          }
-          if ((hasMapsIntent(text) || isStrictWebSearchIntent(text)) && !hasExplicitAiArtIntent(text)) {
+          if (hasMapsIntent(text) && !hasExplicitAiArtIntent(text)) {
             return null;
           }
           return origDetectAiGen(text);
         };
       }
 
-      // 3) الإصلاح الجوهري: منع يوتيوب تماماً ما لم يطلب المستخدم يوتيوب صراحةً
+      // 3) منع detectDirectMediaRequest من تحويل طلبات الخرائط الصريحة إلى يوتيوب
       if (typeof assistant.detectDirectMediaRequest === "function") {
         const origDetectMedia = assistant.detectDirectMediaRequest.bind(assistant);
         assistant.detectDirectMediaRequest = function (text) {
-          if (!core._lastUserText && text) {
-            core._lastUserText = String(text).trim();
-          }
-          if (!hasExplicitYouTubeIntent(text)) {
+          if (hasMapsIntent(text) && !hasExplicitYouTubeIntent(text)) {
             return null;
           }
           return origDetectMedia(text);
         };
       }
 
-      // 4) التوجيه الصارم للبحث الحقيقي (خرائط أو بحث جوجل)
+      // 4) التوجيه الصارم: الخرائط عند كلمة خرائط، وبحث الويب عند الطلب الصريح/الروابط/الأسعار اللحظية، وما عدا ذلك Gemini أولاً
       if (typeof assistant.isRealTimeQuery === "function") {
         assistant.isRealTimeQuery = function (text) {
           if (hasMapsIntent(text)) {
@@ -2193,34 +2179,20 @@
           if (hasMapsIntent(text)) {
             return extractCleanPlaceQuery(text);
           }
-          if (isStrictWebSearchIntent(text)) {
-            return String(text || "")
-              .replace(/^(?:ابحث|بحث|دور)\s*(?:لي\s*)?(?:في|على|علي|عن)?\s*(?:جوجل|google|الإنترنت|الانترنت|الويب)?\s*/i, "")
-              .trim() || text;
-          }
           return origBuildQuery(text, session);
         };
       }
 
-      // 6) تنفيذ البحث المفصول: يوتيوب لليوتيوب، والخرائط للخرائط، وبحث جوجل للويب فقط
+      // 6) تنفيذ البحث: الخرائط على الخرائط، وبحث جوجل عبر GAS doGet (karamGoogleSearch) أولاً ثم Grounding عند الحاجة
       if (origSearchGoogleWeb) {
         assistant.searchGoogleWeb = async function (query, type = "web") {
           const cleanQ = String(query || "").trim();
-
-          // مسار يوتيوب المستقل تماماً
-          if (type === "video" || type === "youtube" || hasExplicitYouTubeIntent(cleanQ)) {
-            core._lastTurnWasMaps = false;
-            core._lastMapsPlaceQuery = "";
-            return await origSearchGoogleWeb(cleanQ, "video");
-          }
-
-          // مسار الخرائط المستقل
           const isMapsRequest =
             type === "maps" ||
             core._lastTurnWasMaps ||
             hasMapsIntent(cleanQ);
 
-          if (isMapsRequest) {
+          if (isMapsRequest && !hasExplicitYouTubeIntent(cleanQ)) {
             return await core._runMapsSearch(cleanQ, origSearchGoogleWeb);
           }
 
@@ -2233,22 +2205,20 @@
 
           core._turnSearchExecutedAt = Date.now();
 
-          // مسار بحث جوجل للويب فقط (مع استبعاد روابط يوتيوب)
+          // الاعتماد على GAS doGet (karamGoogleSearch) أولاً لأنه متصل بمفاتيحك في الخادم
           const gasRes = await origSearchGoogleWeb(cleanQ, "web");
           const gasItems = Array.isArray(gasRes?.items)
-            ? gasRes.items
-                .filter((it) => !/youtube\.com|youtu\.be/i.test(it.link || ""))
-                .map((it) => {
-                  const domain = extractDomain(it.link || "", it.title || "");
-                  return {
-                    ...it,
-                    url: it.link || "",
-                    displayLink: domain,
-                    source: domain,
-                    isMap: false,
-                    thumbnail: buildFaviconUrl(domain)
-                  };
-                })
+            ? gasRes.items.map((it) => {
+                const domain = extractDomain(it.link || "", it.title || "");
+                return {
+                  ...it,
+                  url: it.link || "",
+                  displayLink: domain,
+                  source: domain,
+                  isMap: false,
+                  thumbnail: buildFaviconUrl(domain)
+                };
+              })
             : [];
 
           if (gasItems.length > 0) {
@@ -2263,7 +2233,7 @@
             };
           }
 
-          // احتياطي: البحث عبر Gemini Grounding
+          // احتياطي: البحث عبر Gemini Grounding إذا لم يُرجع GAS نتائج
           if (core.hasApiKey()) {
             const apiRes = await core.searchWithGoogleApiKey(cleanQ);
             if (Array.isArray(apiRes?.items) && apiRes.items.length > 0) {
@@ -2276,15 +2246,14 @@
         };
       }
 
-      // 7) إضافة أداة googleMaps وتوضيح الفصل الصارم بين يوتيوب وبحث الويب
+      // 7) إضافة أداة googleMaps في تعليمات النظام لـ Gemini ليستخدمها عند الحاجة فقط
       if (typeof assistant.getWorkspaceSystemPrompt === "function") {
         const origGetWsPrompt = assistant.getWorkspaceSystemPrompt.bind(assistant);
         assistant.getWorkspaceSystemPrompt = function () {
           const base = origGetWsPrompt();
           return (
             base +
-            '\n6) للبحث في خرائط جوجل وتحديد موقع جغرافي بدقة: [[WORKSPACE_ACTION:{"tool":"googleMaps","params":{"query":"اسم المكان والمدينة"}}]]' +
-            '\nتنبيه صارم: افصل تماماً بين أدوات البحث؛ لا تستخدم أداة يوتيوب (youtubeSearch) إلا عند طلب يوتيوب أو أغنية أو فيديو صراحةً، ولا تستخدم بحث الويب لطلبات يوتيوب.'
+            '\n6) للبحث في خرائط جوجل وتحديد موقع جغرافي بدقة عند طلب الخرائط أو المواقع: [[WORKSPACE_ACTION:{"tool":"googleMaps","params":{"query":"اسم المكان والمدينة"}}]]'
           );
         };
       }
@@ -2309,29 +2278,11 @@
         };
       }
 
-      // 9) اعتراض أوامر WORKSPACE_ACTION وتوجيه يوتيوب لمساره الصحيح دون قلبه إلى بحث ويب
+      // 9) معالجة استدعاء googleMaps أو منع تكرار بحث الخرائط في processWorkspaceDirectives
       if (typeof assistant.processWorkspaceDirectives === "function") {
         const origProcessDirectives = assistant.processWorkspaceDirectives.bind(assistant);
         assistant.processWorkspaceDirectives = async function (rawReply) {
           if (typeof rawReply === "string") {
-            const ytToolMatch = rawReply.match(
-              /\[\[WORKSPACE_ACTION:\s*\{\s*"tool"\s*:\s*"(?:youtube|youtubeSearch|youtube_search)"[\s\S]*?\}\s*\]\]/i
-            );
-            if (ytToolMatch) {
-              const qMatch = ytToolMatch[0].match(/"query"\s*:\s*"([^"]+)"/);
-              const searchQ = qMatch ? qMatch[1] : "";
-              const cleanReply = rawReply.replace(/\[\[WORKSPACE_ACTION:[\s\S]*$/g, "").trim();
-              const userWantedYt =
-                hasExplicitYouTubeIntent(core._lastUserText) || hasExplicitYouTubeIntent(rawReply);
-
-              if (searchQ && origSearchGoogleWeb) {
-                const targetType = userWantedYt ? "video" : "web";
-                const res = await assistant.searchGoogleWeb(searchQ, targetType);
-                const formatted = assistant.formatWorkspaceResult(res);
-                return cleanReply ? `${cleanReply}\n\n${formatted}` : formatted;
-              }
-            }
-
             const mapsToolMatch = rawReply.match(
               /\[\[WORKSPACE_ACTION:\s*\{\s*"tool"\s*:\s*"(?:googleMaps|google_maps|maps_search)"[\s\S]*?\}\s*\]\]/i
             );
