@@ -1,32 +1,72 @@
 /**
  * ai-core.js
- * نواة الربط المباشر لـ Karam AI
- * متوافقة بالكامل مع ai-engine.js (دعم خرائط جوجل Google Maps + منع التحويل الخاطئ ليوتيوب + عرض البطاقات داخل فقاعة الرد + قراءة الروابط)
+ * نواة الربط المباشر لـ Karam AI (متوافق 100% مع ai-engine.js)
+ * - يعترض detectDirectMediaRequest و searchGoogleWeb لمنع تحويل الخرائط إلى يوتيوب
+ * - يبحث في خرائط جوجل عبر Generative Language API (Google Maps Grounding)
+ * - يعرض خريطة تفاعلية مدمجة + بطاقات الأماكن والعناوين وأزرار فتح الخريطة
  */
 (function () {
   "use strict";
 
-  // يتم استبدال هذا الوسم تلقائياً بمفتاح GOOGLE_API_KEY أثناء البناء في GitHub Actions
   const BUILTIN_GOOGLE_API_KEY = "__GOOGLE_API_KEY__";
   const STORAGE_API_KEY = "karam_ai_google_api_key";
 
+  const CORE_MAPS_MODEL = "gemini-2.5-flash";
   const CORE_FLASH_MODEL = "gemini-3-flash-preview";
-  const CORE_FALLBACK_MODEL = "gemini-2.5-flash";
 
-  function resolveValidGoogleApiKey(candidateKey = "") {
+  function isValidKeyString(val) {
+    const clean = String(val || "").trim();
+    return Boolean(
+      clean &&
+      clean.length > 20 &&
+      !clean.includes("GOOGLE_API_KEY") &&
+      !clean.includes("{{")
+    );
+  }
+
+  function scanStorageForApiKey() {
+    try {
+      const direct = localStorage.getItem(STORAGE_API_KEY);
+      if (isValidKeyString(direct)) return direct.trim();
+
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        const v = localStorage.getItem(k);
+        if (!v) continue;
+        if (isValidKeyString(v) && v.startsWith("AIza")) return v.trim();
+        if (v.startsWith("{")) {
+          try {
+            const parsed = JSON.parse(v);
+            const found =
+              parsed?.googleApiKey ||
+              parsed?.GOOGLE_API_KEY ||
+              parsed?.apiKey ||
+              parsed?.geminiApiKey;
+            if (isValidKeyString(found)) return String(found).trim();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+    return "";
+  }
+
+  function resolveValidGoogleApiKey(candidateKey = "", assistantRef = null) {
     const metaKey =
       typeof document !== "undefined"
         ? document.querySelector('meta[name="google-api-key"]')?.getAttribute("content") || ""
         : "";
 
-    let storedKey = "";
-    try {
-      storedKey = localStorage.getItem(STORAGE_API_KEY) || "";
-    } catch (_) {}
+    const assistantKey =
+      assistantRef?.googleApiKey ||
+      assistantRef?.settings?.googleApiKey ||
+      assistantRef?.settings?.apiKey ||
+      assistantRef?.config?.googleApiKey ||
+      "";
 
     const candidates = [
       candidateKey,
-      storedKey,
+      assistantKey,
+      scanStorageForApiKey(),
       window.GOOGLE_API_KEY,
       window.KARAM_ENV?.GOOGLE_API_KEY,
       window.KARAM_CONFIG?.GOOGLE_API_KEY,
@@ -36,9 +76,8 @@
     ];
 
     for (const item of candidates) {
-      const clean = String(item || "").trim();
-      if (clean && !clean.includes("GOOGLE_API_KEY") && !clean.includes("{{")) {
-        return clean;
+      if (isValidKeyString(item)) {
+        return String(item).trim();
       }
     }
     return "";
@@ -64,13 +103,13 @@
 
   function hasExplicitYouTubeIntent(text) {
     const q = String(text || "").trim();
-    return /(?:يوتيوب|يتيوب|youtube|youtu\.be|فيديو|فيديوهات|مقطع|قناة\s+يوتيوب)/i.test(q);
+    return /(?:يوتيوب|يتيوب|youtube|youtu\.be|أغنية|اغنية|أغاني|اغاني|كليب|شغل\s+لي|اسمع|قناة\s+يوتيوب)/i.test(q);
   }
 
   function hasMapsIntent(text) {
     const q = String(text || "").trim();
     if (q.length < 3 || hasExplicitYouTubeIntent(q)) return false;
-    return /(?:جوجل\s*ماب|قوقل\s*ماب|خرائط\s*جوجل|خرائط\s*قوقل|على\s*الخريطة|في\s*الخريطة|google\s*maps?|maps\.google|maps\.app\.goo\.gl|أقرب|اقرب|اتجاهات|لوكيشن|location|إحداثيات|احداثيات|عنوان|عناوين|موقع|مكان|فرع|فروع)/i.test(q);
+    return /(?:جوجل\s*ماب|قوقل\s*ماب|خرائط\s*جوجل|خرائط\s*قوقل|خرائط|الخريطة|خريطة|google\s*maps?|maps\.google|maps\.app\.goo\.gl|أقرب|اقرب|اتجاهات|لوكيشن|location|إحداثيات|احداثيات|عنوان|عناوين|موقع|مكان|فرع|فروع)/i.test(q);
   }
 
   function hasUrlOrAddressIntent(text) {
@@ -82,10 +121,21 @@
   }
 
   function extractCleanPlaceQuery(text) {
-    return String(text || "")
-      .replace(/(?:ابحث|دور|هات|اعرض|وريني|فين|أين|اين)\s*(?:لي\s*)?(?:في|على|بـ|ب)?\s*(?:جوجل\s*ماب|قوقل\s*ماب|خرائط\s*جوجل|خرائط\s*قوقل|google\s*maps?)\s*(?:عن)?/gi, "")
-      .replace(/^(?:عن|على|في)\s+/i, "")
-      .trim() || String(text || "").trim();
+    let q = String(text || "").trim();
+
+    q = q.replace(
+      /^(?:(?:ابحث|دور|هات|اعرض|وريني|طلع|جيب|فين|أين|اين)\s*(?:لي\s*)?)?(?:في|على|بـ|ب)?\s*(?:جوجل\s*ماب|قوقل\s*ماب|خرائط\s*جوجل|خرائط\s*قوقل|الخريطة|google\s*maps?)\s*(?:عن|على|في)?\s*/gi,
+      ""
+    );
+
+    q = q.replace(
+      /\s*(?:و\s*)?(?:اعرض\s*البحث|اعرض\s*النتائج|اعرضها|وريني\s*المكان|على\s*الخريطة|في\s*الخريطة|(?:فين|أين|اين)\s*(?:خرائط\s*جوجل|جوجل\s*ماب)|في\s*خرائط\s*جوجل|على\s*خرائط\s*جوجل|google\s*maps?)\s*$/gi,
+      ""
+    );
+
+    q = q.replace(/^(?:عن|على|في|لـ|ل)\s+/i, "").trim();
+
+    return q || String(text || "").trim();
   }
 
   function buildGoogleMapsUrl(placeQuery, rawUri = "") {
@@ -95,11 +145,18 @@
     return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeQuery)}`;
   }
 
+  function buildGoogleMapsEmbedUrl(placeQuery) {
+    return `https://maps.google.com/maps?q=${encodeURIComponent(placeQuery)}&t=&z=14&ie=UTF8&iwloc=&output=embed`;
+  }
+
   class KaramAiCore {
     constructor() {
+      this._assistant = null;
       this.apiKey = resolveValidGoogleApiKey();
       this._lastSearchCache = { key: "", time: 0, result: null };
       this._turnSearchExecutedAt = 0;
+      this._lastTurnWasMaps = false;
+      this._lastMapsPlaceQuery = "";
       this._pendingCardsItems = null;
 
       window.KARAM_ENV = Object.assign({}, window.KARAM_ENV, {
@@ -108,12 +165,12 @@
     }
 
     getApiKey() {
-      this.apiKey = resolveValidGoogleApiKey(this.apiKey);
+      this.apiKey = resolveValidGoogleApiKey(this.apiKey, this._assistant);
       return this.apiKey;
     }
 
     setApiKey(newKey) {
-      const valid = resolveValidGoogleApiKey(newKey);
+      const valid = resolveValidGoogleApiKey(newKey, this._assistant);
       if (valid) {
         this.apiKey = valid;
         try {
@@ -130,7 +187,7 @@
       return Boolean(this.getApiKey());
     }
 
-    // ================= البحث الحي عبر Google Search + Google Maps + URL Context =================
+    // ================= البحث الحي عبر Google Search + Google Maps Grounding =================
     async searchWithGoogleApiKey(cleanQuery, options = {}) {
       const apiKey = this.getApiKey();
       if (!apiKey) {
@@ -139,7 +196,8 @@
 
       const normalizedQuery = String(cleanQuery || "").trim();
       const isMaps = Boolean(options.forceMaps || hasMapsIntent(normalizedQuery));
-      const cacheKey = `${isMaps ? "maps:" : "web:"}${normalizedQuery}`;
+      const placeQuery = isMaps ? extractCleanPlaceQuery(normalizedQuery) : normalizedQuery;
+      const cacheKey = `${isMaps ? "maps:" : "web:"}${placeQuery}`;
       const now = Date.now();
 
       if (
@@ -152,30 +210,32 @@
 
       const today = new Date().toISOString().split("T")[0];
       const hasUrl = /https?:\/\/[^\s]+/i.test(normalizedQuery);
-      const placeQuery = isMaps ? extractCleanPlaceQuery(normalizedQuery) : normalizedQuery;
 
       let toolConfigs;
+      let candidateModels;
       if (isMaps) {
+        candidateModels = [CORE_MAPS_MODEL, CORE_FLASH_MODEL];
         toolConfigs = [
+          [{ google_maps: {} }],
           [{ google_maps: {} }, { google_search: {} }],
           [{ google_search: {} }]
         ];
       } else if (hasUrl) {
+        candidateModels = [CORE_FLASH_MODEL, CORE_MAPS_MODEL];
         toolConfigs = [
           [{ google_search: {} }, { url_context: {} }],
           [{ google_search: {} }]
         ];
       } else {
+        candidateModels = [CORE_FLASH_MODEL, CORE_MAPS_MODEL];
         toolConfigs = [[{ google_search: {} }]];
       }
 
       const promptText = isMaps
-        ? `تاريخ اليوم هو ${today}. ابحث في خرائط جوجل (Google Maps - site:google.com/maps) الآن عن المكان أو النشاط التالي: "${placeQuery}"\n` +
-          `الطلب الأصلي: ${normalizedQuery}\n` +
-          `قدم اسم المكان الدقيق كما هو مسجل على خرائط جوجل، العنوان التفصيلي، المدينة/المنطقة، رقم الهاتف، مواعيد العمل، التقييم، ورابط الموقع على خرائط جوجل.`
+        ? `تاريخ اليوم هو ${today}. ابحث في خرائط جوجل (Google Maps) عن: "${placeQuery}" في مصر.\n` +
+          `اذكر قائمة بالأماكن المطابقة على خرائط جوجل مع: الاسم الدقيق للمكان، العنوان التفصيلي، المنطقة/المدينة، ورقم الهاتف إن وجد.`
         : `تاريخ اليوم هو ${today}. ابحث في الإنترنت الآن (واقرأ محتوى أي رابط مرفق بدقة) وقدم أحدث النتائج والحقائق والأرقام والعناوين بوضوح حول:\n${normalizedQuery}`;
 
-      const candidateModels = [CORE_FLASH_MODEL, CORE_FALLBACK_MODEL];
       let lastError = "تعذر البحث عبر Google API.";
 
       for (const modelName of candidateModels) {
@@ -222,6 +282,12 @@
                 const mapKey = ch.maps.placeId || mapUri;
                 if (!seenKeys.has(mapKey)) {
                   seenKeys.add(mapKey);
+                  const chunkSnippet = supports
+                    .filter((s) => Array.isArray(s.groundingChunkIndices) && s.groundingChunkIndices.includes(idx))
+                    .map((s) => s?.segment?.text || "")
+                    .join(" ")
+                    .trim();
+
                   items.push({
                     title: mapTitle,
                     link: mapUri,
@@ -229,8 +295,9 @@
                     displayLink: "maps.google.com",
                     source: "Google Maps",
                     isMap: true,
+                    placeQuery: mapTitle,
                     thumbnail: buildFaviconUrl("maps.google.com"),
-                    snippet: summaryText || `موقع مسجل على خرائط جوجل: ${mapTitle}`
+                    snippet: chunkSnippet || `موقع مسجل على خرائط جوجل: ${mapTitle}`
                   });
                 }
                 return;
@@ -266,8 +333,15 @@
                   displayLink: isMapWebResult ? "maps.google.com" : domain,
                   source: isMapWebResult ? "Google Maps" : domain,
                   isMap: isMapWebResult,
+                  placeQuery: rawTitle || placeQuery,
                   thumbnail: buildFaviconUrl(isMapWebResult ? "maps.google.com" : domain),
-                  snippet: chunkSnippet || (items.length === 0 ? summaryText : (isMapWebResult ? `عرض الموقع على خرائط جوجل` : `مصدر موثق: ${domain}`))
+                  snippet:
+                    chunkSnippet ||
+                    (items.length === 0
+                      ? summaryText
+                      : isMapWebResult
+                      ? `عرض الموقع على خرائط جوجل`
+                      : `مصدر موثق: ${domain}`)
                 });
               }
             });
@@ -286,6 +360,7 @@
                 displayLink: isMaps ? "maps.google.com" : "google.com",
                 source: isMaps ? "Google Maps" : "Google Search",
                 isMap: isMaps,
+                placeQuery,
                 thumbnail: buildFaviconUrl(isMaps ? "maps.google.com" : "google.com"),
                 snippet: summaryText
               });
@@ -293,7 +368,7 @@
 
             const finalResult = {
               status: "success",
-              searchQuery: normalizedQuery,
+              searchQuery: placeQuery,
               mediaType: isMaps ? "maps" : "web",
               summary: summaryText,
               items: limitedItems
@@ -310,26 +385,57 @@
       return { status: "error", message: lastError };
     }
 
-    // ================= بناء شريط بطاقات البحث لإدراجه داخل فقاعة الرد =================
-    buildSearchCardsElement(items) {
+    // ================= بناء الخريطة المدمجة + شريط بطاقات العناوين داخل فقاعة الرد =================
+    buildSearchCardsElement(items, isMapsContext = false, fallbackPlace = "") {
       if (!Array.isArray(items) || items.length === 0 || typeof document === "undefined") return null;
+
+      const root = document.createElement("div");
+      root.className = "karam-maps-web-container";
+      root.setAttribute("dir", "rtl");
+      root.style.cssText = "margin:10px 0 6px;display:flex;flex-direction:column;gap:10px;";
+
+      const hasMapCard =
+        isMapsContext ||
+        items.some((it) => it.isMap || /maps\.google\.|google\.com\/maps/i.test(it.link || ""));
+
+      // عرض خريطة تفاعلية مدمجة لأول نتيجة مكان
+      if (hasMapCard) {
+        const primaryPlace =
+          items[0]?.placeQuery ||
+          (items[0]?.title || "").replace(/^📍\s*|\s*-\s*خرائط جوجل$/g, "").trim() ||
+          fallbackPlace;
+
+        if (primaryPlace) {
+          const mapFrameBox = document.createElement("div");
+          mapFrameBox.style.cssText =
+            "border-radius:12px;overflow:hidden;border:1px solid rgba(34,197,94,0.45);background:#0f172a;box-shadow:0 4px 14px rgba(0,0,0,0.35);";
+
+          const iframe = document.createElement("iframe");
+          iframe.src = buildGoogleMapsEmbedUrl(primaryPlace);
+          iframe.loading = "lazy";
+          iframe.referrerPolicy = "no-referrer-when-downgrade";
+          iframe.style.cssText = "width:100%;height:220px;border:0;display:block;";
+          mapFrameBox.appendChild(iframe);
+          root.appendChild(mapFrameBox);
+        }
+      }
 
       const wrapper = document.createElement("div");
       wrapper.className = "karam-web-cards-strip";
-      wrapper.setAttribute("dir", "rtl");
       wrapper.style.cssText = [
         "display:flex",
         "gap:10px",
         "overflow-x:auto",
-        "padding:8px 2px 10px",
-        "margin:10px 0 6px",
+        "padding:2px 2px 6px",
         "scrollbar-width:thin",
         "-webkit-overflow-scrolling:touch"
       ].join(";");
 
       items.forEach((item) => {
         const isMap = Boolean(item.isMap || /maps\.google\.|google\.com\/maps/i.test(item.link || ""));
-        const domain = isMap ? "خرائط جوجل (Google Maps)" : (item.displayLink || extractDomain(item.link || item.url || "", item.title || ""));
+        const domain = isMap
+          ? "خرائط جوجل (Google Maps)"
+          : item.displayLink || extractDomain(item.link || item.url || "", item.title || "");
         const thumb = item.thumbnail || buildFaviconUrl(isMap ? "maps.google.com" : domain);
 
         const card = document.createElement("a");
@@ -337,7 +443,7 @@
         card.target = "_blank";
         card.rel = "noopener noreferrer";
         card.style.cssText = [
-          "flex:0 0 230px",
+          "flex:0 0 250px",
           "background:#0f172a",
           isMap ? "border:1px solid rgba(34,197,94,0.55)" : "border:1px solid rgba(245,158,11,0.38)",
           "border-radius:12px",
@@ -395,7 +501,8 @@
         wrapper.appendChild(card);
       });
 
-      return wrapper;
+      root.appendChild(wrapper);
+      return root;
     }
 
     // ================= الاتصال المباشر بنموذج Gemini عند تعطل GAS =================
@@ -406,15 +513,15 @@
       }
 
       const modelsToTry = Array.from(
-        new Set([primaryModel, CORE_FLASH_MODEL, CORE_FALLBACK_MODEL].filter(Boolean))
+        new Set([CORE_MAPS_MODEL, primaryModel, CORE_FLASH_MODEL].filter(Boolean))
       );
 
       let lastError = null;
 
       for (const modelName of modelsToTry) {
         for (const toolsList of [
+          [{ google_maps: {} }],
           [{ google_maps: {} }, { google_search: {} }],
-          [{ google_search: {} }, { url_context: {} }],
           [{ google_search: {} }],
           []
         ]) {
@@ -474,6 +581,7 @@
                       url: mUri,
                       displayLink: "maps.google.com",
                       isMap: true,
+                      placeQuery: mTitle,
                       thumbnail: buildFaviconUrl("maps.google.com"),
                       snippet: "موقع مسجل على خرائط جوجل"
                     });
@@ -512,10 +620,51 @@
       throw lastError || new Error("تعذر الاتصال بـ Google API.");
     }
 
+    // ================= تنفيذ بحث خرائط موحد =================
+    async _runMapsSearch(rawQuery) {
+      const cleanQ = String(rawQuery || "").trim();
+      const placeQ = extractCleanPlaceQuery(cleanQ);
+      this._turnSearchExecutedAt = Date.now();
+      this._lastTurnWasMaps = true;
+      this._lastMapsPlaceQuery = placeQ;
+
+      if (this.hasApiKey()) {
+        const mapRes = await this.searchWithGoogleApiKey(placeQ, { forceMaps: true });
+        if (mapRes?.status === "success" && Array.isArray(mapRes.items) && mapRes.items.length > 0) {
+          this._pendingCardsItems = mapRes.items;
+          return mapRes;
+        }
+      }
+
+      const directMapUrl = buildGoogleMapsUrl(placeQ);
+      const fallbackMapItem = [
+        {
+          title: `📍 ${placeQ} - خرائط جوجل`,
+          link: directMapUrl,
+          url: directMapUrl,
+          displayLink: "maps.google.com",
+          source: "Google Maps",
+          isMap: true,
+          placeQuery: placeQ,
+          thumbnail: buildFaviconUrl("maps.google.com"),
+          snippet: `اضغط لفتح موقع "${placeQ}" مباشرة على خرائط جوجل.`
+        }
+      ];
+      this._pendingCardsItems = fallbackMapItem;
+      return {
+        status: "success",
+        searchQuery: placeQ,
+        mediaType: "maps",
+        summary: "",
+        items: fallbackMapItem
+      };
+    }
+
     // ================= ربط النواة تلقائياً بمحرك KaramAI بدون أي تضارب =================
     attachToAssistant(assistant) {
       if (!assistant || assistant.__karamCoreAttached) return;
       assistant.__karamCoreAttached = true;
+      this._assistant = assistant;
       assistant.googleApiKey = this.getApiKey();
 
       const core = this;
@@ -524,62 +673,66 @@
       if (typeof assistant.applySettings === "function") {
         const origApplySettings = assistant.applySettings.bind(assistant);
         assistant.applySettings = function (s) {
-          if (s && typeof s.googleApiKey === "string") {
-            assistant.googleApiKey = core.setApiKey(s.googleApiKey);
+          if (s) {
+            const keyFromSettings = s.googleApiKey || s.apiKey || s.geminiApiKey;
+            if (typeof keyFromSettings === "string" && keyFromSettings.trim()) {
+              assistant.googleApiKey = core.setApiKey(keyFromSettings);
+            }
           }
           return origApplySettings(s);
         };
       }
 
-      // 2) توسيع اكتشاف البحث الحي ليشمل خرائط جوجل والروابط والعناوين والأماكن
+      // 2) منع detectDirectMediaRequest في ai-engine.js من سرقة طلبات الخرائط وتحويلها إلى يوتيوب
+      if (typeof assistant.detectDirectMediaRequest === "function") {
+        const origDetectMedia = assistant.detectDirectMediaRequest.bind(assistant);
+        assistant.detectDirectMediaRequest = function (text) {
+          if (hasMapsIntent(text) && !hasExplicitYouTubeIntent(text)) {
+            return null;
+          }
+          return origDetectMedia(text);
+        };
+      }
+
+      // 3) توسيع اكتشاف البحث الحي ليشمل خرائط جوجل والروابط والعناوين والأماكن
       if (typeof assistant.isRealTimeQuery === "function") {
         const origIsRealTime = assistant.isRealTimeQuery.bind(assistant);
         assistant.isRealTimeQuery = function (text, session) {
+          if (hasMapsIntent(text)) {
+            core._lastTurnWasMaps = true;
+            core._lastMapsPlaceQuery = extractCleanPlaceQuery(text);
+            return true;
+          }
+          core._lastTurnWasMaps = false;
           if (origIsRealTime(text, session)) return true;
           if (core.hasApiKey() && hasUrlOrAddressIntent(text)) return true;
           return false;
         };
       }
 
-      // 3) اعتراض بحث خرائط جوجل ومنع تحويله إلى يوتيوب + ترقية البحث الحي
+      // 4) تنظيف عبارة البحث في buildContextualSearchQuery عند طلب الخرائط
+      if (typeof assistant.buildContextualSearchQuery === "function") {
+        const origBuildQuery = assistant.buildContextualSearchQuery.bind(assistant);
+        assistant.buildContextualSearchQuery = function (text, session) {
+          if (hasMapsIntent(text)) {
+            return extractCleanPlaceQuery(text);
+          }
+          return origBuildQuery(text, session);
+        };
+      }
+
+      // 5) اعتراض searchGoogleWeb لتنفيذ بحث خرائط جوجل الفعلي
       if (typeof assistant.searchGoogleWeb === "function") {
         const origSearchGoogleWeb = assistant.searchGoogleWeb.bind(assistant);
         assistant.searchGoogleWeb = async function (query, type = "web") {
           const cleanQ = String(query || "").trim();
-          const isMapsRequest = type === "maps" || hasMapsIntent(cleanQ);
+          const isMapsRequest =
+            type === "maps" ||
+            core._lastTurnWasMaps ||
+            hasMapsIntent(cleanQ);
 
-          // إذا كان الطلب يخص خرائط جوجل (حتى لو مرره المحرك بالخطأ كـ youtube)، نمنع YouTube ونبحث في الخرائط
           if (isMapsRequest && !hasExplicitYouTubeIntent(cleanQ)) {
-            core._turnSearchExecutedAt = Date.now();
-            if (core.hasApiKey()) {
-              const mapRes = await core.searchWithGoogleApiKey(cleanQ, { forceMaps: true });
-              if (mapRes?.status === "success" && Array.isArray(mapRes.items) && mapRes.items.length > 0) {
-                core._pendingCardsItems = mapRes.items;
-                return mapRes;
-              }
-            }
-            const placeQ = extractCleanPlaceQuery(cleanQ);
-            const directMapUrl = buildGoogleMapsUrl(placeQ);
-            const fallbackMapItem = [
-              {
-                title: `📍 ${placeQ} - خرائط جوجل`,
-                link: directMapUrl,
-                url: directMapUrl,
-                displayLink: "maps.google.com",
-                source: "Google Maps",
-                isMap: true,
-                thumbnail: buildFaviconUrl("maps.google.com"),
-                snippet: `اضغط لفتح موقع "${placeQ}" مباشرة على خرائط جوجل.`
-              }
-            ];
-            core._pendingCardsItems = fallbackMapItem;
-            return {
-              status: "success",
-              searchQuery: cleanQ,
-              mediaType: "maps",
-              summary: "",
-              items: fallbackMapItem
-            };
+            return await core._runMapsSearch(cleanQ);
           }
 
           if (type !== "web") {
@@ -626,7 +779,7 @@
         };
       }
 
-      // 4) تمرير نتائج البحث والخرائط لكل نماذج GAS + التبديل المباشر عند تعطل GAS
+      // 6) تمرير نتائج البحث والخرائط للنموذج + التبديل المباشر عند تعطل GAS
       if (typeof assistant.requestModelWithFallback === "function") {
         const origRequestModel = assistant.requestModelWithFallback.bind(assistant);
         assistant.requestModelWithFallback = async function (primaryModel, systemInstruction, apiContents, signal) {
@@ -659,7 +812,7 @@
                     `\n\n[نتائج ${isMaps ? "خرائط جوجل (Google Maps)" : "البحث الحي"} المحدثة بتاريخ ${today}]:\n` +
                     `${liveSearch.summary ? "ملخص النتائج: " + liveSearch.summary + "\n" : ""}` +
                     `المصادر والروابط:\n${sourcesContext}\n` +
-                    `اعتمد على هذه البيانات الحديثة في إجابتك بدقة ولا تحوّل المستخدم إلى يوتيوب.`;
+                    `اعتمد على هذه البيانات الحديثة في إجابتك بدقة ولا تضع وسوم [[WORKSPACE_ACTION:...]] ليوتيوب.`;
                 }
               } catch (_) {}
             }
@@ -681,32 +834,57 @@
         };
       }
 
-      // 5) حقن بطاقات البحث والخرائط داخل فقاعة رد النموذج (.model-content-body) في #chat-messages
+      // 7) حقن الخريطة والبطاقات وإزالة التكرار النصي داخل فقاعة الرد
       if (typeof assistant.renderMessageBubble === "function") {
         const origRenderBubble = assistant.renderMessageBubble.bind(assistant);
         assistant.renderMessageBubble = function (role, text, attachmentName = "", imageUrl = "") {
-          origRenderBubble(role, text, attachmentName, imageUrl);
+          let cleanedText = text;
 
-          if (role === "model" && Array.isArray(core._pendingCardsItems) && core._pendingCardsItems.length > 0) {
-            const itemsToRender = core._pendingCardsItems;
-            core._pendingCardsItems = null;
+          if (role === "model" && Array.isArray(core._pendingCardsItems) && core._pendingCardsItems.length > 0 && typeof cleanedText === "string") {
+            cleanedText = cleanedText
+              .replace(/\n*---\s*\n*🔍\s*\*\*مصادر البحث[\s\S]*$/m, "")
+              .replace(/\n*---\s*\n*🔍\s*مصادر البحث[\s\S]*$/m, "")
+              .trim();
+          }
 
+          origRenderBubble(role, cleanedText, attachmentName, imageUrl);
+
+          if (role === "model") {
             const container = document.getElementById("chat-messages");
             const lastModelBody = container?.querySelector(".msg-row.model:last-child .model-content-body");
+
             if (lastModelBody) {
-              const cardsStrip = core.buildSearchCardsElement(itemsToRender);
-              const actionsBar = lastModelBody.querySelector(".model-msg-actions");
-              if (cardsStrip) {
-                if (actionsBar) {
-                  lastModelBody.insertBefore(cardsStrip, actionsBar);
-                } else {
-                  lastModelBody.appendChild(cardsStrip);
-                }
-                if (typeof assistant.scrollToBottom === "function") {
-                  assistant.scrollToBottom();
+              if (core._lastTurnWasMaps) {
+                lastModelBody.querySelectorAll(".chat-video-box, a[href*='youtube.com'], a[href*='youtu.be']").forEach((el) => {
+                  const cardContainer = el.closest("[class*='card'], [class*='strip'], .chat-video-box") || el;
+                  cardContainer.remove();
+                });
+              }
+
+              if (Array.isArray(core._pendingCardsItems) && core._pendingCardsItems.length > 0) {
+                const itemsToRender = core._pendingCardsItems;
+                core._pendingCardsItems = null;
+
+                const cardsStrip = core.buildSearchCardsElement(
+                  itemsToRender,
+                  core._lastTurnWasMaps,
+                  core._lastMapsPlaceQuery
+                );
+                const actionsBar = lastModelBody.querySelector(".model-msg-actions");
+                if (cardsStrip) {
+                  if (actionsBar) {
+                    lastModelBody.insertBefore(cardsStrip, actionsBar);
+                  } else {
+                    lastModelBody.appendChild(cardsStrip);
+                  }
+                  if (typeof assistant.scrollToBottom === "function") {
+                    assistant.scrollToBottom();
+                  }
                 }
               }
             }
+            core._lastTurnWasMaps = false;
+            core._lastMapsPlaceQuery = "";
           }
         };
       }
@@ -725,10 +903,13 @@
   }
 
   if (!tryBind()) {
-    document.addEventListener("DOMContentLoaded", () => {
-      if (!tryBind()) {
-        setTimeout(tryBind, 50);
+    document.addEventListener("DOMContentLoaded", tryBind);
+    let attempts = 0;
+    const bindTimer = setInterval(() => {
+      attempts++;
+      if (tryBind() || attempts > 80) {
+        clearInterval(bindTimer);
       }
-    });
+    }, 50);
   }
 })();
