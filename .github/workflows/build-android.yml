@@ -36,6 +36,8 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null 2>&1 || true
 
       - name: 1. Setup Web Assets & Capacitor Configuration
+        env:
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
         run: |
           rm -rf www
           mkdir -p www
@@ -43,6 +45,30 @@ jobs:
           # نسخ ملفات تطبيق Karam AI للعمل بدون إنترنت (Offline-First)
           cp -r *.html *.js *.css manifest.json *.png *.svg *.ico *.webp .well-known assets icons www/ 2>/dev/null || true
           rm -f www/package.json www/package-lock.json www/capacitor.config.json www/google-services.json
+
+          # حقن مفتاح API من أسرار GitHub Actions داخل مجلد www وقت البناء فقط دون كشفه في المستودع
+          if [ -n "$GOOGLE_API_KEY" ]; then
+            node -e '
+              const fs = require("fs");
+              const path = require("path");
+              const apiKey = process.env.GOOGLE_API_KEY;
+              function injectKey(dir) {
+                for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                  const fullPath = path.join(dir, entry.name);
+                  if (entry.isDirectory()) {
+                    injectKey(fullPath);
+                  } else if (entry.name.endsWith(".js") || entry.name.endsWith(".html")) {
+                    let content = fs.readFileSync(fullPath, "utf8");
+                    if (content.includes("__GOOGLE_API_KEY__")) {
+                      content = content.split("__GOOGLE_API_KEY__").join(apiKey);
+                      fs.writeFileSync(fullPath, content, "utf8");
+                    }
+                  }
+                }
+              }
+              injectKey("www");
+            '
+          fi
 
           # حقن جسر الصوت والتعرف الصوتي والمشاركة الكامل في <head> لربط التطبيق بمحركات الأندرويد الأصلية
           node -e '
@@ -964,7 +990,7 @@ jobs:
           # حماية NativeTTSPlugin و NativeSTTPlugin من الحذف في نسخة Release
           echo "-keep class io.github.karamegy.ai.** { *; }" >> android/app/proguard-rules.pro
 
-          # إضافة الصلاحيات وتصاريح محرك الصوت والتعرف الصوتي ومفتاح الخرائط في AndroidManifest.xml
+          # إضافة الصلاحيات وتصاريح محرك الصوت والتعرف الصوتي في AndroidManifest.xml
           node -e '
             const fs = require("fs");
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
@@ -996,11 +1022,6 @@ jobs:
             if (!xml.includes("com.google.android.tts")) {
               const serviceQueries = `    <queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n        <intent>\n            <action android:name="android.speech.RecognitionService" />\n        </intent>\n        <package android:name="com.google.android.tts" />\n    </queries>\n\n`;
               xml = xml.replace("<application", `${serviceQueries}    <application`);
-            }
-
-            if (!xml.includes("com.google.android.geo.API_KEY")) {
-              const mapsMetaData = `        <meta-data android:name="com.google.android.geo.API_KEY" android:value="AIzaSyDvcJ6pbCRZFRlZ_xA4lW6BKdtfhvd_7v0" />\n`;
-              xml = xml.replace("</application>", `${mapsMetaData}    </application>`);
             }
 
             fs.writeFileSync(manifestPath, xml, "utf8");
