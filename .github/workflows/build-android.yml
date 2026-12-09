@@ -439,7 +439,9 @@ jobs:
                 "script.googleusercontent.com",
                 "*.firebaseapp.com",
                 "*.googleapis.com",
-                "accounts.google.com"
+                "accounts.google.com",
+                "maps.google.com",
+                "www.google.com"
               ]
             },
             "plugins": {
