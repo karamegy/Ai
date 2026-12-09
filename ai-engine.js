@@ -3093,3 +3093,110 @@ class KaramAiAssistant {
 document.addEventListener("DOMContentLoaded", () => {
   window.KaramAI = new KaramAiAssistant();
 });
+// ================= إضافة تفعيل المفتاح وتنقية الأرقام (تُلصق أسفل الملف) =================
+(function patchKaramAiKeyAndNumbers() {
+  const applyPatch = () => {
+    const app = window.KaramAI;
+    if (!app) return;
+
+    // 1) تحميل المفتاح المحفوظ أو إظهار حقله في الإعدادات
+    app.apiKey = (
+      localStorage.getItem("karam_ai_api_key") ||
+      localStorage.getItem("karam_api_key") ||
+      localStorage.getItem("gemini_api_key") ||
+      ""
+    ).trim();
+
+    const gasInput = document.getElementById("gas-url-input");
+    if (gasInput && !document.getElementById("api-key-input")) {
+      const box = document.createElement("div");
+      box.style.marginTop = "12px";
+      box.innerHTML = `
+        <label for="api-key-input" style="display:block;margin-bottom:6px;font-weight:600;">مفتاح Gemini API</label>
+        <input type="password" id="api-key-input" placeholder="AIzaSy..." value="${app.apiKey}" style="width:100%;direction:ltr;text-align:left;" />
+      `;
+      (gasInput.parentElement || gasInput).insertAdjacentElement("afterend", box);
+    }
+
+    document.getElementById("save-settings-btn")?.addEventListener("click", () => {
+      const val = (document.getElementById("api-key-input")?.value || "").trim();
+      app.apiKey = val;
+      if (val) {
+        localStorage.setItem("karam_ai_api_key", val);
+        localStorage.setItem("karam_api_key", val);
+      } else {
+        localStorage.removeItem("karam_ai_api_key");
+        localStorage.removeItem("karam_api_key");
+      }
+    });
+
+    // 2) تمرير المفتاح مع كل طلب والاتصال المباشر كخيار احتياطي
+    const origRequest = app.requestModelWithFallback.bind(app);
+    app.requestModelWithFallback = async function (primaryModel, systemInstruction, apiContents, signal) {
+      const numberRule =
+        "تنبيه مهم: اكتب الردود باللغة العربية الواضحة فقط، ولا تكتب أبداً كلمات إنجليزية مثل time أو وسوم <time> أو رموز $ بجوار الأرقام أو الساعات.";
+      const enhancedSys = `${numberRule}\n\n${systemInstruction || ""}`;
+      const cleanKey = (app.apiKey || "").trim();
+
+      if (!cleanKey) {
+        return origRequest(primaryModel, enhancedSys, apiContents, signal);
+      }
+
+      try {
+        const res = await fetch(app.gasUrl, {
+          method: "POST",
+          redirect: "follow",
+          cache: "no-store",
+          signal,
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            model: primaryModel,
+            apiKey: cleanKey,
+            systemInstruction: enhancedSys,
+            contents: apiContents
+          })
+        });
+        const data = JSON.parse(await res.text());
+        if (!res.ok || data.error) throw new Error(data.error?.message || data.error || "GAS Error");
+        return data;
+      } catch (err) {
+        if (err?.name === "AbortError") throw err;
+        const directRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(primaryModel)}:generateContent?key=${encodeURIComponent(cleanKey)}`,
+          {
+            method: "POST",
+            signal,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: enhancedSys }] },
+              contents: apiContents
+            })
+          }
+        );
+        const directData = await directRes.json();
+        if (!directRes.ok || directData.error) {
+          throw new Error(directData.error?.message || "خطأ في مفتاح Gemini API");
+        }
+        return directData;
+      }
+    };
+
+    // 3) تنظيف كلمة time والوسوم المتسربة بجانب الأرقام قبل العرض
+    const origFormat = app.formatRichText.bind(app);
+    app.formatRichText = function (raw) {
+      const cleaned = String(raw || "")
+        .replace(/<\/?(?:time|span|data|num|val)\b[^>]*>/gi, "")
+        .replace(/\b(?:time|date|value)\s*[:=]\s*(?=\d)/gi, "")
+        .replace(/(\d+(?:[.,:]\d+)?)\s*\b(?:time|times)\b/gi, "$1")
+        .replace(/\$\$([^$]+)\$\$/g, "$1")
+        .replace(/\$([^$\n]{1,40})\$/g, "$1");
+      return origFormat(cleaned);
+    };
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => setTimeout(applyPatch, 50));
+  } else {
+    setTimeout(applyPatch, 50);
+  }
+})();
