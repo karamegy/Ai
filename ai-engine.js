@@ -1711,7 +1711,89 @@ class KaramAiAssistant {
     if (lb) lb.style.display = "none";
   }
 
-  downloadBubbleImage(btn) {
+  // ================= الحفظ والتحميل الفعلي للصور والفيديو (يدعم Android Capacitor + المتصفح) =================
+  async saveMediaFile(dataUrlOrBlob, fileName) {
+    try {
+      let dataUrl = "";
+      let blob = null;
+
+      if (dataUrlOrBlob instanceof Blob) {
+        blob = dataUrlOrBlob;
+        dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+      } else {
+        dataUrl = String(dataUrlOrBlob || "");
+      }
+
+      if (!dataUrl) return;
+
+      const capPlugins = window.Capacitor?.Plugins;
+      const isNative = Boolean(window.Capacitor?.isNativePlatform?.() || capPlugins?.Filesystem);
+
+      if (isNative && capPlugins?.Filesystem) {
+        const base64Data = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+
+        // 1) محاولة الحفظ المباشر في مجلد Download/Documents على الهاتف
+        try {
+          await capPlugins.Filesystem.writeFile({
+            path: fileName,
+            data: base64Data,
+            directory: "DOCUMENTS",
+            recursive: true
+          });
+        } catch (_) {}
+
+        // 2) الحفظ في Cache وفتح نافذة الحفظ/المشاركة الأصلية للأندرويد فوراً
+        const saved = await capPlugins.Filesystem.writeFile({
+          path: fileName,
+          data: base64Data,
+          directory: "CACHE",
+          recursive: true
+        });
+
+        if (capPlugins.Share && saved?.uri) {
+          await capPlugins.Share.share({
+            title: fileName,
+            url: saved.uri,
+            dialogTitle: "حفظ أو مشاركة الملف"
+          });
+          return;
+        }
+      }
+
+      // التحميل القياسي للمتصفحات عبر Blob ObjectURL
+      if (!blob) {
+        const parts = dataUrl.split(",");
+        const mime = (parts[0].match(/:(.*?);/) || [])[1] || "application/octet-stream";
+        const binary = atob(parts[1] || "");
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        blob = new Blob([bytes], { type: mime });
+      }
+
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = fileName;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        a.remove();
+        URL.revokeObjectURL(blobUrl);
+      }, 4000);
+    } catch (err) {
+      this.renderErrorBubble(`تعذر حفظ الملف: ${err?.message || "حدث خطأ غير متوقع"}`);
+    }
+  }
+
+  async downloadBubbleImage(btn) {
     const body = btn?.closest(".model-content-body");
     if (!body) return;
     const btns = Array.from(body.querySelectorAll(".ai-dl-btn"));
@@ -1720,12 +1802,16 @@ class KaramAiAssistant {
     const targetImg = idx >= 0 && imgs[idx] ? imgs[idx] : imgs[0];
     if (!targetImg?.src) return;
 
-    const a = document.createElement("a");
-    a.href = targetImg.src;
-    a.download = `karam-ai-${Date.now()}.jpg`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    const oldHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري الحفظ...';
+
+    try {
+      await this.saveMediaFile(targetImg.src, `karam-ai-${Date.now()}.jpg`);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = oldHtml;
+    }
   }
 
   renderTypingIndicator() {
@@ -1936,14 +2022,27 @@ class KaramAiAssistant {
         </div>
         <video controls playsinline autoplay muted loop src="${videoUrl}" style="width:100%;border-radius:10px;background:#000;display:block;max-height:360px;"></video>
         <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
-          <a href="${videoUrl}" download="karam-ai-video-${Date.now()}.${ext}" class="msg-mini-btn" style="text-decoration:none;">
+          <button type="button" class="msg-mini-btn vid-dl-btn">
             <i class="fa-solid fa-download"></i> تحميل الفيديو
-          </a>
+          </button>
           <button type="button" class="msg-mini-btn vid-speak-btn">
             <i class="fa-solid fa-volume-high"></i> تشغيل التعليق الصوتي
           </button>
         </div>
       `;
+
+      hostEl.querySelector(".vid-dl-btn")?.addEventListener("click", async (e) => {
+        const dlBtn = e.currentTarget;
+        const oldHtml = dlBtn.innerHTML;
+        dlBtn.disabled = true;
+        dlBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري الحفظ...';
+        try {
+          await this.saveMediaFile(blob, `karam-ai-video-${Date.now()}.${ext}`);
+        } finally {
+          dlBtn.disabled = false;
+          dlBtn.innerHTML = oldHtml;
+        }
+      });
 
       hostEl.querySelector(".vid-speak-btn")?.addEventListener("click", () => {
         this.speakArabic(fullNarration, true);
@@ -2065,6 +2164,7 @@ class KaramAiAssistant {
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
         <button type="button" class="msg-mini-btn fb-toggle"><i class="fa-solid fa-pause"></i> إيقاف مؤقت</button>
         <button type="button" class="msg-mini-btn fb-next"><i class="fa-solid fa-forward-step"></i> المشهد التالي</button>
+        <button type="button" class="msg-mini-btn fb-dl"><i class="fa-solid fa-download"></i> تحميل المشهد</button>
         <button type="button" class="msg-mini-btn fb-speak"><i class="fa-solid fa-volume-high"></i> التعليق الصوتي</button>
       </div>
     `;
@@ -2097,6 +2197,9 @@ class KaramAiAssistant {
     });
 
     hostEl.querySelector(".fb-next")?.addEventListener("click", () => showScene(idx + 1));
+    hostEl.querySelector(".fb-dl")?.addEventListener("click", async () => {
+      await this.saveMediaFile(readyScenes[idx].imageDataUrl, `karam-ai-scene-${idx + 1}-${Date.now()}.jpg`);
+    });
     hostEl.querySelector(".fb-speak")?.addEventListener("click", () => this.speakArabic(fullNarration, true));
 
     const slideTimer = setInterval(() => {
