@@ -1,7 +1,7 @@
 /**
  * ai-core.js
  * نواة الربط المباشر لـ Karam AI
- * تدعم: البحث الحي مع نماذج Google Apps Script + قراءة الروابط URL Context + بطاقات البحث + التبديل التلقائي
+ * متوافقة بالكامل مع ai-engine.js (بدون تكرار للبحث + عرض البطاقات داخل فقاعة الرد + قراءة الروابط + دعم جميع نماذج GAS)
  */
 (function () {
   "use strict";
@@ -62,21 +62,20 @@
     return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(cleanDomain)}&sz=128`;
   }
 
-  function shouldTriggerLiveSearch(text) {
+  function hasUrlOrAddressIntent(text) {
     const q = String(text || "").trim();
     if (q.length < 3) return false;
-    // وجود رابط مباشر
     if (/https?:\/\/[^\s]+/i.test(q)) return true;
-    // كلمات دالة على البحث أو الأخبار أو الأسعار أو العناوين أو المعلومات الحديثة
-    const searchKeywords =
-      /(ابحث|بحث|جوجل|google|سعر|أسعار|اسعار|اليوم|الآن|الان|أخبار|اخبار|حديث|جديد|عنوان|موقع|مكان|خريطة|نتيجة|مباراة|طقس|دولار|ذهب|تحديث|إصدار|مواصفات|من هو|ما هو|كم سعر|أين|اين|رابط|لينك|2025|2026)/i;
-    return searchKeywords.test(q);
+    return /(?:عنوان|عناوين|موقع|مكان|خريطة|خرائط|فرع|فروع|تليفون|رقم\s+هاتف|من\s+هو|ما\s+هو|مواصفات|تحديث|إصدار|رابط|لينك|2025|2026)/i.test(q);
   }
 
   class KaramAiCore {
     constructor() {
       this.apiKey = resolveValidGoogleApiKey();
       this._lastSearchCache = { query: "", time: 0, result: null };
+      this._turnSearchExecutedAt = 0;
+      this._pendingCardsItems = null;
+
       window.KARAM_ENV = Object.assign({}, window.KARAM_ENV, {
         GOOGLE_API_KEY: this.apiKey
       });
@@ -116,7 +115,7 @@
       const now = Date.now();
       if (
         this._lastSearchCache.query === normalizedQuery &&
-        now - this._lastSearchCache.time < 15000 &&
+        now - this._lastSearchCache.time < 20000 &&
         this._lastSearchCache.result
       ) {
         return this._lastSearchCache.result;
@@ -180,7 +179,6 @@
               if (uri && !seenKeys.has(dedupeKey)) {
                 seenKeys.add(dedupeKey);
 
-                // استخراج المقتطف المرتبط بهذا المصدر تحديداً إن وُجد
                 const chunkSnippet = supports
                   .filter((s) => Array.isArray(s.groundingChunkIndices) && s.groundingChunkIndices.includes(idx))
                   .map((s) => s?.segment?.text || "")
@@ -194,7 +192,6 @@
                   displayLink: domain,
                   source: domain,
                   thumbnail: buildFaviconUrl(domain),
-                  image: buildFaviconUrl(domain),
                   snippet: chunkSnippet || (items.length === 0 ? summaryText : `مصدر موثق: ${domain}`)
                 });
               }
@@ -210,7 +207,6 @@
                 displayLink: "google.com",
                 source: "Google Search",
                 thumbnail: buildFaviconUrl("google.com"),
-                image: buildFaviconUrl("google.com"),
                 snippet: summaryText
               });
             }
@@ -234,32 +230,9 @@
       return { status: "error", message: lastError };
     }
 
-    // ================= عرض بطاقات البحث في الواجهة مثل اليوتيوب والصور =================
-    renderWebSearchCards(searchResult, assistant) {
-      if (!searchResult || !Array.isArray(searchResult.items) || searchResult.items.length === 0) return;
-
-      // 1) إذا كان التطبيق يملك دالة مدمجة لعرض البطاقات نمررها له أولاً
-      const renderFn =
-        assistant?.renderSearchCards ||
-        assistant?.displaySearchResults ||
-        assistant?.appendMediaCards ||
-        assistant?.renderMediaCards;
-
-      if (typeof renderFn === "function") {
-        try {
-          renderFn.call(assistant, searchResult);
-          return;
-        } catch (_) {}
-      }
-
-      // 2) عارض بطاقات احترافي متوافق مع هوية Karam AI (داكن + ذهبي)
-      if (typeof document === "undefined") return;
-
-      const chatContainer =
-        document.querySelector("#chatMessages, #messagesContainer, #chat-box, .messages-container, main") ||
-        document.body;
-
-      if (!chatContainer) return;
+    // ================= بناء شريط بطاقات البحث لإدراجه داخل فقاعة الرد =================
+    buildSearchCardsElement(items) {
+      if (!Array.isArray(items) || items.length === 0 || typeof document === "undefined") return null;
 
       const wrapper = document.createElement("div");
       wrapper.className = "karam-web-cards-strip";
@@ -268,21 +241,24 @@
         "display:flex",
         "gap:10px",
         "overflow-x:auto",
-        "padding:10px 4px",
-        "margin:8px 0",
+        "padding:8px 2px 10px",
+        "margin:10px 0 6px",
         "scrollbar-width:thin",
         "-webkit-overflow-scrolling:touch"
       ].join(";");
 
-      searchResult.items.forEach((item) => {
+      items.forEach((item) => {
+        const domain = item.displayLink || extractDomain(item.link || item.url || "", item.title || "");
+        const thumb = item.thumbnail || buildFaviconUrl(domain);
+
         const card = document.createElement("a");
         card.href = item.link || item.url || "#";
         card.target = "_blank";
         card.rel = "noopener noreferrer";
         card.style.cssText = [
-          "flex:0 0 230px",
+          "flex:0 0 220px",
           "background:#0f172a",
-          "border:1px solid rgba(245,158,11,0.35)",
+          "border:1px solid rgba(245,158,11,0.38)",
           "border-radius:12px",
           "padding:10px 12px",
           "text-decoration:none",
@@ -295,13 +271,13 @@
         ].join(";");
 
         const header = document.createElement("div");
-        header.style.cssText = "display:flex;align-items:center;gap:8px;";
+        header.style.cssText = "display:flex;align-items:center;gap:7px;";
 
-        if (item.thumbnail) {
+        if (thumb) {
           const icon = document.createElement("img");
-          icon.src = item.thumbnail;
+          icon.src = thumb;
           icon.alt = "";
-          icon.style.cssText = "width:20px;height:20px;border-radius:4px;object-fit:contain;background:#1e293b;";
+          icon.style.cssText = "width:18px;height:18px;border-radius:4px;object-fit:contain;background:#1e293b;flex-shrink:0;";
           icon.onerror = function () {
             this.style.display = "none";
           };
@@ -309,20 +285,20 @@
         }
 
         const domainEl = document.createElement("span");
-        domainEl.textContent = item.displayLink || "مصدر ويب";
+        domainEl.textContent = domain || "مصدر ويب";
         domainEl.style.cssText =
-          "font-size:11px;color:#f59e0b;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+          "font-size:11px;color:#f59e0b;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
         header.appendChild(domainEl);
 
         const titleEl = document.createElement("div");
         titleEl.textContent = item.title || "نتيجة بحث";
         titleEl.style.cssText =
-          "font-size:13px;font-weight:700;line-height:1.4;color:#ffffff;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;";
+          "font-size:12.5px;font-weight:700;line-height:1.4;color:#ffffff;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;";
 
         const snippetEl = document.createElement("div");
         snippetEl.textContent = item.snippet || "";
         snippetEl.style.cssText =
-          "font-size:11.5px;line-height:1.45;color:#cbd5e1;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;";
+          "font-size:11px;line-height:1.45;color:#cbd5e1;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;";
 
         card.appendChild(header);
         card.appendChild(titleEl);
@@ -330,12 +306,11 @@
         wrapper.appendChild(card);
       });
 
-      chatContainer.appendChild(wrapper);
-      chatContainer.scrollTop = chatContainer.scrollHeight;
+      return wrapper;
     }
 
     // ================= الاتصال المباشر بنموذج Gemini عند تعطل GAS =================
-    async requestDirectGeminiApi(primaryModel, systemInstruction, apiContents, signal, assistant = null) {
+    async requestDirectGeminiApi(primaryModel, systemInstruction, apiContents, signal) {
       const apiKey = this.getApiKey();
       if (!apiKey) {
         throw new Error("مفتاح GOOGLE_API_KEY غير مضبوط.");
@@ -389,9 +364,8 @@
               continue;
             }
 
-            // استخراج وعرض بطاقات المصادر إن عادت مع الرد المباشر
             const chunks = data?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-            if (chunks.length > 0) {
+            if (chunks.length > 0 && !this._pendingCardsItems) {
               const cardItems = [];
               const seen = new Set();
               chunks.forEach((ch) => {
@@ -411,7 +385,7 @@
                 }
               });
               if (cardItems.length > 0) {
-                this.renderWebSearchCards({ mediaType: "web", items: cardItems.slice(0, 6) }, assistant);
+                this._pendingCardsItems = cardItems.slice(0, 6);
               }
             }
 
@@ -426,7 +400,7 @@
       throw lastError || new Error("تعذر الاتصال بـ Google API.");
     }
 
-    // ================= ربط النواة تلقائياً بمحرك KaramAI =================
+    // ================= ربط النواة تلقائياً بمحرك KaramAI بدون أي تضارب =================
     attachToAssistant(assistant) {
       if (!assistant || assistant.__karamCoreAttached) return;
       assistant.__karamCoreAttached = true;
@@ -445,7 +419,17 @@
         };
       }
 
-      // 2) ترقية البحث الحي ليعمل بالتوازي مع GAS ويعرض بطاقات الويب مثل اليوتيوب والصور
+      // 2) توسيع اكتشاف البحث الحي ليشمل الروابط والعناوين والأماكن
+      if (typeof assistant.isRealTimeQuery === "function") {
+        const origIsRealTime = assistant.isRealTimeQuery.bind(assistant);
+        assistant.isRealTimeQuery = function (text, session) {
+          if (origIsRealTime(text, session)) return true;
+          if (core.hasApiKey() && hasUrlOrAddressIntent(text)) return true;
+          return false;
+        };
+      }
+
+      // 3) ترقية البحث الحي للعمل بالتوازي مع GAS وتجهيز البطاقات لفقاعة الرد
       if (typeof assistant.searchGoogleWeb === "function") {
         const origSearchGoogleWeb = assistant.searchGoogleWeb.bind(assistant);
         assistant.searchGoogleWeb = async function (query, type = "web") {
@@ -453,7 +437,9 @@
             return await origSearchGoogleWeb(query, type);
           }
 
+          core._turnSearchExecutedAt = Date.now();
           const cleanQ = String(query || "").trim();
+
           const [gasSettled, apiSettled] = await Promise.allSettled([
             origSearchGoogleWeb(cleanQ, "web"),
             core.hasApiKey() ? core.searchWithGoogleApiKey(cleanQ) : Promise.resolve(null)
@@ -466,59 +452,68 @@
           const apiItems = Array.isArray(apiRes?.items) ? apiRes.items : [];
 
           if (apiItems.length > 0 || gasItems.length > 0) {
-            const merged = [...apiItems, ...gasItems].slice(0, 8);
-            const finalObj = {
+            const seenLinks = new Set();
+            const merged = [];
+            [...apiItems, ...gasItems].forEach((it) => {
+              const key = it.link || it.title;
+              if (key && !seenLinks.has(key)) {
+                seenLinks.add(key);
+                merged.push(it);
+              }
+            });
+
+            const limited = merged.slice(0, 6);
+            core._pendingCardsItems = limited;
+
+            return {
               status: "success",
               searchQuery: cleanQ,
               mediaType: "web",
               summary: apiRes?.summary || "",
-              items: merged
+              items: limited
             };
-            // إذا لم يقم التطبيق الأصلي بعرض البطاقات تلقائياً نعرضها هنا
-            if (gasItems.length === 0) {
-              core.renderWebSearchCards(finalObj, assistant);
-            }
-            return finalObj;
           }
 
           return gasRes || apiRes || { status: "error", message: "لم يتم العثور على نتائج." };
         };
       }
 
-      // 3) إشراك البحث الحي مع جميع النماذج المرتبطة بـ Google Apps Script + التبديل التلقائي عند تعطل GAS
+      // 4) تمرير نتائج البحث لكل نماذج GAS (فقط إذا لم يُنفَّذ البحث مسبقاً في نفس الرسالة) + التبديل عند تعطل GAS
       if (typeof assistant.requestModelWithFallback === "function") {
         const origRequestModel = assistant.requestModelWithFallback.bind(assistant);
         assistant.requestModelWithFallback = async function (primaryModel, systemInstruction, apiContents, signal) {
           let enrichedSystemInstruction = systemInstruction || "";
 
-          // استخراج آخر رسالة من المستخدم
-          const lastUserMsg = Array.isArray(apiContents)
-            ? [...apiContents].reverse().find((m) => m && m.role === "user")
-            : null;
-          const userText = (lastUserMsg?.parts || [])
-            .map((p) => p?.text || "")
-            .join(" ")
-            .trim();
+          const alreadySearchedThisTurn = Date.now() - core._turnSearchExecutedAt < 8000;
 
-          // تنفيذ البحث الحي وتمرير نتائجه لكل النماذج المرتبطة بسكربت جوجل + عرض البطاقات
-          if (core.hasApiKey() && shouldTriggerLiveSearch(userText)) {
-            try {
-              const liveSearch = await core.searchWithGoogleApiKey(userText);
-              if (Array.isArray(liveSearch?.items) && liveSearch.items.length > 0) {
-                core.renderWebSearchCards(liveSearch, assistant);
+          if (!alreadySearchedThisTurn && core.hasApiKey()) {
+            const lastUserMsg = Array.isArray(apiContents)
+              ? [...apiContents].reverse().find((m) => m && m.role === "user")
+              : null;
+            const userText = (lastUserMsg?.parts || [])
+              .map((p) => p?.text || "")
+              .join(" ")
+              .trim();
 
-                const today = new Date().toISOString().split("T")[0];
-                const sourcesContext = liveSearch.items
-                  .map((it, i) => `${i + 1}. [${it.displayLink}] ${it.title}: ${it.snippet} (${it.link})`)
-                  .join("\n");
+            if (hasUrlOrAddressIntent(userText)) {
+              try {
+                const liveSearch = await core.searchWithGoogleApiKey(userText);
+                if (Array.isArray(liveSearch?.items) && liveSearch.items.length > 0) {
+                  core._pendingCardsItems = liveSearch.items;
 
-                enrichedSystemInstruction +=
-                  `\n\n[نتائج البحث الحي المحدثة من الإنترنت بتاريخ ${today}]:\n` +
-                  `${liveSearch.summary ? "ملخص البحث: " + liveSearch.summary + "\n" : ""}` +
-                  `المصادر:\n${sourcesContext}\n` +
-                  `اعتمد على هذه البيانات الحديثة في إجابتك بدقة.`;
-              }
-            } catch (_) {}
+                  const today = new Date().toISOString().split("T")[0];
+                  const sourcesContext = liveSearch.items
+                    .map((it, i) => `${i + 1}. [${it.displayLink}] ${it.title}: ${it.snippet} (${it.link})`)
+                    .join("\n");
+
+                  enrichedSystemInstruction +=
+                    `\n\n[نتائج البحث الحي المحدثة بتاريخ ${today}]:\n` +
+                    `${liveSearch.summary ? "ملخص البحث: " + liveSearch.summary + "\n" : ""}` +
+                    `المصادر:\n${sourcesContext}\n` +
+                    `اعتمد على هذه البيانات الحديثة في إجابتك بدقة.`;
+                }
+              } catch (_) {}
+            }
           }
 
           try {
@@ -531,9 +526,38 @@
               primaryModel,
               enrichedSystemInstruction,
               apiContents,
-              signal,
-              assistant
+              signal
             );
+          }
+        };
+      }
+
+      // 5) حقن بطاقات البحث داخل فقاعة رد النموذج (.model-content-body) في #chat-messages
+      if (typeof assistant.renderMessageBubble === "function") {
+        const origRenderBubble = assistant.renderMessageBubble.bind(assistant);
+        assistant.renderMessageBubble = function (role, text, attachmentName = "", imageUrl = "") {
+          origRenderBubble(role, text, attachmentName, imageUrl);
+
+          if (role === "model" && Array.isArray(core._pendingCardsItems) && core._pendingCardsItems.length > 0) {
+            const itemsToRender = core._pendingCardsItems;
+            core._pendingCardsItems = null;
+
+            const container = document.getElementById("chat-messages");
+            const lastModelBody = container?.querySelector(".msg-row.model:last-child .model-content-body");
+            if (lastModelBody) {
+              const cardsStrip = core.buildSearchCardsElement(itemsToRender);
+              const actionsBar = lastModelBody.querySelector(".model-msg-actions");
+              if (cardsStrip) {
+                if (actionsBar) {
+                  lastModelBody.insertBefore(cardsStrip, actionsBar);
+                } else {
+                  lastModelBody.appendChild(cardsStrip);
+                }
+                if (typeof assistant.scrollToBottom === "function") {
+                  assistant.scrollToBottom();
+                }
+              }
+            }
           }
         };
       }
