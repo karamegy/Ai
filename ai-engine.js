@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (يدعم الصور + الكتابة العربية المتصلة والإنجليزية + الفيديو الحقيقي + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي + Cloudflare Media Worker)
+ * محرك Karam AI الكامل (يدعم الصور + الكتابة العربية المتصلة والإنجليزية + الفيديو الحقيقي + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي + Cloudflare Media Worker + تفعيل مفتاح API)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -28,9 +28,9 @@ function resolveValidGasUrl(candidateUrl) {
   return DEFAULT_GAS_URL;
 }
 
-function resolveValidModel(candidateModel, isOwner = false) {
+function resolveValidModel(candidateModel, hasExtendedAccess = false) {
   const clean = (candidateModel || "").trim();
-  if (isOwner && clean === FLASH_MODEL) {
+  if (hasExtendedAccess && clean === FLASH_MODEL) {
     return FLASH_MODEL;
   }
   return DEFAULT_MODEL;
@@ -40,6 +40,7 @@ class KaramAiAssistant {
   constructor() {
     this.keys = {
       gasUrl: "karam_ai_gas_endpoint",
+      apiKey: "karam_ai_api_key",
       model: "karam_ai_selected_model",
       systemPrompt: "karam_ai_system_prompt",
       voiceEnabled: "karam_ai_voice_enabled",
@@ -57,8 +58,20 @@ class KaramAiAssistant {
       localStorage.setItem(this.keys.gasUrl, this.gasUrl);
     }
 
+    // استرجاع مفتاح API المحفوظ من أي مسمى معتمد
+    const savedApiKey = (
+      localStorage.getItem(this.keys.apiKey) ||
+      localStorage.getItem("karam_api_key") ||
+      localStorage.getItem("gemini_api_key") ||
+      ""
+    ).trim();
+    this.apiKey = savedApiKey;
+    if (this.apiKey) {
+      localStorage.setItem(this.keys.apiKey, this.apiKey);
+    }
+
     const savedModel = (localStorage.getItem(this.keys.model) || "").trim();
-    this.model = resolveValidModel(savedModel, this.isOwnerUser());
+    this.model = resolveValidModel(savedModel, this.hasExtendedModelAccess());
     if (this.model !== savedModel) {
       localStorage.setItem(this.keys.model, this.model);
     }
@@ -98,10 +111,34 @@ class KaramAiAssistant {
     return isOwnerEmail(this.userEmail) || Boolean(window.KaramFirebase?.isOwner?.());
   }
 
+  hasValidApiKey() {
+    const clean = (this.apiKey || "").trim();
+    return clean.length >= 20;
+  }
+
+  hasExtendedModelAccess() {
+    return this.isOwnerUser() || this.hasValidApiKey();
+  }
+
+  setApiKey(newKey) {
+    const clean = String(newKey || "").trim();
+    this.apiKey = clean;
+    if (clean) {
+      localStorage.setItem(this.keys.apiKey, clean);
+      localStorage.setItem("karam_api_key", clean);
+    } else {
+      localStorage.removeItem(this.keys.apiKey);
+      localStorage.removeItem("karam_api_key");
+    }
+    this.syncSettingsToInputs();
+    return this.hasValidApiKey();
+  }
+
   init() {
     this.initMobileViewportFix();
     this.initSpeechSynthesis();
     this.initSpeechRecognition();
+    this.ensureApiKeyFieldInSettings();
     this.bindEvents();
     this.syncSettingsToInputs();
     this.renderSidebarHistory();
@@ -110,6 +147,45 @@ class KaramAiAssistant {
     if (preloaded) {
       this.applySettings(preloaded);
     }
+  }
+
+  ensureApiKeyFieldInSettings() {
+    if (document.getElementById("api-key-input")) return;
+    const gasInput = document.getElementById("gas-url-input");
+    const targetParent = gasInput?.closest(".form-group, .setting-group, .modal-body") || gasInput?.parentElement;
+    if (!targetParent) return;
+
+    const wrapper = document.createElement("div");
+    wrapper.className = gasInput.parentElement?.className || "form-group";
+    wrapper.style.marginTop = "12px";
+    wrapper.innerHTML = `
+      <label for="api-key-input" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-weight:600;">
+        <span>مفتاح Gemini API (لتفعيل المفتاح الخاص)</span>
+        <span id="api-key-status-badge" style="font-size:0.78rem;padding:2px 8px;border-radius:99px;"></span>
+      </label>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <input type="password" id="api-key-input" placeholder="AIzaSy..." autocomplete="off" style="flex:1;direction:ltr;text-align:left;" />
+        <button type="button" id="toggle-api-key-vis" class="msg-mini-btn" title="إظهار/إخفاء المفتاح" style="padding:8px 10px;">
+          <i class="fa-regular fa-eye"></i>
+        </button>
+      </div>
+    `;
+
+    if (gasInput.parentElement && gasInput.parentElement !== targetParent) {
+      gasInput.parentElement.insertAdjacentElement("afterend", wrapper);
+    } else {
+      gasInput.insertAdjacentElement("afterend", wrapper);
+    }
+
+    document.getElementById("toggle-api-key-vis")?.addEventListener("click", (e) => {
+      const inp = document.getElementById("api-key-input");
+      if (!inp) return;
+      const isPass = inp.type === "password";
+      inp.type = isPass ? "text" : "password";
+      e.currentTarget.innerHTML = isPass
+        ? '<i class="fa-regular fa-eye-slash"></i>'
+        : '<i class="fa-regular fa-eye"></i>';
+    });
   }
 
   initMobileViewportFix() {
@@ -605,6 +681,7 @@ class KaramAiAssistant {
 
     const lines = [
       `الوقت الحالي للمستخدم: ${localDate} (ISO المحلي: ${localIso}).`,
+      "قواعد كتابة الأرقام والتوقيت واللغة في الردود (إلزامية): اكتب ردودك للمستخدم باللغة العربية السليمة والواضحة فقط. يمنع منعاً باتاً كتابة كلمات إنجليزية عشوائية أو أسماء معاملات برمجية مثل (time أو date أو value أو startTime) أو وسوم HTML مثل (<time>) أو رموز LaTeX مثل ($) بجوار الأرقام أو الأسعار أو الساعات أو العمليات الحسابية. اكتب الرقم بوضوح متبوعاً بوحدته العربية مباشرة (مثل: 150 جنيه، 3.5 ساعة، 10:30 مساءً).",
       "مهم جداً: لا تكتب أبداً أكواد JSON داخل ```json أو كنص عادي للمستخدم. لتنفيذ أي أداة، اكتب الوسم [[WORKSPACE_ACTION:...]] فقط في نهاية ردك.",
       "ممنوع منعاً باتاً كتابة أي رابط يوتيوب أو وسم [video](...) أو ![...](...) من ذاكرتك؛ لأن النظام هو الذي يجلب الفيديو أو الصورة الحقيقية ويعرضها. اكتب سطراً ترحيبياً قصيراً فقط وضع الوسم في النهاية.",
       '1) للبحث النصي في الإنترنت: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث","type":"web"}}]]',
@@ -1058,51 +1135,98 @@ class KaramAiAssistant {
     return cleanText.trim();
   }
 
-  // ================= استدعاء النموذج مع تبديل تلقائي عند الضغط =================
+  // ================= استدعاء النموذج مع تفعيل المفتاح والتبديل التلقائي =================
+  async callDirectGeminiApi(modelName, systemInstruction, apiContents, signal) {
+    const cleanKey = (this.apiKey || "").trim();
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+
+    const body = {
+      contents: apiContents
+    };
+    if (systemInstruction) {
+      body.systemInstruction = {
+        parts: [{ text: systemInstruction }]
+      };
+    }
+
+    const res = await fetch(url, {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      throw new Error(data.error?.message || `خطأ من Gemini API (${res.status})`);
+    }
+    return data;
+  }
+
   async requestModelWithFallback(primaryModel, systemInstruction, apiContents, signal) {
     const modelsToTry =
       primaryModel !== DEFAULT_MODEL ? [primaryModel, DEFAULT_MODEL] : [DEFAULT_MODEL];
 
     let lastError = null;
+    const hasCustomKey = this.hasValidApiKey();
 
     for (let i = 0; i < modelsToTry.length; i++) {
       const modelName = modelsToTry[i];
-      const response = await fetch(this.gasUrl, {
-        method: "POST",
-        redirect: "follow",
-        cache: "no-store",
-        signal,
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({
+
+      try {
+        const payload = {
           model: modelName,
           systemInstruction,
           contents: apiContents
-        })
-      });
+        };
+        if (hasCustomKey) {
+          payload.apiKey = this.apiKey.trim();
+        }
 
-      const rawResponseText = await response.text();
-      let data;
-      try {
-        data = JSON.parse(rawResponseText);
-      } catch (_) {
-        throw new Error("استجابة غير صالحة من الخادم، تأكد من صلاحيات النشر.");
-      }
+        const response = await fetch(this.gasUrl, {
+          method: "POST",
+          redirect: "follow",
+          cache: "no-store",
+          signal,
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(payload)
+        });
 
-      if (!response.ok || data.error) {
-        const errMsg =
-          typeof data.error === "string"
-            ? data.error
-            : data.error?.message || `خطأ في الخادم (${response.status})`;
-        lastError = new Error(errMsg);
+        const rawResponseText = await response.text();
+        let data;
+        try {
+          data = JSON.parse(rawResponseText);
+        } catch (_) {
+          throw new Error("استجابة غير صالحة من الخادم، تأكد من صلاحيات النشر.");
+        }
 
-        const isOverloaded = /high demand|overloaded|unavailable|503|429|resource_exhausted/i.test(errMsg);
+        if (!response.ok || data.error) {
+          const errMsg =
+            typeof data.error === "string"
+              ? data.error
+              : data.error?.message || `خطأ في الخادم (${response.status})`;
+          throw new Error(errMsg);
+        }
+
+        return data;
+      } catch (err) {
+        lastError = err;
+
+        // إذا فعّل المستخدم مفتاحه الخاص، جرب الاتصال المباشر بواجهة Gemini الرسمية فوراً
+        if (hasCustomKey && err?.name !== "AbortError") {
+          try {
+            return await this.callDirectGeminiApi(modelName, systemInstruction, apiContents, signal);
+          } catch (directErr) {
+            lastError = directErr;
+          }
+        }
+
+        const isOverloaded = /high demand|overloaded|unavailable|503|429|resource_exhausted/i.test(lastError?.message || "");
         if (isOverloaded && i < modelsToTry.length - 1) {
           continue;
         }
         throw lastError;
       }
-
-      return data;
     }
 
     throw lastError || new Error("تعذر الاتصال بالنموذج.");
@@ -1276,8 +1400,8 @@ class KaramAiAssistant {
 
     if (!text && !this.pendingAttachment && !liveFrameAttachment) return;
 
-    if (!this.gasUrl || !this.gasUrl.includes("/exec")) {
-      this.renderErrorBubble("يرجى ضبط رابط Google Apps Script الصحيح أولاً.");
+    if ((!this.gasUrl || !this.gasUrl.includes("/exec")) && !this.hasValidApiKey()) {
+      this.renderErrorBubble("يرجى ضبط رابط Google Apps Script أو تفعيل مفتاح Gemini API أولاً.");
       return;
     }
 
@@ -1514,19 +1638,20 @@ class KaramAiAssistant {
       const controller = new AbortController();
       timeoutId = setTimeout(() => controller.abort(), 55000);
 
-      const activeModel = resolveValidModel(this.model, this.isOwnerUser());
+      const activeModel = resolveValidModel(this.model, this.hasExtendedModelAccess());
       const baseProfile = (window.KARAM_AI_PROFILE || "").trim();
       const customPrompt = (this.systemPrompt || "").trim();
       const workspacePrompt = this.getWorkspaceSystemPrompt();
+      const arabicFormattingRule =
+        "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية الفصحى الواضحة والمنظمة. عند كتابة الأرقام أو الأسعار أو الحسابات أو الأوقات، لا تكتب أي كلمات إنجليزية أو وسوم HTML مثل <time> أو رموز $ بجوار الأرقام، واكتب التمييز بالعربية فقط.";
       const liveInstruction = isFromLive
         ? "أنت الآن في وضع محادثة صوتية حية (Karam Live). أجب باللغة العربية بأسلوب طبيعي ومباشر ومختصر يناسب الاستماع الصوتي، وتجنب الرموز المعقدة أو الأكواد الطويلة إلا إذا طُلبت."
         : "";
 
       const finalSystemInstruction =
-        [baseProfile, customPrompt, workspacePrompt, liveInstruction]
+        [arabicFormattingRule, baseProfile, customPrompt, workspacePrompt, liveInstruction]
           .filter(Boolean)
-          .join("\n\n---\n") ||
-        "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية بوضوح وتنظيم واحترافية.";
+          .join("\n\n---\n");
 
       const data = await this.requestModelWithFallback(
         activeModel,
@@ -1639,6 +1764,7 @@ class KaramAiAssistant {
 
       const body = document.createElement("div");
       body.className = "model-content-body";
+      body.setAttribute("dir", "auto");
       body.innerHTML = this.formatRichText(text);
 
       // تشغيل محرك إخراج الفيديو الحقيقي لأي بطاقة فيديو داخل الفقاعة
@@ -2213,21 +2339,37 @@ class KaramAiAssistant {
     this.scrollToBottom();
   }
 
+  cleanModelNumberArtifacts(text) {
+    return String(text || "")
+      // إزالة وسوم <time> أو <span> المتسربة من النموذج مع الإبقاء على الرقم بداخلها
+      .replace(/<\/?(?:time|span|data|num|val)\b[^>]*>/gi, "")
+      // إزالة كلمة time: أو Time: المتسربة بجوار الأرقام أو الساعات
+      .replace(/\b(?:time|date|value)\s*[:=]\s*(?=\d)/gi, "")
+      .replace(/(\d+(?:[.,:]\d+)?)\s*\b(?:time|times)\b/gi, "$1")
+      // إزالة علامات $ حول الأرقام والمعادلات البسيطة
+      .replace(/\$\$([^$]+)\$\$/g, "$1")
+      .replace(/\$([^$\n]{1,40})\$/g, "$1");
+  }
+
   formatRichText(raw) {
     const codeBlocks = [];
-    let processed = this.escapeHtml(raw).replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    // استخراج مربعات الأكواد أولاً لحمايتها تماماً من أي تعديل
+    const rawWithoutCode = String(raw || "").replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
       const idx = codeBlocks.length;
       codeBlocks.push(`
         <div class="code-block-wrapper">
           <div class="code-block-header">
-            <span>${lang || "code"}</span>
+            <span>${this.escapeHtml(lang || "code")}</span>
             <button type="button" class="copy-code-btn"><i class="fa-regular fa-copy"></i> نسخ</button>
           </div>
-          <pre><code>${code.trim()}</code></pre>
+          <pre><code>${this.escapeHtml(code.trim())}</code></pre>
         </div>
       `);
       return `__CODE_BLOCK_${idx}__`;
     });
+
+    const sanitizedProse = this.cleanModelNumberArtifacts(rawWithoutCode);
+    let processed = this.escapeHtml(sanitizedProse);
 
     processed = processed
       .replace(/\[\[STORYBOARD_VIDEO:([^\]]+)\]\]/g, (_, encoded) => this.renderStoryboardHtml(encoded))
@@ -2608,7 +2750,7 @@ class KaramAiAssistant {
     }
 
     this.stopSpeaking();
-    const clean = text
+    const clean = this.cleanModelNumberArtifacts(text)
       .replace(/```[\s\S]*?```/g, " كود برمجي ")
       .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم إنشاء الفيديو المطلوب. ")
       .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, " ")
@@ -2778,8 +2920,18 @@ class KaramAiAssistant {
         localStorage.setItem(this.keys.gasUrl, this.gasUrl);
       }
     }
+    if (typeof s.apiKey === "string") {
+      this.apiKey = s.apiKey.trim();
+      if (this.apiKey) {
+        localStorage.setItem(this.keys.apiKey, this.apiKey);
+        localStorage.setItem("karam_api_key", this.apiKey);
+      } else {
+        localStorage.removeItem(this.keys.apiKey);
+        localStorage.removeItem("karam_api_key");
+      }
+    }
     if (s.model) {
-      this.model = resolveValidModel(s.model, this.isOwnerUser());
+      this.model = resolveValidModel(s.model, this.hasExtendedModelAccess());
       localStorage.setItem(this.keys.model, this.model);
     }
     if (typeof s.systemPrompt === "string") {
@@ -2802,7 +2954,11 @@ class KaramAiAssistant {
   }
 
   syncSettingsToInputs() {
+    this.ensureApiKeyFieldInSettings();
+
     const gasEl = document.getElementById("gas-url-input");
+    const apiKeyEl = document.getElementById("api-key-input");
+    const apiKeyBadge = document.getElementById("api-key-status-badge");
     const modelHeadEl = document.getElementById("header-model-select");
     const modelSetEl = document.getElementById("settings-model-select");
     const sysEl = document.getElementById("system-prompt-input");
@@ -2811,9 +2967,21 @@ class KaramAiAssistant {
     const rateSel = document.getElementById("voice-rate-select");
 
     if (gasEl) gasEl.value = this.gasUrl;
+    if (apiKeyEl) apiKeyEl.value = this.apiKey;
+    if (apiKeyBadge) {
+      if (this.hasValidApiKey()) {
+        apiKeyBadge.textContent = "مُفعّل ✓";
+        apiKeyBadge.style.background = "rgba(16, 185, 129, 0.18)";
+        apiKeyBadge.style.color = "#34d399";
+      } else {
+        apiKeyBadge.textContent = "المفتاح الافتراضي";
+        apiKeyBadge.style.background = "rgba(148, 163, 184, 0.15)";
+        apiKeyBadge.style.color = "#94a3b8";
+      }
+    }
 
-    const owner = this.isOwnerUser();
-    this.model = resolveValidModel(this.model, owner);
+    const extendedAccess = this.hasExtendedModelAccess();
+    this.model = resolveValidModel(this.model, extendedAccess);
 
     const buildModelOptions = (sel, isHeader) => {
       if (!sel) return;
@@ -2824,7 +2992,7 @@ class KaramAiAssistant {
       liteOpt.textContent = isHeader ? "3.5 Lite" : DEFAULT_MODEL;
       sel.appendChild(liteOpt);
 
-      if (owner) {
+      if (extendedAccess) {
         const flashOpt = document.createElement("option");
         flashOpt.value = FLASH_MODEL;
         flashOpt.textContent = isHeader ? "3 Flash" : FLASH_MODEL;
@@ -2879,13 +3047,14 @@ class KaramAiAssistant {
     });
 
     document.getElementById("header-model-select")?.addEventListener("change", (e) => {
-      this.model = resolveValidModel(e.target.value, this.isOwnerUser());
+      this.model = resolveValidModel(e.target.value, this.hasExtendedModelAccess());
       localStorage.setItem(this.keys.model, this.model);
       this.syncSettingsToInputs();
 
       if (window.KaramFirebase?.isLoggedIn?.()) {
         window.KaramFirebase.saveAiSettings({
           gasUrl: this.gasUrl,
+          apiKey: this.apiKey,
           model: this.model,
           systemPrompt: this.systemPrompt,
           voiceEnabled: this.voiceEnabled,
@@ -2905,14 +3074,24 @@ class KaramAiAssistant {
     document.getElementById("save-settings-btn")?.addEventListener("click", async () => {
       const btn = document.getElementById("save-settings-btn");
       const enteredUrl = (document.getElementById("gas-url-input")?.value || "").trim();
+      const enteredApiKey = (document.getElementById("api-key-input")?.value || "").trim();
+
       this.gasUrl = resolveValidGasUrl(enteredUrl);
-      this.model = resolveValidModel(document.getElementById("settings-model-select")?.value, this.isOwnerUser());
+      this.apiKey = enteredApiKey;
+      this.model = resolveValidModel(document.getElementById("settings-model-select")?.value, this.hasExtendedModelAccess());
       this.systemPrompt = (document.getElementById("system-prompt-input")?.value || "").trim();
       this.voiceEnabled = Boolean(document.getElementById("voice-enabled-chk")?.checked);
       this.voiceAutoSend = Boolean(document.getElementById("voice-autosend-chk")?.checked);
       this.voiceRate = parseFloat(document.getElementById("voice-rate-select")?.value || "1.0") || 1.0;
 
       localStorage.setItem(this.keys.gasUrl, this.gasUrl);
+      if (this.apiKey) {
+        localStorage.setItem(this.keys.apiKey, this.apiKey);
+        localStorage.setItem("karam_api_key", this.apiKey);
+      } else {
+        localStorage.removeItem(this.keys.apiKey);
+        localStorage.removeItem("karam_api_key");
+      }
       localStorage.setItem(this.keys.model, this.model);
       localStorage.setItem(this.keys.systemPrompt, this.systemPrompt);
       localStorage.setItem(this.keys.voiceEnabled, String(this.voiceEnabled));
@@ -2926,6 +3105,7 @@ class KaramAiAssistant {
         btn.innerText = "جاري الحفظ...";
         await window.KaramFirebase.saveAiSettings({
           gasUrl: this.gasUrl,
+          apiKey: this.apiKey,
           model: this.model,
           systemPrompt: this.systemPrompt,
           voiceEnabled: this.voiceEnabled,
@@ -3068,9 +3248,8 @@ class KaramAiAssistant {
 
     window.addEventListener("karamAuthStateChanged", (e) => {
       this.userEmail = e.detail?.email || "";
-      const owner = Boolean(e.detail?.isOwner) || this.isOwnerUser();
       const storedModel = localStorage.getItem(this.keys.model) || this.model;
-      this.model = resolveValidModel(storedModel, owner);
+      this.model = resolveValidModel(storedModel, this.hasExtendedModelAccess());
       localStorage.setItem(this.keys.model, this.model);
       this.syncSettingsToInputs();
 
@@ -3093,110 +3272,3 @@ class KaramAiAssistant {
 document.addEventListener("DOMContentLoaded", () => {
   window.KaramAI = new KaramAiAssistant();
 });
-// ================= إضافة تفعيل المفتاح وتنقية الأرقام (تُلصق أسفل الملف) =================
-(function patchKaramAiKeyAndNumbers() {
-  const applyPatch = () => {
-    const app = window.KaramAI;
-    if (!app) return;
-
-    // 1) تحميل المفتاح المحفوظ أو إظهار حقله في الإعدادات
-    app.apiKey = (
-      localStorage.getItem("karam_ai_api_key") ||
-      localStorage.getItem("karam_api_key") ||
-      localStorage.getItem("gemini_api_key") ||
-      ""
-    ).trim();
-
-    const gasInput = document.getElementById("gas-url-input");
-    if (gasInput && !document.getElementById("api-key-input")) {
-      const box = document.createElement("div");
-      box.style.marginTop = "12px";
-      box.innerHTML = `
-        <label for="api-key-input" style="display:block;margin-bottom:6px;font-weight:600;">مفتاح Gemini API</label>
-        <input type="password" id="api-key-input" placeholder="AIzaSy..." value="${app.apiKey}" style="width:100%;direction:ltr;text-align:left;" />
-      `;
-      (gasInput.parentElement || gasInput).insertAdjacentElement("afterend", box);
-    }
-
-    document.getElementById("save-settings-btn")?.addEventListener("click", () => {
-      const val = (document.getElementById("api-key-input")?.value || "").trim();
-      app.apiKey = val;
-      if (val) {
-        localStorage.setItem("karam_ai_api_key", val);
-        localStorage.setItem("karam_api_key", val);
-      } else {
-        localStorage.removeItem("karam_ai_api_key");
-        localStorage.removeItem("karam_api_key");
-      }
-    });
-
-    // 2) تمرير المفتاح مع كل طلب والاتصال المباشر كخيار احتياطي
-    const origRequest = app.requestModelWithFallback.bind(app);
-    app.requestModelWithFallback = async function (primaryModel, systemInstruction, apiContents, signal) {
-      const numberRule =
-        "تنبيه مهم: اكتب الردود باللغة العربية الواضحة فقط، ولا تكتب أبداً كلمات إنجليزية مثل time أو وسوم <time> أو رموز $ بجوار الأرقام أو الساعات.";
-      const enhancedSys = `${numberRule}\n\n${systemInstruction || ""}`;
-      const cleanKey = (app.apiKey || "").trim();
-
-      if (!cleanKey) {
-        return origRequest(primaryModel, enhancedSys, apiContents, signal);
-      }
-
-      try {
-        const res = await fetch(app.gasUrl, {
-          method: "POST",
-          redirect: "follow",
-          cache: "no-store",
-          signal,
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({
-            model: primaryModel,
-            apiKey: cleanKey,
-            systemInstruction: enhancedSys,
-            contents: apiContents
-          })
-        });
-        const data = JSON.parse(await res.text());
-        if (!res.ok || data.error) throw new Error(data.error?.message || data.error || "GAS Error");
-        return data;
-      } catch (err) {
-        if (err?.name === "AbortError") throw err;
-        const directRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(primaryModel)}:generateContent?key=${encodeURIComponent(cleanKey)}`,
-          {
-            method: "POST",
-            signal,
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: enhancedSys }] },
-              contents: apiContents
-            })
-          }
-        );
-        const directData = await directRes.json();
-        if (!directRes.ok || directData.error) {
-          throw new Error(directData.error?.message || "خطأ في مفتاح Gemini API");
-        }
-        return directData;
-      }
-    };
-
-    // 3) تنظيف كلمة time والوسوم المتسربة بجانب الأرقام قبل العرض
-    const origFormat = app.formatRichText.bind(app);
-    app.formatRichText = function (raw) {
-      const cleaned = String(raw || "")
-        .replace(/<\/?(?:time|span|data|num|val)\b[^>]*>/gi, "")
-        .replace(/\b(?:time|date|value)\s*[:=]\s*(?=\d)/gi, "")
-        .replace(/(\d+(?:[.,:]\d+)?)\s*\b(?:time|times)\b/gi, "$1")
-        .replace(/\$\$([^$]+)\$\$/g, "$1")
-        .replace(/\$([^$\n]{1,40})\$/g, "$1");
-      return origFormat(cleaned);
-    };
-  };
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => setTimeout(applyPatch, 50));
-  } else {
-    setTimeout(applyPatch, 50);
-  }
-})();
