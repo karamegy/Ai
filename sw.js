@@ -1,4 +1,4 @@
-const CACHE_NAME = "karam-ai-v41";
+const CACHE_NAME = "karam-ai-v42";
 const ASSETS = [
   "./",
   "./index.html",
@@ -8,9 +8,10 @@ const ASSETS = [
   "./workspace-tools.js",
   "./ai-profile.js",
   "./ai-engine.js",
+  "./ai-core.js",
   "./privacy.html",
   "./manifest.json",
-  "./logo.png"
+  "./logo.png",
 ];
 
 self.addEventListener("install", (event) => {
