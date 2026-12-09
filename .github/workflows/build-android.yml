@@ -964,7 +964,7 @@ jobs:
           # حماية NativeTTSPlugin و NativeSTTPlugin من الحذف في نسخة Release
           echo "-keep class io.github.karamegy.ai.** { *; }" >> android/app/proguard-rules.pro
 
-          # إضافة الصلاحيات وتصاريح محرك الصوت والتعرف الصوتي في AndroidManifest.xml
+          # إضافة الصلاحيات وتصاريح محرك الصوت والتعرف الصوتي ومفتاح الخرائط في AndroidManifest.xml
           node -e '
             const fs = require("fs");
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
@@ -996,6 +996,11 @@ jobs:
             if (!xml.includes("com.google.android.tts")) {
               const serviceQueries = `    <queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n        <intent>\n            <action android:name="android.speech.RecognitionService" />\n        </intent>\n        <package android:name="com.google.android.tts" />\n    </queries>\n\n`;
               xml = xml.replace("<application", `${serviceQueries}    <application`);
+            }
+
+            if (!xml.includes("com.google.android.geo.API_KEY")) {
+              const mapsMetaData = `        <meta-data android:name="com.google.android.geo.API_KEY" android:value="AIzaSyDvcJ6pbCRZFRlZ_xA4lW6BKdtfhvd_7v0" />\n`;
+              xml = xml.replace("</application>", `${mapsMetaData}    </application>`);
             }
 
             fs.writeFileSync(manifestPath, xml, "utf8");
