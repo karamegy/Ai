@@ -3,7 +3,7 @@
  * نواة الربط المباشر لـ Karam AI (متوافق 100% مع ai-engine.js)
  * - يعترض detectDirectMediaRequest و searchGoogleWeb لمنع تحويل الخرائط إلى يوتيوب
  * - يبحث في خرائط جوجل عبر Generative Language API (Google Maps Grounding)
- * - يعرض خريطة تفاعلية مدمجة (Maps Embed API) + بطاقات الأماكن والعناوين
+ * - يعرض خريطة تفاعلية مدمجة مباشرة + بطاقات الأماكن والعناوين
  */
 (function () {
   "use strict";
@@ -124,16 +124,21 @@
     let q = String(text || "").trim();
 
     q = q.replace(
-      /^(?:(?:ابحث|دور|هات|اعرض|وريني|طلع|جيب|فين|أين|اين)\s*(?:لي\s*)?)?(?:في|على|بـ|ب)?\s*(?:جوجل\s*ماب|قوقل\s*ماب|خرائط\s*جوجل|خرائط\s*قوقل|الخريطة|google\s*maps?)\s*(?:عن|على|في)?\s*/gi,
+      /^(?:ابحث|دور|هات|اعرض|وريني|طلع|جيب|فين|أين|اين|عرض|موقع|لوكيشن|مكان|عنوان)\s*(?:لي\s*)?(?:عن|على|علي|في|لـ|ل)?\s*/gi,
       ""
     );
 
     q = q.replace(
-      /\s*(?:و\s*)?(?:اعرض\s*البحث|اعرض\s*النتائج|اعرضها|وريني\s*المكان|على\s*الخريطة|في\s*الخريطة|(?:فين|أين|اين)\s*(?:خرائط\s*جوجل|جوجل\s*ماب)|(?:في|على|بـ|ب)?\s*(?:خرائط\s*جوجل|خرائط\s*قوقل|جوجل\s*ماب|قوقل\s*ماب|google\s*maps?))\s*$/gi,
+      /^(?:في|على|علي|بـ|ب)?\s*(?:جوجل\s*ماب|قوقل\s*ماب|خرائط\s*جوجل|خرائط\s*قوقل|الخريطة|google\s*maps?)\s*(?:عن|على|علي|في)?\s*/gi,
       ""
     );
 
-    q = q.replace(/^(?:عن|على|في|لـ|ل)\s+/i, "").trim();
+    q = q.replace(
+      /\s*(?:و\s*)?(?:اعرض\s*البحث|اعرض\s*النتائج|اعرضها|وريني\s*المكان|على\s*الخريطة|علي\s*الخريطة|في\s*الخريطة|(?:فين|أين|اين)\s*(?:خرائط\s*جوجل|جوجل\s*ماب)|(?:في|على|علي|بـ|ب)?\s*(?:خرائط\s*جوجل|خرائط\s*قوقل|جوجل\s*ماب|قوقل\s*ماب|google\s*maps?))\s*$/gi,
+      ""
+    );
+
+    q = q.replace(/^(?:عن|على|علي|في|لـ|ل)\s+/i, "").replace(/\s+(?:على|علي|في)$/i, "").trim();
 
     return q || String(text || "").trim();
   }
@@ -145,11 +150,8 @@
     return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeQuery)}`;
   }
 
-  function buildGoogleMapsEmbedUrl(placeQuery, apiKey = "") {
+  function buildGoogleMapsEmbedUrl(placeQuery) {
     const cleanPlace = extractCleanPlaceQuery(placeQuery);
-    if (isValidKeyString(apiKey)) {
-      return `https://www.google.com/maps/embed/v1/search?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(cleanPlace)}&language=ar&region=EG`;
-    }
     return `https://maps.google.com/maps?q=${encodeURIComponent(cleanPlace)}&hl=ar&t=&z=15&ie=UTF8&iwloc=&output=embed`;
   }
 
@@ -433,21 +435,12 @@
           mapTopBar.appendChild(openExtBtn);
           mapFrameBox.appendChild(mapTopBar);
 
-          const apiKey = this.getApiKey();
           const iframe = document.createElement("iframe");
-          iframe.src = buildGoogleMapsEmbedUrl(primaryPlace, apiKey);
+          iframe.src = buildGoogleMapsEmbedUrl(primaryPlace);
           iframe.loading = "eager";
           iframe.allow = "geolocation";
           iframe.referrerPolicy = "no-referrer-when-downgrade";
           iframe.style.cssText = "width:100%;height:220px;min-height:220px;border:0;display:block;background:#0f172a;";
-
-          // في حال رفض Embed API v1 لأي سبب، التبديل تلقائياً للتضمين المباشر
-          iframe.onerror = () => {
-            if (!iframe.dataset.fallbackUsed) {
-              iframe.dataset.fallbackUsed = "1";
-              iframe.src = buildGoogleMapsEmbedUrl(primaryPlace, "");
-            }
-          };
 
           mapFrameBox.appendChild(iframe);
           root.appendChild(mapFrameBox);
