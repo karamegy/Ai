@@ -1,2466 +1,3095 @@
 /**
- * ai-core.js
- * نواة الربط المباشر لـ Karam AI (متوافق 100% مع ai-engine.js وبيئة Android Capacitor)
- * - يفعّل وضع الخرائط المباشر فقط عند الطلب الصريح بكلمة "خرائط" أو "جوجل ماب"
- * - بدون كلمة "خرائط" يعمل بنموذج gemini-3.5-flash-lite مع Google Search و YouTube و Maps دون التصاق بالخرائط
- * - ينظف عبارة البحث ويطبع الإملاء العربي ويحدد إحداثيات وعنوان المكان المطلوب بدقة عالية
- * - محرك خرائط تفاعلي حر باللمس في كافة الاتجاهات (سحب حر + تكبير/تصغير + تدوير 360° بإصبعين)
+ * ai-engine.js
+ * محرك Karam AI الكامل (يدعم الصور + الكتابة العربية المتصلة والإنجليزية + الفيديو الحقيقي + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي + Cloudflare Media Worker)
  */
-(function () {
-  "use strict";
+const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
+const LEGACY_GAS_URLS = [
+  "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec",
+  "https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec",
+  "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
+];
 
-  const BUILTIN_GOOGLE_API_KEY = "__GOOGLE_API_KEY__";
-  const STORAGE_API_KEY = "karam_ai_google_api_key";
+// رابط Cloudflare Worker لتوليد الصور والفيديوهات
+const MEDIA_WORKER_URL = "https://karam-media.eelkady188.workers.dev/";
 
-  const CORE_LITE_MODEL = "gemini-3.5-flash-lite";
-  const CORE_FLASH_MODEL = "gemini-3-flash-preview";
-  const CORE_MAPS_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+const FLASH_MODEL = "gemini-3-flash-preview";
+const OWNER_EMAIL = "haretg@gmail.com";
 
-  // الإحداثيات الافتراضية الاحتياطية (شبرامنت - الجيزة - مصر)
-  const DEFAULT_LAT = 29.9355;
-  const DEFAULT_LNG = 31.1985;
+function isOwnerEmail(email) {
+  return (email || "").trim().toLowerCase() === OWNER_EMAIL;
+}
 
-  function isValidKeyString(val) {
-    const clean = String(val || "").trim();
-    return Boolean(
-      clean &&
-      clean.length > 20 &&
-      !clean.includes("GOOGLE_API_KEY") &&
-      !clean.includes("{{")
-    );
+function resolveValidGasUrl(candidateUrl) {
+  const clean = (candidateUrl || "").trim();
+  if (clean && clean.includes("/exec") && !LEGACY_GAS_URLS.includes(clean)) {
+    return clean;
   }
+  return DEFAULT_GAS_URL;
+}
 
-  function scanStorageForApiKey() {
-    try {
-      const direct = localStorage.getItem(STORAGE_API_KEY);
-      if (isValidKeyString(direct)) return direct.trim();
-
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        const v = localStorage.getItem(k);
-        if (!v) continue;
-        if (isValidKeyString(v) && v.startsWith("AIza")) return v.trim();
-        if (v.startsWith("{")) {
-          try {
-            const parsed = JSON.parse(v);
-            const found =
-              parsed?.googleApiKey ||
-              parsed?.GOOGLE_API_KEY ||
-              parsed?.apiKey ||
-              parsed?.geminiApiKey;
-            if (isValidKeyString(found)) return String(found).trim();
-          } catch (_) {}
-        }
-      }
-    } catch (_) {}
-    return "";
+function resolveValidModel(candidateModel, isOwner = false) {
+  const clean = (candidateModel || "").trim();
+  if (isOwner && clean === FLASH_MODEL) {
+    return FLASH_MODEL;
   }
+  return DEFAULT_MODEL;
+}
 
-  function resolveValidGoogleApiKey(candidateKey = "", assistantRef = null) {
-    const metaKey =
-      typeof document !== "undefined"
-        ? document.querySelector('meta[name="google-api-key"]')?.getAttribute("content") || ""
-        : "";
+class KaramAiAssistant {
+  constructor() {
+    this.keys = {
+      gasUrl: "karam_ai_gas_endpoint",
+      model: "karam_ai_selected_model",
+      systemPrompt: "karam_ai_system_prompt",
+      voiceEnabled: "karam_ai_voice_enabled",
+      voiceAutoSend: "karam_ai_voice_auto_send",
+      voiceRate: "karam_ai_voice_rate",
+      localChats: "karam_ai_local_chats"
+    };
 
-    const assistantKey =
-      assistantRef?.googleApiKey ||
-      assistantRef?.settings?.googleApiKey ||
-      assistantRef?.settings?.apiKey ||
-      assistantRef?.config?.googleApiKey ||
-      "";
+    this.userEmail = window.KaramFirebase?.getUserEmail?.() || "";
+    this.mediaWorkerUrl = MEDIA_WORKER_URL;
 
-    const candidates = [
-      candidateKey,
-      assistantKey,
-      scanStorageForApiKey(),
-      window.GOOGLE_API_KEY,
-      window.KARAM_ENV?.GOOGLE_API_KEY,
-      window.KARAM_CONFIG?.GOOGLE_API_KEY,
-      window.KARAM_CONFIG?.googleApiKey,
-      metaKey,
-      BUILTIN_GOOGLE_API_KEY
-    ];
-
-    for (const item of candidates) {
-      if (isValidKeyString(item)) {
-        return String(item).trim();
-      }
-    }
-    return "";
-  }
-
-  function extractDomain(urlStr, fallbackTitle = "") {
-    try {
-      const u = new URL(urlStr);
-      if (u.hostname.includes("vertexaisearch.cloud.google.com") && fallbackTitle) {
-        return fallbackTitle;
-      }
-      return u.hostname.replace(/^www\./, "");
-    } catch (_) {
-      return fallbackTitle || "web";
-    }
-  }
-
-  function buildFaviconUrl(domain) {
-    const cleanDomain = String(domain || "").replace(/[^a-zA-Z0-9.-]/g, "");
-    if (!cleanDomain || !cleanDomain.includes(".")) return "";
-    return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(cleanDomain)}&sz=128`;
-  }
-
-  function hasExplicitYouTubeIntent(text) {
-    const q = String(text || "").trim();
-    return /(?:يوتيوب|يتيوب|youtube|youtu\.be|أغنية|اغنية|أغاني|اغاني|كليب|شغل\s+لي|اسمع|قناة\s+يوتيوب)/i.test(q);
-  }
-
-  function hasExplicitAiArtIntent(text) {
-    const q = String(text || "").trim();
-    return /(?:صورة|صوره|صور|لوجو|شعار|بوستر|رسمة|ارسم|تخيل|فيديو\s+بالذكاء|ستوري\s+بورد)/i.test(q);
-  }
-
-  // تفعيل وضع الخرائط المباشر فقط عند الطلب الصريح بكلمة خرائط أو جوجل ماب
-  function hasMapsIntent(text) {
-    const q = String(text || "").trim();
-    if (q.length < 3 || hasExplicitYouTubeIntent(q)) return false;
-    return /(?:^|[\s،؟!.:"'()\-])(?:ال)?(?:خرائط|خرايط|خريطة|خريطه)(?:\s*(?:جوجل|قوقل))?(?=$|[\s،؟!.:"'()\-])|(?:جوجل\s*ماب|قوقل\s*ماب|google\s*maps?|maps\.google|maps\.app\.goo\.gl)/i.test(q);
-  }
-
-  function hasUrlOrLiveInfoIntent(text) {
-    const q = String(text || "").trim();
-    if (q.length < 3) return false;
-    if (/https?:\/\/[^\s]+/i.test(q)) return true;
-    return /(?:تليفون|رقم\s+هاتف|من\s+هو|ما\s+هو|مواصفات|تحديث|إصدار|رابط|لينك|2025|2026)/i.test(q);
-  }
-
-  // تنظيف عبارة المكان من كلمات "خرائط" وحروف الجر وصيغ الطلب
-  function extractCleanPlaceQuery(text) {
-    let q = String(text || "").trim();
-
-    // إزالة روابط خرائط جوجل إن وُجدت
-    q = q.replace(/https?:\/\/(?:www\.)?(?:google\.com\/maps|maps\.google\.|maps\.app\.goo\.gl)\S*/gi, " ");
-
-    // إزالة صيغ البداية مثل: "ابحث في الخرائط عن" أو "عايز موقع"
-    q = q.replace(
-      /^(?:(?:من\s*فضلك|لو\s*سمحت|يا\s*صديقي|صديقي|ممكن|اريد|أريد|عايز|عاوز|محتاج|ابغي|أبغي|ودي)\s*)*(?:ال)?(?:بحث|ابحث|دور|هات|هاتلي|اعرض|وريني|طلع|جيب|جيبلي|فين|أين|اين|عرض|موقع|لوكيشن|مكان|عنوان)\s*(?:لي\s*)?(?:عن|على|علي|في|من|لـ|ل)?\s*/gi,
-      ""
-    );
-
-    // إزالة ذكر الخرائط في البداية
-    q = q.replace(
-      /^(?:في|على|علي|من|بـ|ب|لـ|ل|عن)?\s*(?:(?:جوجل|قوقل)\s*ماب|(?:ال)?(?:خرائط|خرايط|خريطة|خريطه)(?:\s*(?:جوجل|قوقل))?|google\s*maps?)\s*(?:عن|على|علي|في|لـ|ل)?\s*/gi,
-      ""
-    );
-
-    // إزالة ذكر الخرائط في النهاية مثل: "مستشفي شبرامنت علي الخرائط" أو "على جوجل ماب"
-    q = q.replace(
-      /\s*(?:و\s*)?(?:اعرض\s*البحث|اعرض\s*النتائج|اعرضها|وريني\s*المكان|(?:في|على|علي|من|بـ|ب|لـ|ل|عن)?\s*(?:(?:جوجل|قوقل)\s*ماب|(?:ال)?(?:خرائط|خرايط|خريطة|خريطه)(?:\s*(?:جوجل|قوقل))?|google\s*maps?))\s*$/gi,
-      ""
-    );
-
-    // تنظيف حروف الجر العالقة في البداية أو النهاية
-    q = q
-      .replace(/^(?:عن|على|علي|في|من|لـ|ل)\s+/i, "")
-      .replace(/\s+(?:على|علي|في|من)$/i, "")
-      .replace(/\s+/g, " ")
-      .trim();
-
-    return q;
-  }
-
-  // توليد صيغ إملائية عربية بديلة لتحسين دقة العثور على الأماكن (مثل مستشفي -> مستشفى)
-  function buildArabicPlaceVariants(cleanPlace) {
-    const base = String(cleanPlace || "").trim();
-    if (!base) return [];
-
-    const variants = new Set([base]);
-
-    const normalizedAlefMaqsura = base
-      .replace(/مستشفي\b/g, "مستشفى")
-      .replace(/مقهي\b/g, "مقهى")
-      .replace(/مبني\b/g, "مبنى")
-      .replace(/مرسي\b/g, "مرسى")
-      .replace(/ملتقي\b/g, "ملتقى")
-      .replace(/\bابو\b/g, "أبو")
-      .replace(/\bاهرامات\b/g, "أهرامات")
-      .replace(/\bاسوان\b/g, "أسوان")
-      .replace(/\bاسيوط\b/g, "أسيوط")
-      .replace(/\bاسكندريه\b/g, "الإسكندرية")
-      .replace(/\bاسكندرية\b/g, "الإسكندرية")
-      .replace(/ه\b/g, "ة");
-
-    variants.add(normalizedAlefMaqsura);
-
-    const hasCountry = /(?:مصر|egypt|السعودية|الإمارات|الكويت|قطر|الأردن|لبنان|المغرب|الجزائر|تونس|العراق)/i.test(base);
-    if (!hasCountry) {
-      variants.add(`${normalizedAlefMaqsura}، مصر`);
-      if (normalizedAlefMaqsura !== base) {
-        variants.add(`${base}، مصر`);
-      }
+    const savedUrl = (localStorage.getItem(this.keys.gasUrl) || "").trim();
+    this.gasUrl = resolveValidGasUrl(savedUrl);
+    if (this.gasUrl !== savedUrl) {
+      localStorage.setItem(this.keys.gasUrl, this.gasUrl);
     }
 
-    return Array.from(variants);
+    const savedModel = (localStorage.getItem(this.keys.model) || "").trim();
+    this.model = resolveValidModel(savedModel, this.isOwnerUser());
+    if (this.model !== savedModel) {
+      localStorage.setItem(this.keys.model, this.model);
+    }
+
+    this.systemPrompt = localStorage.getItem(this.keys.systemPrompt) || "";
+    this.voiceEnabled = localStorage.getItem(this.keys.voiceEnabled) !== "false";
+    this.voiceAutoSend = localStorage.getItem(this.keys.voiceAutoSend) !== "false";
+    this.voiceRate = parseFloat(localStorage.getItem(this.keys.voiceRate) || "1.0") || 1.0;
+
+    this.sessions = this.loadLocalChats();
+    this.activeSessionId = null;
+    this.pendingAttachment = null;
+    this.lastImageBase64 = "";
+    this.isBusy = false;
+
+    // الصوت العربي (TTS & STT)
+    this.arabicVoice = null;
+    this.isSpeaking = false;
+    this.recognition = null;
+    this.isListening = false;
+    this.sttPrefix = "";
+    this.sttConfirmed = "";
+
+    // حالة وضع Karam Live (صوت وكاميرا حية)
+    this.isLiveActive = false;
+    this.liveMuted = false;
+    this.liveMicPaused = false;
+    this.liveShowCaptions = true;
+    this.liveCameraStream = null;
+    this.liveCameraFacing = "environment";
+    this.liveSilenceTimer = null;
+
+    this.init();
   }
 
-  function isValidCoord(lat, lng) {
+  isOwnerUser() {
+    return isOwnerEmail(this.userEmail) || Boolean(window.KaramFirebase?.isOwner?.());
+  }
+
+  init() {
+    this.initMobileViewportFix();
+    this.initSpeechSynthesis();
+    this.initSpeechRecognition();
+    this.bindEvents();
+    this.syncSettingsToInputs();
+    this.renderSidebarHistory();
+
+    const preloaded = window.KaramFirebase?.getAiSettings?.();
+    if (preloaded) {
+      this.applySettings(preloaded);
+    }
+  }
+
+  initMobileViewportFix() {
+    const updateHeight = () => {
+      const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      if (vh > 0) {
+        document.documentElement.style.setProperty("--app-height", `${vh}px`);
+      }
+    };
+    updateHeight();
+    window.addEventListener("resize", updateHeight);
+    window.visualViewport?.addEventListener("resize", updateHeight);
+  }
+
+  // ================= معالجة التواريخ والتوقيت المحلي =================
+  getLocalTimezoneOffset() {
+    const offsetMin = -new Date().getTimezoneOffset();
+    const sign = offsetMin >= 0 ? "+" : "-";
+    const abs = Math.abs(offsetMin);
+    const hh = String(Math.floor(abs / 60)).padStart(2, "0");
+    const mm = String(abs % 60).padStart(2, "0");
+    return `${sign}${hh}:${mm}`;
+  }
+
+  formatDateWithOffset(dateObj, tzOffset) {
+    const match = (tzOffset || "").match(/^([+-])(\d{2}):(\d{2})$/);
+    const sign = match && match[1] === "-" ? -1 : 1;
+    const offMins = match ? sign * (parseInt(match[2], 10) * 60 + parseInt(match[3], 10)) : 120;
+    const local = new Date(dateObj.getTime() + offMins * 60 * 1000);
+    const pad = (n) => String(n).padStart(2, "0");
     return (
-      typeof lat === "number" &&
-      typeof lng === "number" &&
-      Number.isFinite(lat) &&
-      Number.isFinite(lng) &&
-      Math.abs(lat) <= 90 &&
-      Math.abs(lng) <= 180 &&
-      (Math.abs(lat) > 0.001 || Math.abs(lng) > 0.001)
+      `${local.getUTCFullYear()}-${pad(local.getUTCMonth() + 1)}-${pad(local.getUTCDate())}` +
+      `T${pad(local.getUTCHours())}:${pad(local.getUTCMinutes())}:${pad(local.getUTCSeconds())}${tzOffset || "+02:00"}`
     );
   }
 
-  function extractCoordsFromUri(uriStr) {
-    const s = String(uriStr || "");
-    if (!s) return null;
+  normalizeDateTime(rawVal) {
+    if (!rawVal || typeof rawVal !== "string") return "";
+    const tzOffset = this.getLocalTimezoneOffset();
+    let s = rawVal
+      .trim()
+      .replace(/[٠-٩]/g, (d) => "0123456789"["٠١٢٣٤٥٦٧٨٩".indexOf(d)]);
 
-    let m = s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
-    if (m) {
-      const lat = parseFloat(m[1]);
-      const lng = parseFloat(m[2]);
-      if (isValidCoord(lat, lng)) return { lat, lng };
+    if (!s || s === "..." || s.includes("YYYY")) return "";
+
+    s = s.replace(/^(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})/, "$1T$2");
+    s = s.replace(/T(\d):(\d{2})/, "T0$1:$2");
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+      s += `T09:00:00${tzOffset}`;
     }
 
-    m = s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
-    if (m) {
-      const lat = parseFloat(m[1]);
-      const lng = parseFloat(m[2]);
-      if (isValidCoord(lat, lng)) return { lat, lng };
+    s = s.replace(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?!:\d{2})/, "$1:00");
+
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(s)) {
+      s += tzOffset;
     }
 
-    m = s.match(/[?&](?:q|ll|center)=(-?\d+\.\d+)(?:,|%2C)(-?\d+\.\d+)/i);
-    if (m) {
-      const lat = parseFloat(m[1]);
-      const lng = parseFloat(m[2]);
-      if (isValidCoord(lat, lng)) return { lat, lng };
+    const parsed = new Date(s);
+    return Number.isNaN(parsed.getTime()) ? "" : s;
+  }
+
+  // ================= الكشف الفوري عن طلبات توليد الصور والفيديو (عربي + إنجليزي) =================
+  detectAiMediaGenerationRequest(text) {
+    const clean = String(text || "").trim();
+    if (!clean) return null;
+
+    if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|\bapi\b|\bgs\b|\bjs\b|\bhtml\b|github|worker|وركر)/i.test(clean)) {
+      return null;
+    }
+
+    if (/(?:يوتيوب|اليوتيوب|youtube|أغنية|اغنية|أغاني|اغاني|شغل\s+لي|اسمع|كليب)/i.test(clean)) {
+      return null;
+    }
+
+    // الكشف عن طلبات الفيديو (بما فيها "صمم فيديو لاهرامات الجيزة")
+    const isAiVideoGen =
+      /(?:اصنع|أنشئ|انشئ|ولد|اعمل|اعملي|صمم|صمملي|انتج|أنتج|تخيل)\s+(?:لي\s+)?(?:فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)/i.test(clean) ||
+      /(?:فيديو\s+بالذكاء\s+الاصطناعي|قصة\s+مصورة|ستوري\s+بورد|storyboard)/i.test(clean) ||
+      /^(?:create|generate|make|produce)\s+(?:an?\s+)?(?:ai\s+)?(?:video|animation|storyboard)\b/i.test(clean);
+
+    if (isAiVideoGen) {
+      const topic = clean
+        .replace(/^(?:من\s+فضلك|لو\s+سمحت|يا\s+صديقي|صديقي|please)[،!؟.,\s]*/gi, "")
+        .replace(/(?:عايز|عاوز|محتاج|اريد|أريد)?\s*(?:تعمل|تصنع|تنشئ|تولد|اصنع|أنشئ|انشئ|ولد|اعمل|اعملي|صمم|صمملي|انتج|أنتج)\s+(?:لي\s+)?(?:فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)\s*(?:قصير\s+)?(?:عن\s+|بخصوص\s+|لـ\s*|ل)?/gi, "")
+        .replace(/^(?:create|generate|make|produce)\s+(?:an?\s+)?(?:ai\s+)?(?:video|animation|storyboard)\s*(?:about|of|for)?\s*/i, "")
+        .replace(/(?:بالذكاء\s+الاصطناعي|\bai\b)/gi, "")
+        .replace(/\s+/g, " ")
+        .trim() || clean;
+
+      return { type: "video", prompt: topic };
+    }
+
+    const isAiImageGen =
+      /(?:ارسم|ارسملي|صمم|صمملي|ولد|أنشئ|انشئ|اعمل|اعملي|تخيل|ابتكر)\s+(?:لي\s+)?(?:صورة|صوره|صور|لوجو|شعار|بوستر|إعلان|اعلان|رسمة|تصميم|غلاف|أيقونة|ايقونة|خلفي[ةه])/i.test(clean) ||
+      /^(?:ارسم|ارسملي|تخيل)\s+\S+/i.test(clean) ||
+      /^(?:اكتب)\s+(?:لي\s+)?(?:اسم|كلمة|عبارة|نص|على\s+صورة|فوق\s+صورة|\S+\s+(?:بالعربي|بالعربية|بلعربي|بالإنجليزية|بالانجليزي))/i.test(clean) ||
+      /(?:صورة\s+بالذكاء\s+الاصطناعي|توليد\s+صورة)/i.test(clean) ||
+      /^(?:draw|paint|design|illustrate|generate|create|make)\s+(?:an?\s+)?(?:image|picture|photo|logo|poster|banner|art|wallpaper)\b/i.test(clean) ||
+      /^(?:draw|paint|illustrate)\s+\S+/i.test(clean) ||
+      /^(?:write|render)\s+(?:the\s+)?(?:name|text|word)?\s*["']?[^"']+["']?\s+(?:in\s+arabic|in\s+english|on\s+(?:an?\s+)?image)/i.test(clean);
+
+    if (isAiImageGen) {
+      const prompt = clean
+        .replace(/^(?:من\s+فضلك|لو\s+سمحت|يا\s+صديقي|صديقي|please)[،!؟.,\s]*/gi, "")
+        .replace(/^(?:عايز|عاوز|محتاج|اريد|أريد)?\s*(?:ترسم|تصمم|تنشئ|تولد|ارسم|ارسملي|صمم|صمملي|ولد|أنشئ|انشئ|اعمل|اعملي|تخيل|ابتكر)\s+(?:لي\s+)?(?:صورة|صوره|صور|رسمة)?\s*(?:عن\s+|لـ\s*|ل)?/gi, "")
+        .replace(/^(?:draw|paint|design|illustrate|generate|create|make)\s+(?:an?\s+)?(?:image|picture|photo|art)\s*(?:of|about|for)?\s*/i, "")
+        .replace(/(?:بالذكاء\s+الاصطناعي|\bai\b)/gi, "")
+        .replace(/\s+/g, " ")
+        .trim() || clean;
+
+      return { type: "image", prompt };
     }
 
     return null;
   }
 
-  function normalizeMapHttpUrl(rawUri) {
-    const s = String(rawUri || "").trim();
-    if (!s) return "";
-    if (/^intent:\/\//i.test(s)) {
-      return s.replace(/^intent:\/\//i, "https://").split("#Intent;")[0];
-    }
-    return s;
-  }
+  // ================= رسم النص العربي المتصل (عربي مشبك) أو الإنجليزي بدقة فوق الصورة =================
+  async overlayTextOnImage(dataUrl, overlayText) {
+    let cleanText = String(overlayText || "").trim();
+    if (!dataUrl || !cleanText) return dataUrl;
 
-  function buildGoogleMapsUrl(placeQuery, rawUri = "", coords = null) {
-    const cleanRaw = normalizeMapHttpUrl(rawUri);
-    if (cleanRaw && /(?:google\.com\/maps|maps\.google\.|maps\.app\.goo\.gl)/i.test(cleanRaw)) {
-      return cleanRaw;
-    }
-    if (coords && isValidCoord(coords.lat, coords.lng)) {
-      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-        `${coords.lat},${coords.lng}`
-      )}`;
-    }
-    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeQuery)}`;
-  }
-
-  // ================= فتح روابط الخرائط بأمان في Android WebView و Capacitor =================
-  function isNativeAndroidWebView() {
-    if (typeof window === "undefined") return false;
-    const ua = navigator.userAgent || "";
-    return Boolean(
-      window.Capacitor?.isNativePlatform?.() ||
-      window.Capacitor?.Plugins ||
-      /;\s*wv\)/i.test(ua) ||
-      (/Android/i.test(ua) && /Version\/[\d.]+/i.test(ua))
-    );
-  }
-
-  async function openExternalMapUrl(rawUrl, placeQuery = "", coords = null) {
-    const targetUrl = buildGoogleMapsUrl(placeQuery, rawUrl, coords);
-    if (!targetUrl) return;
-
-    const capPlugins = window.Capacitor?.Plugins;
-
-    if (capPlugins?.Browser?.open) {
-      try {
-        await capPlugins.Browser.open({ url: targetUrl });
-        return;
-      } catch (_) {}
+    // حماية إضافية: إذا تسرب وصف إنجليزي مع نص عربي داخله، استخرج النص العربي فقط
+    const embeddedArabic = cleanText.match(/['"«]([\u0600-\u06FF\s\d]{2,45})['"»]/);
+    if (embeddedArabic && embeddedArabic[1]) {
+      cleanText = embeddedArabic[1].trim();
+    } else if (/[a-zA-Z]{12,}/.test(cleanText) && /[\u0600-\u06FF]/.test(cleanText)) {
+      const arOnly = cleanText.match(/[\u0600-\u06FF][\u0600-\u06FF\s\d]*/);
+      if (arOnly) cleanText = arOnly[0].trim();
     }
 
-    if (capPlugins?.AppLauncher?.openUrl) {
-      try {
-        await capPlugins.AppLauncher.openUrl({ url: targetUrl });
-        return;
-      } catch (_) {}
-    }
+    if (!cleanText) return dataUrl;
 
-    if (isNativeAndroidWebView()) {
-      window.location.assign(targetUrl);
-      return;
-    }
-
-    window.open(targetUrl, "_blank", "noopener,noreferrer");
-  }
-
-  function bindSafeMapAnchor(anchorEl, getUrlFn, placeQuery = "", getCoordsFn = null) {
-    if (!anchorEl) return;
-    anchorEl.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const url = typeof getUrlFn === "function" ? getUrlFn() : anchorEl.href;
-      const coords = typeof getCoordsFn === "function" ? getCoordsFn() : null;
-      openExternalMapUrl(url, placeQuery, coords);
-    });
-  }
-
-  if (typeof document !== "undefined" && !window.__karamMapLinkInterceptorBound) {
-    window.__karamMapLinkInterceptorBound = true;
-    document.addEventListener(
-      "click",
-      (e) => {
-        const anchor = e.target?.closest?.("a[href]");
-        if (!anchor) return;
-        const href = anchor.getAttribute("href") || "";
-        if (
-          /^intent:\/\//i.test(href) ||
-          /(?:google\.com\/maps|maps\.google\.|maps\.app\.goo\.gl)/i.test(href)
-        ) {
-          if (isNativeAndroidWebView() || /^intent:\/\//i.test(href)) {
-            e.preventDefault();
-            e.stopPropagation();
-            const coords = extractCoordsFromUri(href);
-            openExternalMapUrl(href, anchor.textContent || "", coords);
-          }
-        }
-      },
-      true
-    );
-  }
-
-  // ================= تحديد الإحداثيات الجغرافية بدقة من عدة مصادر (ArcGIS + Photon + Nominatim) =================
-  async function geocodePlaceCandidates(queryText) {
-    const clean = extractCleanPlaceQuery(queryText) || String(queryText || "").trim();
-    if (!clean) return [];
-
-    const variants = buildArabicPlaceVariants(clean);
-    const results = [];
-    const seenCoords = new Set();
-
-    const pushCandidate = (name, address, lat, lng) => {
-      if (!isValidCoord(lat, lng)) return;
-      const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
-      if (seenCoords.has(key)) return;
-      seenCoords.add(key);
-      results.push({
-        lat,
-        lng,
-        name: String(name || clean).trim(),
-        displayName: String(address || name || clean).trim()
-      });
-    };
-
-    // 1) ArcGIS World Geocoder (دعم ممتاز للمستشفيات والمصالح والقرى والشوارع في مصر والعالم العربي)
-    for (const variant of variants) {
-      if (results.length >= 4) break;
-      try {
-        const arcUrl =
-          `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates` +
-          `?f=json&singleLine=${encodeURIComponent(variant)}&langCode=ar&outFields=PlaceName,Place_addr&maxLocations=4`;
-        const res = await fetch(arcUrl, { cache: "no-store" });
-        if (res.ok) {
-          const data = await res.json();
-          const cands = Array.isArray(data?.candidates) ? data.candidates : [];
-          for (const c of cands) {
-            if (typeof c?.score === "number" && c.score < 65) continue;
-            const lat = Number(c?.location?.y);
-            const lng = Number(c?.location?.x);
-            const pName = c?.attributes?.PlaceName || c?.address || clean;
-            const pAddr = c?.attributes?.Place_addr || c?.address || pName;
-            pushCandidate(pName, pAddr, lat, lng);
-          }
-        }
-      } catch (_) {}
-    }
-
-    // 2) Photon Geocoder
-    for (const variant of variants) {
-      if (results.length >= 5) break;
-      try {
-        const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(variant)}&limit=4`;
-        const res = await fetch(photonUrl, { cache: "no-store" });
-        if (res.ok) {
-          const data = await res.json();
-          const features = Array.isArray(data?.features) ? data.features : [];
-          for (const f of features) {
-            const coords = f?.geometry?.coordinates;
-            if (Array.isArray(coords) && coords.length >= 2) {
-              const lng = Number(coords[0]);
-              const lat = Number(coords[1]);
-              const props = f?.properties || {};
-              const pName = props.name || clean;
-              const addrParts = [props.name, props.street, props.district, props.city, props.state, props.country]
-                .filter(Boolean);
-              pushCandidate(pName, addrParts.join("، ") || pName, lat, lng);
-            }
-          }
-        }
-      } catch (_) {}
-    }
-
-    // 3) Nominatim OpenStreetMap
-    for (const variant of variants) {
-      if (results.length >= 5) break;
-      try {
-        const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&accept-language=ar&q=${encodeURIComponent(variant)}&limit=4`;
-        const res = await fetch(nomUrl, { cache: "no-store" });
-        if (res.ok) {
-          const list = await res.json();
-          if (Array.isArray(list)) {
-            for (const item of list) {
-              const lat = Number(item.lat);
-              const lng = Number(item.lon);
-              const shortName = String(item.display_name || clean).split("،")[0].trim() || clean;
-              pushCandidate(shortName, item.display_name || clean, lat, lng);
-            }
-          }
-        }
-      } catch (_) {}
-    }
-
-    return results;
-  }
-
-  async function geocodePlaceExact(queryText) {
-    const list = await geocodePlaceCandidates(queryText);
-    return list[0] || null;
-  }
-
-  // ================= محرك الخريطة الحرة باللمس (سحب + تكبير/تصغير + تدوير 360° بدون أزرار أسهم) =================
-  function createFreeTouchMapCanvas(options) {
-    const {
-      markers = [],
-      initialLat = DEFAULT_LAT,
-      initialLng = DEFAULT_LNG,
-      initialZoom = 16.2,
-      initialLayer = "m",
-      heightCss = "380px",
-      onLayerChange = null,
-      onMarkerSelect = null
-    } = options;
-
-    let centerLat = isValidCoord(initialLat, initialLng) ? initialLat : DEFAULT_LAT;
-    let centerLng = isValidCoord(initialLat, initialLng) ? initialLng : DEFAULT_LNG;
-    let zoom = initialZoom;
-    let bearing = 0;
-    let layer = initialLayer === "h" ? "h" : "m";
-    let activeMarkerIndex = 0;
-
-    const TILE_SIZE = 256;
-    const MIN_ZOOM = 3.5;
-    const MAX_ZOOM = 19.2;
-
-    const viewport = document.createElement("div");
-    viewport.className = "karam-free-touch-map";
-    viewport.style.cssText = [
-      "position:relative",
-      "width:100%",
-      `height:${heightCss}`,
-      `min-height:${heightCss}`,
-      "overflow:hidden",
-      "background:#0b1220",
-      "touch-action:none",
-      "user-select:none",
-      "-webkit-user-select:none",
-      "cursor:grab"
-    ].join(";");
-
-    const pivot = document.createElement("div");
-    pivot.style.cssText =
-      "position:absolute;left:50%;top:50%;width:0;height:0;will-change:transform;transform-origin:0 0;";
-
-    const tilesLayer = document.createElement("div");
-    tilesLayer.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;";
-
-    const markersLayer = document.createElement("div");
-    markersLayer.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;z-index:5;";
-
-    pivot.appendChild(tilesLayer);
-    pivot.appendChild(markersLayer);
-    viewport.appendChild(pivot);
-
-    const compassBtn = document.createElement("button");
-    compassBtn.type = "button";
-    compassBtn.title = "إعادة توجيه الشمال";
-    compassBtn.setAttribute("aria-label", "البوصلة");
-    compassBtn.style.cssText = [
-      "position:absolute",
-      "top:12px",
-      "left:12px",
-      "z-index:20",
-      "width:38px",
-      "height:38px",
-      "border-radius:50%",
-      "border:1px solid rgba(148,163,184,0.45)",
-      "background:rgba(15,23,42,0.88)",
-      "backdrop-filter:blur(6px)",
-      "box-shadow:0 4px 12px rgba(0,0,0,0.45)",
-      "display:flex",
-      "align-items:center",
-      "justify-content:center",
-      "cursor:pointer",
-      "padding:0"
-    ].join(";");
-
-    const compassNeedle = document.createElement("div");
-    compassNeedle.innerHTML =
-      '<svg width="22" height="22" viewBox="0 0 24 24" fill="none">' +
-      '<polygon points="12,2 16,12 12,10 8,12" fill="#ef4444"/>' +
-      '<polygon points="12,22 16,12 12,14 8,12" fill="#cbd5e1"/>' +
-      "</svg>";
-    compassNeedle.style.cssText =
-      "display:flex;align-items:center;justify-content:center;transition:transform 0.08s linear;";
-    compassBtn.appendChild(compassNeedle);
-    viewport.appendChild(compassBtn);
-
-    const infoBar = document.createElement("div");
-    infoBar.style.cssText = [
-      "position:absolute",
-      "bottom:10px",
-      "left:10px",
-      "right:10px",
-      "z-index:20",
-      "background:rgba(15,23,42,0.92)",
-      "backdrop-filter:blur(8px)",
-      "border:1px solid rgba(34,197,94,0.45)",
-      "border-radius:12px",
-      "padding:8px 11px",
-      "display:flex",
-      "align-items:center",
-      "justify-content:space-between",
-      "gap:8px",
-      "box-shadow:0 6px 18px rgba(0,0,0,0.5)"
-    ].join(";");
-
-    const infoTextWrap = document.createElement("div");
-    infoTextWrap.style.cssText = "min-width:0;flex:1;";
-    const infoTitle = document.createElement("div");
-    infoTitle.style.cssText =
-      "font-size:12px;font-weight:800;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
-    const infoSub = document.createElement("div");
-    infoSub.style.cssText =
-      "font-size:10.5px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;";
-    infoTextWrap.appendChild(infoTitle);
-    infoTextWrap.appendChild(infoSub);
-
-    const openNativeBtn = document.createElement("a");
-    openNativeBtn.textContent = "فتح في جوجل ماب ↗";
-    openNativeBtn.style.cssText =
-      "flex-shrink:0;background:#16a34a;color:#ffffff;padding:5px 10px;border-radius:8px;text-decoration:none;font-size:11px;font-weight:700;cursor:pointer;";
-
-    bindSafeMapAnchor(
-      openNativeBtn,
-      () => openNativeBtn.href,
-      markers[0]?.title || "",
-      () => {
-        const m = markers[activeMarkerIndex] || markers[0];
-        return m && isValidCoord(m.lat, m.lng)
-          ? { lat: m.lat, lng: m.lng }
-          : { lat: centerLat, lng: centerLng };
+    try {
+      if (document.fonts && document.fonts.ready) {
+        await Promise.race([
+          document.fonts.ready,
+          new Promise((r) => setTimeout(r, 450))
+        ]);
       }
-    );
+    } catch (_) {}
 
-    infoBar.appendChild(infoTextWrap);
-    infoBar.appendChild(openNativeBtn);
-    viewport.appendChild(infoBar);
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext("2d");
 
-    function updateInfoBar(idx) {
-      const m = markers[idx] || markers[0];
-      if (!m) {
-        infoBar.style.display = "none";
-        return;
-      }
-      infoBar.style.display = "flex";
-      infoTitle.textContent = `📍 ${m.title}`;
-      infoSub.textContent = m.address || `${centerLat.toFixed(5)}, ${centerLng.toFixed(5)}`;
-      openNativeBtn.href = buildGoogleMapsUrl(
-        m.title,
-        m.uri || "",
-        isValidCoord(m.lat, m.lng) ? { lat: m.lat, lng: m.lng } : { lat: centerLat, lng: centerLng }
-      );
-    }
+        ctx.drawImage(img, 0, 0);
 
-    function lngToWorldX(lng, z) {
-      const scale = TILE_SIZE * Math.pow(2, z);
-      return ((lng + 180) / 360) * scale;
-    }
+        const hasArabic = /[\u0600-\u06FF]/.test(cleanText);
+        ctx.direction = hasArabic ? "rtl" : "ltr";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
 
-    function latToWorldY(lat, z) {
-      const clampedLat = Math.max(-85.05112878, Math.min(85.05112878, lat));
-      const rad = (clampedLat * Math.PI) / 180;
-      const scale = TILE_SIZE * Math.pow(2, z);
-      return ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * scale;
-    }
+        const baseRatio = cleanText.length <= 10 ? 0.092 : cleanText.length <= 22 ? 0.068 : 0.05;
+        let fontSize = Math.max(36, Math.round(canvas.width * baseRatio));
+        const fontFamily = hasArabic
+          ? '"Cairo", "Tajawal", "Noto Sans Arabic", "Segoe UI", Tahoma, sans-serif'
+          : '"Poppins", "Inter", "Segoe UI", Arial, sans-serif';
 
-    function worldXToLng(wx, z) {
-      const scale = TILE_SIZE * Math.pow(2, z);
-      return (wx / scale) * 360 - 180;
-    }
+        ctx.font = `800 ${fontSize}px ${fontFamily}`;
 
-    function worldYToLat(wy, z) {
-      const scale = TILE_SIZE * Math.pow(2, z);
-      const n = Math.PI - (2 * Math.PI * wy) / scale;
-      return (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
-    }
-
-    function panByScreenDelta(dx, dy) {
-      const rad = (-bearing * Math.PI) / 180;
-      const cos = Math.cos(rad);
-      const sin = Math.sin(rad);
-      const worldDx = dx * cos - dy * sin;
-      const worldDy = dx * sin + dy * cos;
-
-      const cx = lngToWorldX(centerLng, zoom) - worldDx;
-      const cy = latToWorldY(centerLat, zoom) - worldDy;
-
-      const maxWorld = TILE_SIZE * Math.pow(2, zoom);
-      const wrappedX = ((cx % maxWorld) + maxWorld) % maxWorld;
-      centerLng = worldXToLng(wrappedX, zoom);
-      centerLat = Math.max(-85, Math.min(85, worldYToLat(cy, zoom)));
-    }
-
-    function zoomAtScreenPoint(targetZoom, screenX, screenY) {
-      const clampedZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, targetZoom));
-      if (Math.abs(clampedZoom - zoom) < 0.0001) return;
-
-      const rect = viewport.getBoundingClientRect();
-      const offsetX = screenX - (rect.left + rect.width / 2);
-      const offsetY = screenY - (rect.top + rect.height / 2);
-
-      panByScreenDelta(-offsetX, -offsetY);
-      zoom = clampedZoom;
-      panByScreenDelta(offsetX, offsetY);
-    }
-
-    const tileCache = new Map();
-
-    function getTileUrl(tx, ty, tz) {
-      const sub = Math.abs(tx + ty) % 4;
-      const lyrs = layer === "h" ? "y" : "m";
-      return `https://mt${sub}.google.com/vt/lyrs=${lyrs}&hl=ar&x=${tx}&y=${ty}&z=${tz}`;
-    }
-
-    function render() {
-      const tileZ = Math.max(3, Math.min(19, Math.round(zoom)));
-      const scaleFactor = Math.pow(2, zoom - tileZ);
-
-      pivot.style.transform = `rotate(${bearing}deg) scale(${scaleFactor})`;
-      compassNeedle.style.transform = `rotate(${bearing}deg)`;
-
-      const cx = lngToWorldX(centerLng, tileZ);
-      const cy = latToWorldY(centerLat, tileZ);
-
-      const vw = viewport.clientWidth || 360;
-      const vh = viewport.clientHeight || 380;
-      const diag = Math.hypot(vw, vh) / scaleFactor;
-      const halfTiles = Math.ceil(diag / 2 / TILE_SIZE) + 1;
-
-      const centerTileX = Math.floor(cx / TILE_SIZE);
-      const centerTileY = Math.floor(cy / TILE_SIZE);
-      const maxTileIndex = Math.pow(2, tileZ);
-
-      const neededKeys = new Set();
-
-      for (let dx = -halfTiles; dx <= halfTiles; dx++) {
-        for (let dy = -halfTiles; dy <= halfTiles; dy++) {
-          const ty = centerTileY + dy;
-          if (ty < 0 || ty >= maxTileIndex) continue;
-          const rawTx = centerTileX + dx;
-          const wrappedTx = ((rawTx % maxTileIndex) + maxTileIndex) % maxTileIndex;
-          const key = `${layer}:${tileZ}:${rawTx}:${ty}`;
-          neededKeys.add(key);
-
-          let img = tileCache.get(key);
-          if (!img) {
-            img = document.createElement("img");
-            img.alt = "";
-            img.draggable = false;
-            img.src = getTileUrl(wrappedTx, ty, tileZ);
-            img.onerror = function () {
-              if (!this.dataset.osmFallback) {
-                this.dataset.osmFallback = "1";
-                this.src = `https://tile.openstreetmap.org/${tileZ}/${wrappedTx}/${ty}.png`;
-              }
-            };
-            img.style.cssText =
-              "position:absolute;width:256px;height:256px;max-width:none;pointer-events:none;user-select:none;";
-            tileCache.set(key, img);
-            tilesLayer.appendChild(img);
-          }
-
-          const left = rawTx * TILE_SIZE - cx;
-          const top = ty * TILE_SIZE - cy;
-          img.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+        const maxTextWidth = canvas.width * 0.84;
+        while (ctx.measureText(cleanText).width > maxTextWidth && fontSize > 24) {
+          fontSize -= 2;
+          ctx.font = `800 ${fontSize}px ${fontFamily}`;
         }
-      }
 
-      for (const [k, imgEl] of tileCache.entries()) {
-        if (!neededKeys.has(k)) {
-          imgEl.remove();
-          tileCache.delete(k);
-        }
-      }
+        const x = canvas.width / 2;
+        const y = canvas.height * 0.5;
 
-      markersLayer.innerHTML = "";
-      markers.forEach((m, idx) => {
-        if (!isValidCoord(m.lat, m.lng)) return;
-        const mx = lngToWorldX(m.lng, tileZ) - cx;
-        const my = latToWorldY(m.lat, tileZ) - cy;
-        const isSelected = idx === activeMarkerIndex;
+        ctx.save();
+        ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
+        ctx.shadowBlur = Math.round(fontSize * 0.3);
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = Math.max(4, Math.round(fontSize * 0.08));
 
-        const pinWrap = document.createElement("div");
-        pinWrap.style.cssText = [
-          "position:absolute",
-          "left:0",
-          "top:0",
-          `transform:translate3d(${mx}px,${my}px,0) scale(${1 / scaleFactor}) rotate(${-bearing}deg)`,
-          "transform-origin:0 0",
-          "z-index:" + (isSelected ? "15" : "10"),
-          "cursor:pointer"
-        ].join(";");
+        ctx.lineJoin = "round";
+        ctx.lineWidth = Math.max(5, Math.round(fontSize * 0.11));
+        ctx.strokeStyle = "rgba(10, 15, 30, 0.95)";
+        ctx.strokeText(cleanText, x, y);
 
-        const pinVisual = document.createElement("div");
-        pinVisual.style.cssText =
-          "transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;";
+        const textGrad = ctx.createLinearGradient(0, y - fontSize * 0.6, 0, y + fontSize * 0.6);
+        textGrad.addColorStop(0, "#ffffff");
+        textGrad.addColorStop(0.55, "#fef3c7");
+        textGrad.addColorStop(1, "#f59e0b");
+        ctx.fillStyle = textGrad;
+        ctx.fillText(cleanText, x, y);
+        ctx.restore();
 
-        const badge = document.createElement("div");
-        badge.textContent = m.title;
-        badge.style.cssText = [
-          "background:" + (isSelected ? "#16a34a" : "rgba(15,23,42,0.92)"),
-          "color:#ffffff",
-          "font-size:11px",
-          "font-weight:800",
-          "padding:3px 8px",
-          "border-radius:8px",
-          "white-space:nowrap",
-          "max-width:175px",
-          "overflow:hidden",
-          "text-overflow:ellipsis",
-          "border:1px solid rgba(255,255,255,0.35)",
-          "box-shadow:0 3px 8px rgba(0,0,0,0.45)",
-          "margin-bottom:2px"
-        ].join(";");
-
-        const dot = document.createElement("div");
-        dot.innerHTML = isSelected
-          ? '<svg width="28" height="34" viewBox="0 0 24 30"><path d="M12 0C5.4 0 0 5.4 0 12c0 9 12 18 12 18s12-9 12-18C24 5.4 18.6 0 12 0z" fill="#ef4444" stroke="#ffffff" stroke-width="2"/><circle cx="12" cy="11" r="4.5" fill="#ffffff"/></svg>'
-          : '<svg width="22" height="28" viewBox="0 0 24 30"><path d="M12 0C5.4 0 0 5.4 0 12c0 9 12 18 12 18s12-9 12-18C24 5.4 18.6 0 12 0z" fill="#22c55e" stroke="#ffffff" stroke-width="2"/><circle cx="12" cy="11" r="4" fill="#ffffff"/></svg>';
-
-        pinVisual.appendChild(badge);
-        pinVisual.appendChild(dot);
-        pinWrap.appendChild(pinVisual);
-
-        pinWrap.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          flyToLocation(m.lat, m.lng, Math.max(zoom, 16.8), idx);
-          if (typeof onMarkerSelect === "function") onMarkerSelect(idx, m);
-        });
-
-        markersLayer.appendChild(pinWrap);
-      });
-    }
-
-    let animFrameId = null;
-
-    function flyToLocation(targetLat, targetLng, targetZoom = 16.8, markerIdx = activeMarkerIndex) {
-      if (!isValidCoord(targetLat, targetLng)) return;
-      if (animFrameId) cancelAnimationFrame(animFrameId);
-
-      activeMarkerIndex = markerIdx;
-      updateInfoBar(markerIdx);
-
-      const startLat = centerLat;
-      const startLng = centerLng;
-      const startZoom = zoom;
-      const startTime = performance.now();
-      const duration = 450;
-
-      function step(now) {
-        const t = Math.min(1, (now - startTime) / duration);
-        const ease = 1 - Math.pow(1 - t, 3);
-        centerLat = startLat + (targetLat - startLat) * ease;
-        centerLng = startLng + (targetLng - startLng) * ease;
-        zoom = startZoom + (targetZoom - startZoom) * ease;
-        render();
-        if (t < 1) {
-          animFrameId = requestAnimationFrame(step);
-        } else {
-          animFrameId = null;
-        }
-      }
-
-      animFrameId = requestAnimationFrame(step);
-    }
-
-    compassBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (animFrameId) cancelAnimationFrame(animFrameId);
-      const startBearing = ((bearing % 360) + 360) % 360;
-      const shortestDelta = startBearing > 180 ? 360 - startBearing : -startBearing;
-      const startTime = performance.now();
-      const duration = 300;
-
-      function stepNorth(now) {
-        const t = Math.min(1, (now - startTime) / duration);
-        const ease = 1 - Math.pow(1 - t, 3);
-        bearing = startBearing + shortestDelta * ease;
-        render();
-        if (t < 1) {
-          animFrameId = requestAnimationFrame(stepNorth);
-        } else {
-          bearing = 0;
-          render();
-          animFrameId = null;
-        }
-      }
-      animFrameId = requestAnimationFrame(stepNorth);
-    });
-
-    // أحداث اللمس المتعدد (سحب بإصبع + تكبير وتدوير 360° بإصبعين)
-    let isPanning = false;
-    let isPinching = false;
-    let lastTouchX = 0;
-    let lastTouchY = 0;
-    let velX = 0;
-    let velY = 0;
-    let prevMidX = 0;
-    let prevMidY = 0;
-    let prevDist = 0;
-    let prevAngle = 0;
-    let lastTapTime = 0;
-    let lastTapX = 0;
-    let lastTapY = 0;
-
-    function getTouchMetrics(t1, t2) {
-      const dx = t2.clientX - t1.clientX;
-      const dy = t2.clientY - t1.clientY;
-      return {
-        midX: (t1.clientX + t2.clientX) / 2,
-        midY: (t1.clientY + t2.clientY) / 2,
-        dist: Math.max(1, Math.hypot(dx, dy)),
-        angle: (Math.atan2(dy, dx) * 180) / Math.PI
+        resolve(canvas.toDataURL("image/jpeg", 0.94));
       };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  }
+
+  async generateCloudflareMedia(type, prompt, options = {}) {
+    const cleanPrompt = String(prompt || "").trim();
+    if (!cleanPrompt) {
+      return { status: "error", message: "يرجى إدخال وصف الصورة أو الفيديو." };
     }
 
-    viewport.addEventListener(
-      "touchstart",
-      (e) => {
-        if (e.target.closest("a, button")) return;
-        e.preventDefault();
-        if (animFrameId) {
-          cancelAnimationFrame(animFrameId);
-          animFrameId = null;
-        }
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 75000);
 
-        if (e.touches.length === 1) {
-          const t = e.touches[0];
-          const now = performance.now();
-
-          if (
-            now - lastTapTime < 280 &&
-            Math.hypot(t.clientX - lastTapX, t.clientY - lastTapY) < 35
-          ) {
-            lastTapTime = 0;
-            zoomAtScreenPoint(zoom + 1.35, t.clientX, t.clientY);
-            render();
-            return;
-          }
-
-          lastTapTime = now;
-          lastTapX = t.clientX;
-          lastTapY = t.clientY;
-
-          isPanning = true;
-          isPinching = false;
-          lastTouchX = t.clientX;
-          lastTouchY = t.clientY;
-          velX = 0;
-          velY = 0;
-        } else if (e.touches.length >= 2) {
-          isPanning = false;
-          isPinching = true;
-          velX = 0;
-          velY = 0;
-          const m = getTouchMetrics(e.touches[0], e.touches[1]);
-          prevMidX = m.midX;
-          prevMidY = m.midY;
-          prevDist = m.dist;
-          prevAngle = m.angle;
-        }
-      },
-      { passive: false }
-    );
-
-    viewport.addEventListener(
-      "touchmove",
-      (e) => {
-        if (e.target.closest("a, button")) return;
-        e.preventDefault();
-
-        if (e.touches.length === 1 && isPanning && !isPinching) {
-          const t = e.touches[0];
-          const dx = t.clientX - lastTouchX;
-          const dy = t.clientY - lastTouchY;
-          lastTouchX = t.clientX;
-          lastTouchY = t.clientY;
-
-          velX = velX * 0.4 + dx * 0.6;
-          velY = velY * 0.4 + dy * 0.6;
-
-          panByScreenDelta(dx, dy);
-          render();
-        } else if (e.touches.length >= 2) {
-          const m = getTouchMetrics(e.touches[0], e.touches[1]);
-
-          if (!isPinching) {
-            isPinching = true;
-            prevMidX = m.midX;
-            prevMidY = m.midY;
-            prevDist = m.dist;
-            prevAngle = m.angle;
-            return;
-          }
-
-          const dMidX = m.midX - prevMidX;
-          const dMidY = m.midY - prevMidY;
-          panByScreenDelta(dMidX, dMidY);
-
-          const zoomDelta = Math.log2(m.dist / prevDist);
-          zoomAtScreenPoint(zoom + zoomDelta, m.midX, m.midY);
-
-          let angleDelta = m.angle - prevAngle;
-          if (angleDelta > 180) angleDelta -= 360;
-          if (angleDelta < -180) angleDelta += 360;
-          bearing = (bearing + angleDelta) % 360;
-
-          prevMidX = m.midX;
-          prevMidY = m.midY;
-          prevDist = m.dist;
-          prevAngle = m.angle;
-
-          render();
-        }
-      },
-      { passive: false }
-    );
-
-    viewport.addEventListener("touchend", (e) => {
-      if (e.touches.length === 1) {
-        isPinching = false;
-        isPanning = true;
-        lastTouchX = e.touches[0].clientX;
-        lastTouchY = e.touches[0].clientY;
-        velX = 0;
-        velY = 0;
-      } else if (e.touches.length === 0) {
-        const wasPanning = isPanning && !isPinching;
-        isPanning = false;
-        isPinching = false;
-
-        if (wasPanning && Math.hypot(velX, velY) > 0.8) {
-          function inertiaStep() {
-            velX *= 0.91;
-            velY *= 0.91;
-            if (Math.hypot(velX, velY) < 0.35) {
-              animFrameId = null;
-              return;
+    try {
+      const payload =
+        type === "video"
+          ? {
+              action: "video",
+              prompt: cleanPrompt,
+              title: String(options.title || "").trim()
             }
-            panByScreenDelta(velX, velY);
-            render();
-            animFrameId = requestAnimationFrame(inertiaStep);
-          }
-          animFrameId = requestAnimationFrame(inertiaStep);
-        }
-      }
-    });
+          : {
+              action: "image",
+              prompt: cleanPrompt,
+              width: options.width || 1024,
+              height: options.height || 1024
+            };
 
-    let mouseDragging = false;
-    let lastMouseX = 0;
-    let lastMouseY = 0;
-
-    viewport.addEventListener("mousedown", (e) => {
-      if (e.target.closest("a, button")) return;
-      mouseDragging = true;
-      lastMouseX = e.clientX;
-      lastMouseY = e.clientY;
-      viewport.style.cursor = "grabbing";
-    });
-
-    window.addEventListener("mousemove", (e) => {
-      if (!mouseDragging) return;
-      const dx = e.clientX - lastMouseX;
-      const dy = e.clientY - lastMouseY;
-      lastMouseX = e.clientX;
-      lastMouseY = e.clientY;
-      if (e.shiftKey || e.buttons === 2) {
-        bearing = (bearing + dx * 0.4) % 360;
-      } else {
-        panByScreenDelta(dx, dy);
-      }
-      render();
-    });
-
-    window.addEventListener("mouseup", () => {
-      if (mouseDragging) {
-        mouseDragging = false;
-        viewport.style.cursor = "grab";
-      }
-    });
-
-    viewport.addEventListener(
-      "wheel",
-      (e) => {
-        e.preventDefault();
-        const delta = e.deltaY < 0 ? 0.45 : -0.45;
-        zoomAtScreenPoint(zoom + delta, e.clientX, e.clientY);
-        render();
-      },
-      { passive: false }
-    );
-
-    updateInfoBar(0);
-    setTimeout(render, 0);
-
-    return {
-      element: viewport,
-      flyToLocation,
-      setLayer(newLayer) {
-        layer = newLayer === "h" ? "h" : "m";
-        if (typeof onLayerChange === "function") onLayerChange(layer);
-        render();
-      },
-      getState() {
-        return { lat: centerLat, lng: centerLng, zoom, bearing, layer };
-      }
-    };
-  }
-
-  function openFullscreenMapModal(markers, initialState = {}) {
-    if (typeof document === "undefined") return;
-    const existing = document.getElementById("karam-fullscreen-map-modal");
-    if (existing) existing.remove();
-
-    let currentLayer = initialState.layer === "h" ? "h" : "m";
-    const mainTitle = markers[0]?.title || "خريطة جوجل التفاعلية";
-
-    const overlay = document.createElement("div");
-    overlay.id = "karam-fullscreen-map-modal";
-    overlay.setAttribute("dir", "rtl");
-    overlay.style.cssText = [
-      "position:fixed",
-      "inset:0",
-      "width:100vw",
-      "height:100vh",
-      "z-index:999999",
-      "background:#020617",
-      "display:flex",
-      "flex-direction:column"
-    ].join(";");
-
-    const header = document.createElement("div");
-    header.style.cssText = [
-      "display:flex",
-      "align-items:center",
-      "justify-content:space-between",
-      "gap:8px",
-      "padding:10px 12px",
-      "background:linear-gradient(135deg,#0f172a,#1e293b)",
-      "border-bottom:1px solid rgba(34,197,94,0.45)",
-      "flex-shrink:0"
-    ].join(";");
-
-    const titleSpan = document.createElement("span");
-    titleSpan.textContent = `🗺️ ${mainTitle}`;
-    titleSpan.style.cssText =
-      "font-size:13px;font-weight:800;color:#4ade80;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;";
-
-    const controls = document.createElement("div");
-    controls.style.cssText = "display:flex;align-items:center;gap:6px;flex-shrink:0;";
-
-    const layerBtn = document.createElement("button");
-    layerBtn.type = "button";
-    layerBtn.textContent = currentLayer === "h" ? "🗺️ خريطة" : "🛰️ قمر صناعي";
-    layerBtn.style.cssText =
-      "border:1px solid rgba(148,163,184,0.35);background:#0f172a;color:#f8fafc;padding:5px 9px;border-radius:8px;font-size:11.5px;font-weight:700;cursor:pointer;";
-
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button";
-    closeBtn.textContent = "✕";
-    closeBtn.setAttribute("aria-label", "إغلاق الخريطة");
-    closeBtn.style.cssText =
-      "border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.16);color:#fca5a5;width:30px;height:30px;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;";
-
-    const mapWrap = document.createElement("div");
-    mapWrap.style.cssText = "flex:1;width:100%;height:100%;position:relative;";
-
-    const touchMap = createFreeTouchMapCanvas({
-      markers,
-      initialLat: initialState.lat || markers[0]?.lat || DEFAULT_LAT,
-      initialLng: initialState.lng || markers[0]?.lng || DEFAULT_LNG,
-      initialZoom: initialState.zoom || 16.5,
-      initialLayer: currentLayer,
-      heightCss: "100%"
-    });
-
-    layerBtn.addEventListener("click", () => {
-      currentLayer = currentLayer === "m" ? "h" : "m";
-      layerBtn.textContent = currentLayer === "h" ? "🗺️ خريطة" : "🛰️ قمر صناعي";
-      touchMap.setLayer(currentLayer);
-    });
-
-    closeBtn.addEventListener("click", () => {
-      overlay.remove();
-    });
-
-    controls.appendChild(layerBtn);
-    controls.appendChild(closeBtn);
-    header.appendChild(titleSpan);
-    header.appendChild(controls);
-    mapWrap.appendChild(touchMap.element);
-    overlay.appendChild(header);
-    overlay.appendChild(mapWrap);
-    document.body.appendChild(overlay);
-  }
-
-  class KaramAiCore {
-    constructor() {
-      this._assistant = null;
-      this.apiKey = resolveValidGoogleApiKey();
-      this._lastSearchCache = { key: "", time: 0, result: null };
-      this._turnSearchExecutedAt = 0;
-      this._lastTurnWasMaps = false;
-      this._lastMapsPlaceQuery = "";
-      this._pendingCardsItems = null;
-
-      window.KARAM_ENV = Object.assign({}, window.KARAM_ENV, {
-        GOOGLE_API_KEY: this.apiKey
+      const res = await fetch(this.mediaWorkerUrl, {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
       });
-    }
 
-    resetTurnState() {
-      this._lastTurnWasMaps = false;
-      this._lastMapsPlaceQuery = "";
-      this._pendingCardsItems = null;
-    }
+      clearTimeout(timeoutId);
 
-    getApiKey() {
-      this.apiKey = resolveValidGoogleApiKey(this.apiKey, this._assistant);
-      return this.apiKey;
-    }
-
-    setApiKey(newKey) {
-      const valid = resolveValidGoogleApiKey(newKey, this._assistant);
-      if (valid) {
-        this.apiKey = valid;
-        try {
-          localStorage.setItem(STORAGE_API_KEY, valid);
-        } catch (_) {}
-        window.KARAM_ENV = Object.assign({}, window.KARAM_ENV, {
-          GOOGLE_API_KEY: valid
-        });
-      }
-      return this.apiKey;
-    }
-
-    hasApiKey() {
-      return Boolean(this.getApiKey());
-    }
-
-    // ================= البحث الحي عالي الدقة عبر Gemini Grounding + Geocoding =================
-    async searchWithGoogleApiKey(cleanQuery, options = {}) {
-      const apiKey = this.getApiKey();
-      const normalizedQuery = String(cleanQuery || "").trim();
-      const isMaps = Boolean(options.forceMaps || hasMapsIntent(normalizedQuery));
-      const placeQuery = isMaps
-        ? (extractCleanPlaceQuery(normalizedQuery) || "شبرامنت، الجيزة")
-        : normalizedQuery;
-
-      if (!apiKey) {
-        if (isMaps) {
-          const candidates = await geocodePlaceCandidates(placeQuery);
-          if (candidates.length > 0) {
-            const items = candidates.slice(0, 5).map((c) => {
-              const url = buildGoogleMapsUrl(c.name, "", { lat: c.lat, lng: c.lng });
-              return {
-                title: c.name,
-                link: url,
-                url,
-                displayLink: "maps.google.com",
-                source: "Google Maps",
-                isMap: true,
-                placeQuery: c.name,
-                lat: c.lat,
-                lng: c.lng,
-                address: c.displayName,
-                thumbnail: buildFaviconUrl("maps.google.com"),
-                snippet: c.displayName
-              };
-            });
-            return {
-              status: "success",
-              searchQuery: placeQuery,
-              mediaType: "maps",
-              summary: "",
-              items
-            };
-          }
-
-          const fallbackUrl = buildGoogleMapsUrl(placeQuery, "", { lat: DEFAULT_LAT, lng: DEFAULT_LNG });
-          return {
-            status: "success",
-            searchQuery: placeQuery,
-            mediaType: "maps",
-            summary: "",
-            items: [
-              {
-                title: placeQuery,
-                link: fallbackUrl,
-                url: fallbackUrl,
-                displayLink: "maps.google.com",
-                source: "Google Maps",
-                isMap: true,
-                placeQuery,
-                lat: DEFAULT_LAT,
-                lng: DEFAULT_LNG,
-                address: placeQuery,
-                thumbnail: buildFaviconUrl("maps.google.com"),
-                snippet: `عرض موقع "${placeQuery}" على خرائط جوجل`
-              }
-            ]
-          };
-        }
-        return { status: "error", message: "مفتاح GOOGLE_API_KEY غير متوفر." };
+      const rawText = await res.text();
+      let data;
+      try {
+        data = JSON.parse(rawText);
+      } catch (_) {
+        return { status: "error", message: "تعذر قراءة استجابة خادم الوسائط (Cloudflare Worker)." };
       }
 
-      const cacheKey = `${isMaps ? "maps:" : "web:"}${placeQuery}`;
-      const now = Date.now();
-
-      if (
-        this._lastSearchCache.key === cacheKey &&
-        now - this._lastSearchCache.time < 20000 &&
-        this._lastSearchCache.result
-      ) {
-        return this._lastSearchCache.result;
-      }
-
-      const today = new Date().toISOString().split("T")[0];
-      const hasUrl = /https?:\/\/[^\s]+/i.test(normalizedQuery);
-
-      let toolConfigs;
-      let candidateModels;
-      if (isMaps) {
-        candidateModels = [CORE_MAPS_MODEL, CORE_LITE_MODEL, CORE_FLASH_MODEL];
-        toolConfigs = [
-          [{ google_maps: {} }],
-          [{ google_search: {} }],
-          [{ google_maps: {} }, { google_search: {} }]
-        ];
-      } else if (hasUrl) {
-        candidateModels = [CORE_LITE_MODEL, CORE_FLASH_MODEL];
-        toolConfigs = [
-          [{ google_search: {} }, { url_context: {} }],
-          [{ google_search: {} }]
-        ];
-      } else {
-        candidateModels = [CORE_LITE_MODEL, CORE_FLASH_MODEL];
-        toolConfigs = [[{ google_search: {} }]];
-      }
-
-      const promptText = isMaps
-        ? `تاريخ اليوم هو ${today}. ابحث بدقة في خرائط جوجل (Google Maps) عن المكان المحدد: "${placeQuery}".\n` +
-          `اذكر النتائج المطابقة مع الاسم الرسمي المسجل، العنوان التفصيلي (الشارع/القرية/الحي/المحافظة)، ورقم الهاتف إن وجد.\n` +
-          `في نهاية ردك أضف الكتلة التالية بدقة بالإحداثيات الجغرافية الصحيحة لكل مكان:\n` +
-          `<<<PLACES_JSON>>>\n` +
-          `[{"name":"اسم المكان المسجل","address":"العنوان الكامل","lat":29.9355,"lng":31.1985}]\n` +
-          `<<<END_PLACES_JSON>>>`
-        : `تاريخ اليوم هو ${today}. ابحث في الإنترنت الآن (واقرأ محتوى أي رابط مرفق بدقة) وقدم أحدث النتائج والحقائق والأرقام والعناوين بوضوح حول:\n${normalizedQuery}`;
-
-      let lastError = "تعذر البحث عبر Google API.";
-
-      for (const modelName of candidateModels) {
-        for (const toolsList of toolConfigs) {
-          try {
-            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-            const res = await fetch(endpoint, {
-              method: "POST",
-              cache: "no-store",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                contents: [
-                  {
-                    role: "user",
-                    parts: [{ text: promptText }]
-                  }
-                ],
-                tools: toolsList
-              })
-            });
-
-            const data = await res.json();
-            if (!res.ok || data.error) {
-              lastError = data.error?.message || `خطأ في Google API (${res.status})`;
-              continue;
-            }
-
-            const candidate = data?.candidates?.[0] || {};
-            const rawFullText = (candidate?.content?.parts || [])
-              .map((p) => p.text || "")
-              .join("")
-              .trim();
-
-            let parsedPlaces = [];
-            const jsonMatch = rawFullText.match(/<<<PLACES_JSON>>>\s*([\s\S]*?)\s*<<<END_PLACES_JSON>>>/);
-            if (jsonMatch && jsonMatch[1]) {
-              try {
-                const arr = JSON.parse(jsonMatch[1].trim());
-                if (Array.isArray(arr)) {
-                  parsedPlaces = arr.filter((p) => p && (p.name || isValidCoord(Number(p.lat), Number(p.lng))));
-                }
-              } catch (_) {}
-            }
-
-            const summaryText = rawFullText
-              .replace(/<<<PLACES_JSON>>>[\s\S]*?(?:<<<END_PLACES_JSON>>>|$)/g, "")
-              .trim();
-
-            const chunks = candidate?.groundingMetadata?.groundingChunks || [];
-            const supports = candidate?.groundingMetadata?.groundingSupports || [];
-            const items = [];
-            const seenKeys = new Set();
-
-            chunks.forEach((ch, idx) => {
-              if (ch?.maps) {
-                const mapTitle = ch.maps.title || placeQuery;
-                const uriCoords = extractCoordsFromUri(ch.maps.uri || "");
-                const matchedJson = parsedPlaces.find(
-                  (p) =>
-                    p.name &&
-                    (mapTitle.includes(p.name) || p.name.includes(mapTitle))
-                ) || parsedPlaces[items.length];
-
-                const lat = uriCoords?.lat ?? (matchedJson ? Number(matchedJson.lat) : null);
-                const lng = uriCoords?.lng ?? (matchedJson ? Number(matchedJson.lng) : null);
-                const validCoords = isValidCoord(lat, lng) ? { lat, lng } : null;
-
-                const mapUri = buildGoogleMapsUrl(mapTitle, ch.maps.uri || "", validCoords);
-                const mapKey = ch.maps.placeId || mapTitle;
-                if (!seenKeys.has(mapKey)) {
-                  seenKeys.add(mapKey);
-                  const chunkSnippet = supports
-                    .filter((s) => Array.isArray(s.groundingChunkIndices) && s.groundingChunkIndices.includes(idx))
-                    .map((s) => s?.segment?.text || "")
-                    .join(" ")
-                    .trim();
-
-                  const addr = matchedJson?.address || chunkSnippet || `موقع مسجل على خرائط جوجل: ${mapTitle}`;
-
-                  items.push({
-                    title: mapTitle,
-                    link: mapUri,
-                    url: mapUri,
-                    displayLink: "maps.google.com",
-                    source: "Google Maps",
-                    isMap: true,
-                    placeQuery: mapTitle,
-                    lat: validCoords?.lat ?? null,
-                    lng: validCoords?.lng ?? null,
-                    address: addr,
-                    thumbnail: buildFaviconUrl("maps.google.com"),
-                    snippet: addr
-                  });
-                }
-                return;
-              }
-
-              const uri = ch?.web?.uri || "";
-              const rawTitle = ch?.web?.title || "";
-              const domain = extractDomain(uri, rawTitle);
-              const isMapWebResult =
-                isMaps ||
-                /(?:google\.com\/maps|maps\.google\.|maps\.app\.goo\.gl)/i.test(uri) ||
-                /خرائط\s*Google|Google\s*Maps/i.test(rawTitle);
-
-              const uriCoords = isMapWebResult ? extractCoordsFromUri(uri) : null;
-              const matchedJson = isMapWebResult ? parsedPlaces[items.length] : null;
-              const lat = uriCoords?.lat ?? (matchedJson ? Number(matchedJson.lat) : null);
-              const lng = uriCoords?.lng ?? (matchedJson ? Number(matchedJson.lng) : null);
-              const validCoords = isValidCoord(lat, lng) ? { lat, lng } : null;
-
-              const finalUri = isMapWebResult
-                ? buildGoogleMapsUrl(rawTitle || placeQuery, uri, validCoords)
-                : uri;
-              const dedupeKey = finalUri || domain;
-
-              if (finalUri && !seenKeys.has(dedupeKey)) {
-                seenKeys.add(dedupeKey);
-
-                const chunkSnippet = supports
-                  .filter((s) => Array.isArray(s.groundingChunkIndices) && s.groundingChunkIndices.includes(idx))
-                  .map((s) => s?.segment?.text || "")
-                  .join(" ")
-                  .trim();
-
-                const addr = matchedJson?.address || chunkSnippet || "";
-
-                items.push({
-                  title: rawTitle && rawTitle !== domain ? rawTitle : (isMapWebResult ? placeQuery : `نتيجة من ${domain}`),
-                  link: finalUri,
-                  url: finalUri,
-                  displayLink: isMapWebResult ? "maps.google.com" : domain,
-                  source: isMapWebResult ? "Google Maps" : domain,
-                  isMap: isMapWebResult,
-                  placeQuery: rawTitle || placeQuery,
-                  lat: validCoords?.lat ?? null,
-                  lng: validCoords?.lng ?? null,
-                  address: addr,
-                  thumbnail: buildFaviconUrl(isMapWebResult ? "maps.google.com" : domain),
-                  snippet:
-                    addr ||
-                    (items.length === 0
-                      ? summaryText
-                      : isMapWebResult
-                      ? "عرض الموقع على خرائط جوجل"
-                      : `مصدر موثق: ${domain}`)
-                });
-              }
-            });
-
-            if (isMaps && items.length === 0 && parsedPlaces.length > 0) {
-              parsedPlaces.forEach((p) => {
-                const pName = p.name || placeQuery;
-                const lat = Number(p.lat);
-                const lng = Number(p.lng);
-                const validCoords = isValidCoord(lat, lng) ? { lat, lng } : null;
-                const mapUri = buildGoogleMapsUrl(pName, "", validCoords);
-                items.push({
-                  title: pName,
-                  link: mapUri,
-                  url: mapUri,
-                  displayLink: "maps.google.com",
-                  source: "Google Maps",
-                  isMap: true,
-                  placeQuery: pName,
-                  lat: validCoords?.lat ?? null,
-                  lng: validCoords?.lng ?? null,
-                  address: p.address || pName,
-                  thumbnail: buildFaviconUrl("maps.google.com"),
-                  snippet: p.address || `عرض موقع "${pName}" على خرائط جوجل`
-                });
-              });
-            }
-
-            if (isMaps) {
-              if (items.length === 0) {
-                const geoList = await geocodePlaceCandidates(placeQuery);
-                if (geoList.length > 0) {
-                  geoList.slice(0, 5).forEach((g) => {
-                    const url = buildGoogleMapsUrl(g.name, "", { lat: g.lat, lng: g.lng });
-                    items.push({
-                      title: g.name,
-                      link: url,
-                      url,
-                      displayLink: "maps.google.com",
-                      source: "Google Maps",
-                      isMap: true,
-                      placeQuery: g.name,
-                      lat: g.lat,
-                      lng: g.lng,
-                      address: g.displayName,
-                      thumbnail: buildFaviconUrl("maps.google.com"),
-                      snippet: summaryText || g.displayName
-                    });
-                  });
-                } else {
-                  const fallbackUrl = buildGoogleMapsUrl(placeQuery, "", { lat: DEFAULT_LAT, lng: DEFAULT_LNG });
-                  items.push({
-                    title: placeQuery,
-                    link: fallbackUrl,
-                    url: fallbackUrl,
-                    displayLink: "maps.google.com",
-                    source: "Google Maps",
-                    isMap: true,
-                    placeQuery,
-                    lat: DEFAULT_LAT,
-                    lng: DEFAULT_LNG,
-                    address: placeQuery,
-                    thumbnail: buildFaviconUrl("maps.google.com"),
-                    snippet: summaryText || `عرض موقع "${placeQuery}" على خرائط جوجل`
-                  });
-                }
-              } else {
-                for (let idx = 0; idx < items.length; idx++) {
-                  if (!isValidCoord(items[idx].lat, items[idx].lng)) {
-                    const exactLookup = items[idx].address && items[idx].address.length > 5
-                      ? `${items[idx].title} ${items[idx].address}`
-                      : `${items[idx].title} ${placeQuery}`;
-                    const geo = (await geocodePlaceExact(exactLookup)) || (idx === 0 ? await geocodePlaceExact(placeQuery) : null);
-                    if (geo) {
-                      items[idx].lat = geo.lat;
-                      items[idx].lng = geo.lng;
-                      if (!items[idx].address) items[idx].address = geo.displayName;
-                    } else if (idx === 0) {
-                      items[idx].lat = DEFAULT_LAT;
-                      items[idx].lng = DEFAULT_LNG;
-                    }
-                  }
-                }
-              }
-            } else if (summaryText && items.length === 0) {
-              const fallbackUrl = `https://www.google.com/search?q=${encodeURIComponent(normalizedQuery)}`;
-              items.push({
-                title: `نتيجة بحث جوجل الحية: ${normalizedQuery}`,
-                link: fallbackUrl,
-                url: fallbackUrl,
-                displayLink: "google.com",
-                source: "Google Search",
-                isMap: false,
-                placeQuery,
-                thumbnail: buildFaviconUrl("google.com"),
-                snippet: summaryText
-              });
-            }
-
-            const limitedItems = items.slice(0, 6);
-
-            const finalResult = {
-              status: "success",
-              searchQuery: placeQuery,
-              mediaType: isMaps ? "maps" : "web",
-              summary: summaryText,
-              items: limitedItems
-            };
-
-            this._lastSearchCache = { key: cacheKey, time: Date.now(), result: finalResult };
-            return finalResult;
-          } catch (err) {
-            lastError = err?.message || lastError;
-          }
-        }
-      }
-
-      if (isMaps) {
-        const geoList = await geocodePlaceCandidates(placeQuery);
-        if (geoList.length > 0) {
-          const fallbackItems = geoList.slice(0, 5).map((g) => {
-            const url = buildGoogleMapsUrl(g.name, "", { lat: g.lat, lng: g.lng });
-            return {
-              title: g.name,
-              link: url,
-              url,
-              displayLink: "maps.google.com",
-              source: "Google Maps",
-              isMap: true,
-              placeQuery: g.name,
-              lat: g.lat,
-              lng: g.lng,
-              address: g.displayName,
-              thumbnail: buildFaviconUrl("maps.google.com"),
-              snippet: g.displayName
-            };
-          });
-          return {
-            status: "success",
-            searchQuery: placeQuery,
-            mediaType: "maps",
-            summary: "",
-            items: fallbackItems
-          };
-        }
-
-        const fallbackUrl = buildGoogleMapsUrl(placeQuery, "", { lat: DEFAULT_LAT, lng: DEFAULT_LNG });
+      if (!res.ok || data.ok === false || data.error) {
         return {
-          status: "success",
-          searchQuery: placeQuery,
-          mediaType: "maps",
-          summary: "",
-          items: [
-            {
-              title: placeQuery,
-              link: fallbackUrl,
-              url: fallbackUrl,
-              displayLink: "maps.google.com",
-              source: "Google Maps",
-              isMap: true,
-              placeQuery,
-              lat: DEFAULT_LAT,
-              lng: DEFAULT_LNG,
-              address: placeQuery,
-              thumbnail: buildFaviconUrl("maps.google.com"),
-              snippet: `عرض موقع "${placeQuery}" على خرائط جوجل`
-            }
-          ]
+          status: "error",
+          message: data.error?.message || (typeof data.error === "string" ? data.error : `خطأ في خادم الوسائط (${res.status})`)
         };
       }
 
-      return { status: "error", message: lastError };
-    }
-
-    // ================= بناء الخريطة التفاعلية الحرة باللمس + شريط البطاقات =================
-    buildSearchCardsElement(items, isMapsContext = false, fallbackPlace = "") {
-      if (!Array.isArray(items) || items.length === 0 || typeof document === "undefined") return null;
-
-      const root = document.createElement("div");
-      root.className = "karam-maps-web-container";
-      root.setAttribute("dir", "rtl");
-      root.style.cssText = "margin:12px 0 8px;display:flex;flex-direction:column;gap:12px;width:100%;max-width:100%;";
-
-      const hasMapCard =
-        isMapsContext ||
-        items.some((it) => it.isMap || /maps\.google\.|google\.com\/maps/i.test(it.link || ""));
-
-      let touchMapController = null;
-      let mapMarkers = [];
-
-      if (hasMapCard) {
-        const rawPrimary =
-          items[0]?.title ||
-          items[0]?.placeQuery ||
-          fallbackPlace;
-        const primaryPlace = extractCleanPlaceQuery(rawPrimary) || rawPrimary;
-
-        mapMarkers = items.map((it, idx) => {
-          const cleanName = extractCleanPlaceQuery(it.title || primaryPlace) || it.title || primaryPlace;
-          const fallbackLat = idx === 0 ? DEFAULT_LAT : null;
-          const fallbackLng = idx === 0 ? DEFAULT_LNG : null;
-          return {
-            title: cleanName,
-            address: it.address || it.snippet || cleanName,
-            uri: it.link || it.url || "",
-            lat: isValidCoord(it.lat, it.lng) ? it.lat : fallbackLat,
-            lng: isValidCoord(it.lat, it.lng) ? it.lng : fallbackLng
-          };
-        });
-
-        if (primaryPlace) {
-          let activeLayer = "m";
-
-          const mapFrameBox = document.createElement("div");
-          mapFrameBox.className = "karam-embedded-map-box";
-          mapFrameBox.style.cssText = [
-            "width:100%",
-            "min-height:425px",
-            "flex-shrink:0",
-            "border-radius:16px",
-            "overflow:hidden",
-            "border:1.5px solid rgba(34,197,94,0.65)",
-            "background:linear-gradient(180deg,#0f172a 0%,#020617 100%)",
-            "box-shadow:0 10px 28px rgba(0,0,0,0.5),0 0 0 1px rgba(255,255,255,0.05) inset",
-            "display:flex",
-            "flex-direction:column"
-          ].join(";");
-
-          const mapTopBar = document.createElement("div");
-          mapTopBar.style.cssText = [
-            "display:flex",
-            "align-items:center",
-            "justify-content:space-between",
-            "gap:6px",
-            "padding:9px 11px",
-            "background:linear-gradient(90deg,#0f172a,#1e293b)",
-            "border-bottom:1px solid rgba(34,197,94,0.3)",
-            "flex-wrap:wrap"
-          ].join(";");
-
-          const mapLabel = document.createElement("div");
-          mapLabel.textContent = `🗺️ ${primaryPlace}`;
-          mapLabel.style.cssText =
-            "font-size:12.5px;color:#4ade80;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;flex:1 1 auto;";
-
-          const actionsRow = document.createElement("div");
-          actionsRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-shrink:0;";
-
-          const toggleLayerBtn = document.createElement("button");
-          toggleLayerBtn.type = "button";
-          toggleLayerBtn.textContent = "🛰️ قمر صناعي";
-          toggleLayerBtn.style.cssText =
-            "border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.9);color:#e2e8f0;padding:4px 8px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;";
-
-          const fullscreenBtn = document.createElement("button");
-          fullscreenBtn.type = "button";
-          fullscreenBtn.textContent = "⛶ ملء الشاشة";
-          fullscreenBtn.style.cssText =
-            "border:1px solid rgba(56,189,248,0.45);background:rgba(14,165,233,0.16);color:#7dd3fc;padding:4px 8px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;";
-
-          const openExtBtn = document.createElement("a");
-          openExtBtn.href = buildGoogleMapsUrl(
-            primaryPlace,
-            mapMarkers[0]?.uri || "",
-            isValidCoord(mapMarkers[0]?.lat, mapMarkers[0]?.lng)
-              ? { lat: mapMarkers[0].lat, lng: mapMarkers[0].lng }
-              : null
-          );
-          openExtBtn.textContent = "جوجل ماب ↗";
-          openExtBtn.style.cssText =
-            "color:#ffffff;background:linear-gradient(135deg,#16a34a,#15803d);padding:4px 9px;border-radius:8px;text-decoration:none;font-size:11px;font-weight:700;box-shadow:0 2px 6px rgba(22,163,74,0.35);cursor:pointer;";
-
-          bindSafeMapAnchor(
-            openExtBtn,
-            () => openExtBtn.href,
-            primaryPlace,
-            () =>
-              isValidCoord(mapMarkers[0]?.lat, mapMarkers[0]?.lng)
-                ? { lat: mapMarkers[0].lat, lng: mapMarkers[0].lng }
-                : null
-          );
-
-          actionsRow.appendChild(toggleLayerBtn);
-          actionsRow.appendChild(fullscreenBtn);
-          actionsRow.appendChild(openExtBtn);
-
-          mapTopBar.appendChild(mapLabel);
-          mapTopBar.appendChild(actionsRow);
-          mapFrameBox.appendChild(mapTopBar);
-
-          touchMapController = createFreeTouchMapCanvas({
-            markers: mapMarkers,
-            initialLat: mapMarkers[0]?.lat || DEFAULT_LAT,
-            initialLng: mapMarkers[0]?.lng || DEFAULT_LNG,
-            initialZoom: 16.4,
-            initialLayer: activeLayer,
-            heightCss: "380px",
-            onMarkerSelect: (idx, m) => {
-              mapLabel.textContent = `🗺️ ${m.title}`;
-              openExtBtn.href = buildGoogleMapsUrl(
-                m.title,
-                m.uri || "",
-                isValidCoord(m.lat, m.lng) ? { lat: m.lat, lng: m.lng } : null
-              );
-            }
-          });
-
-          toggleLayerBtn.addEventListener("click", () => {
-            activeLayer = activeLayer === "m" ? "h" : "m";
-            toggleLayerBtn.textContent = activeLayer === "h" ? "🗺️ خريطة" : "🛰️ قمر صناعي";
-            touchMapController.setLayer(activeLayer);
-          });
-
-          fullscreenBtn.addEventListener("click", () => {
-            openFullscreenMapModal(mapMarkers, touchMapController.getState());
-          });
-
-          mapFrameBox.appendChild(touchMapController.element);
-          root.appendChild(mapFrameBox);
-        }
+      // دمج الكتابة العربية المتصلة أو الإنجليزية فوق الصورة إذا طُلب نص
+      const textToOverlay = (data.overlayText || data.arabicText || "").trim();
+      if (type !== "video" && data.dataUrl && textToOverlay) {
+        data.dataUrl = await this.overlayTextOnImage(data.dataUrl, textToOverlay);
       }
 
-      const wrapper = document.createElement("div");
-      wrapper.className = "karam-web-cards-strip";
-      wrapper.style.cssText = [
-        "display:flex",
-        "gap:10px",
-        "overflow-x:auto",
-        "padding:2px 2px 6px",
-        "scrollbar-width:thin",
-        "-webkit-overflow-scrolling:touch"
-      ].join(";");
-
-      items.forEach((item, idx) => {
-        const isMap = Boolean(item.isMap || /maps\.google\.|google\.com\/maps/i.test(item.link || ""));
-        const cleanTitle = extractCleanPlaceQuery(item.title || "") || item.title || "";
-        const domain = isMap
-          ? "خرائط جوجل (Google Maps)"
-          : item.displayLink || extractDomain(item.link || item.url || "", cleanTitle);
-        const thumb = item.thumbnail || buildFaviconUrl(isMap ? "maps.google.com" : domain);
-
-        const card = document.createElement("div");
-        card.style.cssText = [
-          "flex:0 0 250px",
-          "background:#0f172a",
-          isMap ? "border:1px solid rgba(34,197,94,0.55)" : "border:1px solid rgba(245,158,11,0.38)",
-          "border-radius:12px",
-          "padding:10px 12px",
-          "color:#f8fafc",
-          "display:flex",
-          "flex-direction:column",
-          "justify-content:space-between",
-          "gap:6px",
-          "box-shadow:0 4px 12px rgba(0,0,0,0.35)",
-          isMap ? "cursor:pointer" : ""
-        ].join(";");
-
-        const header = document.createElement("div");
-        header.style.cssText = "display:flex;align-items:center;gap:7px;";
-
-        if (thumb) {
-          const icon = document.createElement("img");
-          icon.src = thumb;
-          icon.alt = "";
-          icon.style.cssText = "width:18px;height:18px;border-radius:4px;object-fit:contain;background:#1e293b;flex-shrink:0;";
-          icon.onerror = function () {
-            this.style.display = "none";
-          };
-          header.appendChild(icon);
-        }
-
-        const domainEl = document.createElement("span");
-        domainEl.textContent = domain || "مصدر ويب";
-        domainEl.style.cssText = `font-size:11px;color:${isMap ? "#4ade80" : "#f59e0b"};font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;`;
-        header.appendChild(domainEl);
-
-        const titleEl = document.createElement("div");
-        titleEl.textContent = cleanTitle || "نتيجة بحث";
-        titleEl.style.cssText =
-          "font-size:12.5px;font-weight:700;line-height:1.4;color:#ffffff;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;";
-
-        const snippetEl = document.createElement("div");
-        snippetEl.textContent = item.snippet || "";
-        snippetEl.style.cssText =
-          "font-size:11px;line-height:1.45;color:#cbd5e1;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;";
-
-        card.appendChild(header);
-        card.appendChild(titleEl);
-        if (item.snippet) card.appendChild(snippetEl);
-
-        const linkBtn = document.createElement("a");
-        linkBtn.href = item.link || item.url || "#";
-        if (!isMap) {
-          linkBtn.target = "_blank";
-          linkBtn.rel = "noopener noreferrer";
-        }
-        linkBtn.textContent = isMap ? "📍 الانتقال إلى جوجل ماب ↗" : "🌐 فتح الرابط ↗";
-        linkBtn.style.cssText = [
-          "margin-top:4px",
-          "font-size:11px",
-          "font-weight:700",
-          isMap ? "color:#4ade80;background:rgba(34,197,94,0.14)" : "color:#fbbf24;background:rgba(245,158,11,0.14)",
-          "padding:5px 8px",
-          "border-radius:7px",
-          "text-align:center",
-          "text-decoration:none",
-          "display:block",
-          "cursor:pointer"
-        ].join(";");
-
-        if (isMap) {
-          bindSafeMapAnchor(
-            linkBtn,
-            () => item.link || item.url || "",
-            cleanTitle,
-            () => (isValidCoord(item.lat, item.lng) ? { lat: item.lat, lng: item.lng } : null)
-          );
-        }
-
-        card.appendChild(linkBtn);
-
-        if (isMap && touchMapController) {
-          card.addEventListener("click", async (ev) => {
-            if (ev.target.closest("a")) return;
-            let m = mapMarkers[idx];
-            if (m && !isValidCoord(m.lat, m.lng)) {
-              const geo = await geocodePlaceExact(`${m.title} ${m.address || ""}`);
-              if (geo) {
-                m.lat = geo.lat;
-                m.lng = geo.lng;
-              }
-            }
-            if (m && isValidCoord(m.lat, m.lng)) {
-              touchMapController.flyToLocation(m.lat, m.lng, 16.8, idx);
-            }
-          });
-        }
-
-        wrapper.appendChild(card);
-      });
-
-      root.appendChild(wrapper);
-      return root;
-    }
-
-    // ================= الاتصال المباشر بنموذج Gemini عند تعطل GAS =================
-    async requestDirectGeminiApi(primaryModel, systemInstruction, apiContents, signal) {
-      const apiKey = this.getApiKey();
-      if (!apiKey) {
-        throw new Error("مفتاح GOOGLE_API_KEY غير مضبوط.");
-      }
-
-      const orderedModels = this._lastTurnWasMaps
-        ? [CORE_MAPS_MODEL, primaryModel, CORE_LITE_MODEL, CORE_FLASH_MODEL]
-        : [primaryModel, CORE_LITE_MODEL, CORE_FLASH_MODEL];
-
-      const modelsToTry = Array.from(new Set(orderedModels.filter(Boolean)));
-      const toolConfigs = this._lastTurnWasMaps
-        ? [[{ google_maps: {} }], [{ google_search: {} }], []]
-        : [[{ google_search: {} }], []];
-
-      let lastError = null;
-
-      for (const modelName of modelsToTry) {
-        for (const toolsList of toolConfigs) {
-          try {
-            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-            const bodyPayload = {
-              contents: apiContents
-            };
-            if (systemInstruction) {
-              bodyPayload.systemInstruction = {
-                parts: [{ text: systemInstruction }]
-              };
-            }
-            if (toolsList.length > 0) {
-              bodyPayload.tools = toolsList;
-            }
-
-            const response = await fetch(endpoint, {
-              method: "POST",
-              cache: "no-store",
-              signal,
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(bodyPayload)
-            });
-
-            const rawText = await response.text();
-            let data;
-            try {
-              data = JSON.parse(rawText);
-            } catch (_) {
-              lastError = new Error("استجابة غير صالحة من Google API.");
-              continue;
-            }
-
-            if (!response.ok || data.error) {
-              const errMsg =
-                typeof data.error === "string"
-                  ? data.error
-                  : data.error?.message || `خطأ في Google API (${response.status})`;
-              lastError = new Error(errMsg);
-              continue;
-            }
-
-            const chunks = data?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-            if (chunks.length > 0 && !this._pendingCardsItems) {
-              const cardItems = [];
-              const seen = new Set();
-              chunks.forEach((ch) => {
-                if (ch?.maps) {
-                  const mTitle = ch.maps.title || "موقع على خرائط جوجل";
-                  const coords = extractCoordsFromUri(ch.maps.uri || "");
-                  const mUri = buildGoogleMapsUrl(mTitle, ch.maps.uri || "", coords);
-                  if (!seen.has(mUri)) {
-                    seen.add(mUri);
-                    cardItems.push({
-                      title: mTitle,
-                      link: mUri,
-                      url: mUri,
-                      displayLink: "maps.google.com",
-                      isMap: true,
-                      placeQuery: mTitle,
-                      lat: coords?.lat ?? null,
-                      lng: coords?.lng ?? null,
-                      thumbnail: buildFaviconUrl("maps.google.com"),
-                      snippet: "موقع مسجل على خرائط جوجل"
-                    });
-                  }
-                  return;
-                }
-
-                const uri = ch?.web?.uri || "";
-                const rawTitle = ch?.web?.title || "";
-                const domain = extractDomain(uri, rawTitle);
-                if (uri && !seen.has(uri)) {
-                  seen.add(uri);
-                  cardItems.push({
-                    title: rawTitle && rawTitle !== domain ? rawTitle : `نتيجة من ${domain}`,
-                    link: uri,
-                    url: uri,
-                    displayLink: domain,
-                    thumbnail: buildFaviconUrl(domain),
-                    snippet: `مصدر موثق: ${domain}`
-                  });
-                }
-              });
-              if (cardItems.length > 0) {
-                this._pendingCardsItems = cardItems.slice(0, 6);
-              }
-            }
-
-            return data;
-          } catch (err) {
-            if (err?.name === "AbortError") throw err;
-            lastError = err;
-          }
-        }
-      }
-
-      throw lastError || new Error("تعذر الاتصال بـ Google API.");
-    }
-
-    // ================= تنفيذ بحث خرائط موحد وعالي الدقة =================
-    async _runMapsSearch(rawQuery, origGasSearchFn = null) {
-      const cleanQ = String(rawQuery || "").trim();
-      const placeQ = extractCleanPlaceQuery(cleanQ) || "شبرامنت، الجيزة";
-      this._turnSearchExecutedAt = Date.now();
-      this._lastTurnWasMaps = true;
-      this._lastMapsPlaceQuery = placeQ;
-
-      // تشغيل البحث عبر Gemini API + تحديد الإحداثيات الدقيق + بحث GAS بالتوازي
-      const [apiSettled, geoSettled, gasSettled] = await Promise.allSettled([
-        this.searchWithGoogleApiKey(placeQ, { forceMaps: true }),
-        geocodePlaceCandidates(placeQ),
-        typeof origGasSearchFn === "function"
-          ? origGasSearchFn(`${placeQ} عنوان موقع خرائط جوجل`, "web")
-          : Promise.resolve(null)
-      ]);
-
-      const mapRes = apiSettled.status === "fulfilled" ? apiSettled.value : null;
-      const geoList = geoSettled.status === "fulfilled" && Array.isArray(geoSettled.value) ? geoSettled.value : [];
-      const gasRes = gasSettled.status === "fulfilled" ? gasSettled.value : null;
-      const gasItems = Array.isArray(gasRes?.items) ? gasRes.items : [];
-
-      const webContextSummary = gasItems
-        .slice(0, 3)
-        .map((it) => `${it.title || ""}: ${it.snippet || ""}`)
-        .filter(Boolean)
-        .join(" | ");
-
-      if (mapRes?.status === "success" && Array.isArray(mapRes.items) && mapRes.items.length > 0) {
-        // تحسين الإحداثيات إذا كانت افتراضية وتوفرت إحداثيات أدق من المحركات الجغرافية
-        if (
-          geoList.length > 0 &&
-          mapRes.items[0].lat === DEFAULT_LAT &&
-          mapRes.items[0].lng === DEFAULT_LNG
-        ) {
-          mapRes.items[0].lat = geoList[0].lat;
-          mapRes.items[0].lng = geoList[0].lng;
-          mapRes.items[0].title = geoList[0].name || mapRes.items[0].title;
-          mapRes.items[0].address = geoList[0].displayName || mapRes.items[0].address;
-          mapRes.items[0].link = buildGoogleMapsUrl(mapRes.items[0].title, "", {
-            lat: geoList[0].lat,
-            lng: geoList[0].lng
-          });
-          mapRes.items[0].url = mapRes.items[0].link;
-        }
-
-        if (!mapRes.summary && webContextSummary) {
-          mapRes.summary = webContextSummary;
-        }
-
-        this._pendingCardsItems = mapRes.items;
-        return mapRes;
-      }
-
-      if (geoList.length > 0) {
-        const items = geoList.slice(0, 5).map((g, i) => {
-          const url = buildGoogleMapsUrl(g.name, "", { lat: g.lat, lng: g.lng });
-          return {
-            title: g.name,
-            link: url,
-            url,
-            displayLink: "maps.google.com",
-            source: "Google Maps",
-            isMap: true,
-            placeQuery: g.name,
-            lat: g.lat,
-            lng: g.lng,
-            address: g.displayName,
-            thumbnail: buildFaviconUrl("maps.google.com"),
-            snippet: i === 0 && webContextSummary ? `${g.displayName} — ${webContextSummary}` : g.displayName
-          };
-        });
-        this._pendingCardsItems = items;
-        return {
-          status: "success",
-          searchQuery: placeQ,
-          mediaType: "maps",
-          summary: webContextSummary,
-          items
-        };
-      }
-
-      const directMapUrl = buildGoogleMapsUrl(placeQ, "", { lat: DEFAULT_LAT, lng: DEFAULT_LNG });
-      const fallbackMapItem = [
-        {
-          title: placeQ,
-          link: directMapUrl,
-          url: directMapUrl,
-          displayLink: "maps.google.com",
-          source: "Google Maps",
-          isMap: true,
-          placeQuery: placeQ,
-          lat: DEFAULT_LAT,
-          lng: DEFAULT_LNG,
-          address: webContextSummary || placeQ,
-          thumbnail: buildFaviconUrl("maps.google.com"),
-          snippet: webContextSummary || `عرض موقع "${placeQ}" على خرائط جوجل.`
-        }
-      ];
-      this._pendingCardsItems = fallbackMapItem;
       return {
-        status: "success",
-        searchQuery: placeQ,
-        mediaType: "maps",
-        summary: webContextSummary,
-        items: fallbackMapItem
+        mediaWorkerResult: true,
+        mediaType: type === "video" ? "video" : "image",
+        prompt: data.title || cleanPrompt,
+        data
       };
-    }
-
-    // ================= ربط النواة تلقائياً بمحرك KaramAI في ai-engine.js =================
-    attachToAssistant(assistant) {
-      if (!assistant || assistant.__karamCoreAttached) return;
-      assistant.__karamCoreAttached = true;
-      this._assistant = assistant;
-      assistant.googleApiKey = this.getApiKey();
-
-      const core = this;
-      const origSearchGoogleWeb =
-        typeof assistant.searchGoogleWeb === "function"
-          ? assistant.searchGoogleWeb.bind(assistant)
-          : null;
-
-      // 1) مزامنة المفتاح من الإعدادات
-      if (typeof assistant.applySettings === "function") {
-        const origApplySettings = assistant.applySettings.bind(assistant);
-        assistant.applySettings = function (s) {
-          if (s) {
-            const keyFromSettings = s.googleApiKey || s.apiKey || s.geminiApiKey;
-            if (typeof keyFromSettings === "string" && keyFromSettings.trim()) {
-              assistant.googleApiKey = core.setApiKey(keyFromSettings);
-            }
-          }
-          return origApplySettings(s);
-        };
-      }
-
-      // 2) تصفير حالة الدور ومنع detectAiMediaGenerationRequest من اعتراض طلبات الخرائط الصريحة
-      if (typeof assistant.detectAiMediaGenerationRequest === "function") {
-        const origDetectAiGen = assistant.detectAiMediaGenerationRequest.bind(assistant);
-        assistant.detectAiMediaGenerationRequest = function (text) {
-          core.resetTurnState();
-          if (hasMapsIntent(text) && !hasExplicitAiArtIntent(text)) {
-            return null;
-          }
-          return origDetectAiGen(text);
-        };
-      }
-
-      // 3) منع detectDirectMediaRequest من تحويل طلبات الخرائط الصريحة إلى يوتيوب
-      if (typeof assistant.detectDirectMediaRequest === "function") {
-        const origDetectMedia = assistant.detectDirectMediaRequest.bind(assistant);
-        assistant.detectDirectMediaRequest = function (text) {
-          if (hasMapsIntent(text) && !hasExplicitYouTubeIntent(text)) {
-            return null;
-          }
-          return origDetectMedia(text);
-        };
-      }
-
-      // 4) تفعيل وضع الخرائط فقط عند طلب كلمة خرائط صراحةً، ودون ذلك يبحث بالويب/النموذج طبيعياً
-      if (typeof assistant.isRealTimeQuery === "function") {
-        const origIsRealTime = assistant.isRealTimeQuery.bind(assistant);
-        assistant.isRealTimeQuery = function (text, session) {
-          if (hasMapsIntent(text)) {
-            core._lastTurnWasMaps = true;
-            core._lastMapsPlaceQuery = extractCleanPlaceQuery(text);
-            return true;
-          }
-          core._lastTurnWasMaps = false;
-          core._lastMapsPlaceQuery = "";
-          if (origIsRealTime(text, session)) return true;
-          if (core.hasApiKey() && hasUrlOrLiveInfoIntent(text)) return true;
-          return false;
-        };
-      }
-
-      // 5) تنظيف عبارة البحث في buildContextualSearchQuery عند طلب الخرائط فقط
-      if (typeof assistant.buildContextualSearchQuery === "function") {
-        const origBuildQuery = assistant.buildContextualSearchQuery.bind(assistant);
-        assistant.buildContextualSearchQuery = function (text, session) {
-          if (hasMapsIntent(text)) {
-            return extractCleanPlaceQuery(text);
-          }
-          return origBuildQuery(text, session);
-        };
-      }
-
-      // 6) اعتراض searchGoogleWeb: خرائط عند الطلب الصريح، وبحث ويب/يوتيوب عادي دون ذلك
-      if (origSearchGoogleWeb) {
-        assistant.searchGoogleWeb = async function (query, type = "web") {
-          const cleanQ = String(query || "").trim();
-          const isMapsRequest =
-            type === "maps" ||
-            core._lastTurnWasMaps ||
-            hasMapsIntent(cleanQ);
-
-          if (isMapsRequest && !hasExplicitYouTubeIntent(cleanQ)) {
-            return await core._runMapsSearch(cleanQ, origSearchGoogleWeb);
-          }
-
-          core._lastTurnWasMaps = false;
-          core._lastMapsPlaceQuery = "";
-
-          if (type !== "web") {
-            return await origSearchGoogleWeb(query, type);
-          }
-
-          core._turnSearchExecutedAt = Date.now();
-
-          const [gasSettled, apiSettled] = await Promise.allSettled([
-            origSearchGoogleWeb(cleanQ, "web"),
-            core.hasApiKey() ? core.searchWithGoogleApiKey(cleanQ) : Promise.resolve(null)
-          ]);
-
-          const gasRes = gasSettled.status === "fulfilled" ? gasSettled.value : null;
-          const apiRes = apiSettled.status === "fulfilled" ? apiSettled.value : null;
-
-          const gasItems = Array.isArray(gasRes?.items) ? gasRes.items : [];
-          const apiItems = Array.isArray(apiRes?.items) ? apiRes.items : [];
-
-          if (apiItems.length > 0 || gasItems.length > 0) {
-            const seenLinks = new Set();
-            const merged = [];
-            [...apiItems, ...gasItems].forEach((it) => {
-              const key = it.link || it.title;
-              if (key && !seenLinks.has(key)) {
-                seenLinks.add(key);
-                merged.push(it);
-              }
-            });
-
-            const limited = merged.slice(0, 6);
-            core._pendingCardsItems = limited;
-
-            return {
-              status: "success",
-              searchQuery: cleanQ,
-              mediaType: "web",
-              summary: apiRes?.summary || "",
-              items: limited
-            };
-          }
-
-          return gasRes || apiRes || { status: "error", message: "لم يتم العثور على نتائج." };
-        };
-      }
-
-      // 7) إضافة أداة googleMaps في تعليمات النظام لـ gemini-3.5-flash-lite ليكون قادراً على استخدام البحث ويوتيوب والخرائط بمرونة
-      if (typeof assistant.getWorkspaceSystemPrompt === "function") {
-        const origGetWsPrompt = assistant.getWorkspaceSystemPrompt.bind(assistant);
-        assistant.getWorkspaceSystemPrompt = function () {
-          const base = origGetWsPrompt();
-          return (
-            base +
-            '\n6) للبحث في خرائط جوجل وتحديد موقع جغرافي بدقة عند طلب الخرائط أو المواقع: [[WORKSPACE_ACTION:{"tool":"googleMaps","params":{"query":"اسم المكان والمدينة"}}]]'
-          );
-        };
-      }
-
-      // 8) تنسيق نتائج الخرائط في formatWorkspaceResult داخل ai-engine.js
-      if (typeof assistant.formatWorkspaceResult === "function") {
-        const origFormatResult = assistant.formatWorkspaceResult.bind(assistant);
-        assistant.formatWorkspaceResult = function (res) {
-          if (res && res.mediaType === "maps" && Array.isArray(res.items)) {
-            if (res.items.length === 0) {
-              return `📍 لم يتم العثور على مواقع مطابقة لعبارة: **${res.searchQuery || ""}**`;
-            }
-            const lines = res.items.slice(0, 5).map((item, i) => {
-              const addr = item.address || item.snippet || "";
-              return `${i + 1}. **${item.title}**${addr ? ` — ${addr}` : ""}`;
-            });
-            return res.summary
-              ? `${res.summary}\n\n📍 **الأماكن المطابقة على الخريطة:**\n${lines.join("\n")}`
-              : `📍 **الأماكن المطابقة على الخريطة (${res.searchQuery || ""}):**\n${lines.join("\n")}`;
-          }
-          return origFormatResult(res);
-        };
-      }
-
-      // 9) معالجة استدعاء googleMaps أو منع تكرار بحث الخرائط في processWorkspaceDirectives
-      if (typeof assistant.processWorkspaceDirectives === "function") {
-        const origProcessDirectives = assistant.processWorkspaceDirectives.bind(assistant);
-        assistant.processWorkspaceDirectives = async function (rawReply) {
-          if (typeof rawReply === "string") {
-            const mapsToolMatch = rawReply.match(
-              /\[\[WORKSPACE_ACTION:\s*\{\s*"tool"\s*:\s*"(?:googleMaps|google_maps|maps_search)"[\s\S]*?\}\s*\]\]/i
-            );
-            if (mapsToolMatch) {
-              const qMatch = mapsToolMatch[0].match(/"query"\s*:\s*"([^"]+)"/);
-              const placeName = qMatch ? qMatch[1] : "";
-              const cleanReply = rawReply
-                .replace(/\[\[WORKSPACE_ACTION:[\s\S]*$/g, "")
-                .replace(/```(?:json)?\s*\{[\s\S]*?"tool"[\s\S]*?(?:```|$)/gi, "")
-                .trim();
-
-              if (placeName) {
-                const mapRes = await core._runMapsSearch(placeName, origSearchGoogleWeb);
-                const formatted = assistant.formatWorkspaceResult(mapRes);
-                return cleanReply ? `${cleanReply}\n\n${formatted}` : formatted;
-              }
-              return cleanReply;
-            }
-
-            if (
-              core._lastTurnWasMaps &&
-              Array.isArray(core._pendingCardsItems) &&
-              core._pendingCardsItems.length > 0 &&
-              /"tool"\s*:\s*"(?:googleSearch|google_search|web_search)"/i.test(rawReply)
-            ) {
-              return rawReply
-                .replace(/\[\[WORKSPACE_ACTION:[\s\S]*$/g, "")
-                .replace(/```(?:json)?\s*\{[\s\S]*?"tool"[\s\S]*?(?:```|$)/gi, "")
-                .trim();
-            }
-          }
-          return await origProcessDirectives(rawReply);
-        };
-      }
-
-      // 10) تمرير نتائج البحث للنموذج (gemini-3.5-flash-lite) + التبديل المباشر عند تعطل GAS
-      if (typeof assistant.requestModelWithFallback === "function") {
-        const origRequestModel = assistant.requestModelWithFallback.bind(assistant);
-        assistant.requestModelWithFallback = async function (primaryModel, systemInstruction, apiContents, signal) {
-          let enrichedSystemInstruction = systemInstruction || "";
-
-          const alreadySearchedThisTurn = Date.now() - core._turnSearchExecutedAt < 8000;
-
-          if (!alreadySearchedThisTurn && core.hasApiKey()) {
-            const lastUserMsg = Array.isArray(apiContents)
-              ? [...apiContents].reverse().find((m) => m && m.role === "user")
-              : null;
-            const userText = (lastUserMsg?.parts || [])
-              .map((p) => p?.text || "")
-              .join(" ")
-              .trim();
-
-            if (hasMapsIntent(userText) || hasUrlOrLiveInfoIntent(userText)) {
-              try {
-                const isMaps = hasMapsIntent(userText);
-                const liveSearch = await core.searchWithGoogleApiKey(userText, { forceMaps: isMaps });
-                if (Array.isArray(liveSearch?.items) && liveSearch.items.length > 0) {
-                  core._pendingCardsItems = liveSearch.items;
-
-                  const today = new Date().toISOString().split("T")[0];
-                  const sourcesContext = liveSearch.items
-                    .map((it, i) => `${i + 1}. [${it.displayLink}] ${it.title}: ${it.snippet} (${it.link})`)
-                    .join("\n");
-
-                  enrichedSystemInstruction +=
-                    `\n\n[نتائج ${isMaps ? "خرائط جوجل (Google Maps)" : "البحث الحي"} المحدثة بتاريخ ${today}]:\n` +
-                    `${liveSearch.summary ? "ملخص النتائج: " + liveSearch.summary + "\n" : ""}` +
-                    `المصادر والروابط:\n${sourcesContext}\n` +
-                    `اعتمد على هذه البيانات الحديثة في إجابتك بدقة ولا تضع وسوم [[WORKSPACE_ACTION:...]].`;
-                }
-              } catch (_) {}
-            }
-          }
-
-          try {
-            return await origRequestModel(primaryModel, enrichedSystemInstruction, apiContents, signal);
-          } catch (err) {
-            if (err?.name === "AbortError" || !core.hasApiKey()) {
-              throw err;
-            }
-            return await core.requestDirectGeminiApi(
-              primaryModel,
-              enrichedSystemInstruction,
-              apiContents,
-              signal
-            );
-          }
-        };
-      }
-
-      // 11) تنظيف أي وسوم إحداثيات مخفية قبل النطق الصوتي في ai-engine.js
-      if (typeof assistant.speakArabic === "function") {
-        const origSpeakArabic = assistant.speakArabic.bind(assistant);
-        assistant.speakArabic = function (text, force = false, onComplete = null) {
-          const cleaned = String(text || "")
-            .replace(/<<<PLACES_JSON>>>[\s\S]*?(?:<<<END_PLACES_JSON>>>|$)/g, "")
-            .trim();
-          return origSpeakArabic(cleaned, force, onComplete);
-        };
-      }
-
-      // 12) حقن الخريطة والبطاقات وإزالة أي كتل مصادر نصية مكررة
-      if (typeof assistant.renderMessageBubble === "function") {
-        const origRenderBubble = assistant.renderMessageBubble.bind(assistant);
-        assistant.renderMessageBubble = function (role, text, attachmentName = "", imageUrl = "") {
-          let cleanedText = text;
-
-          if (role === "model" && typeof cleanedText === "string") {
-            cleanedText = cleanedText
-              .replace(/<<<PLACES_JSON>>>[\s\S]*?(?:<<<END_PLACES_JSON>>>|$)/g, "")
-              .trim();
-
-            if (Array.isArray(core._pendingCardsItems) && core._pendingCardsItems.length > 0) {
-              cleanedText = cleanedText
-                .replace(/\n*(?:---\s*\n*)?🔍\s*\*\*مصادر البحث[\s\S]*$/m, "")
-                .replace(/\n*(?:---\s*\n*)?🔍\s*مصادر البحث[\s\S]*$/m, "")
-                .trim();
-            }
-          }
-
-          origRenderBubble(role, cleanedText, attachmentName, imageUrl);
-
-          if (role === "model") {
-            const container = document.getElementById("chat-messages");
-            const lastModelBody = container?.querySelector(".msg-row.model:last-child .model-content-body");
-
-            if (lastModelBody) {
-              if (core._lastTurnWasMaps) {
-                lastModelBody.style.width = "100%";
-                lastModelBody.querySelectorAll(".chat-video-box, a[href*='youtube.com'], a[href*='youtu.be']").forEach((el) => {
-                  const cardContainer = el.closest("[class*='card'], [class*='strip'], .chat-video-box") || el;
-                  cardContainer.remove();
-                });
-              }
-
-              if (Array.isArray(core._pendingCardsItems) && core._pendingCardsItems.length > 0) {
-                const itemsToRender = core._pendingCardsItems;
-                core._pendingCardsItems = null;
-
-                const cardsStrip = core.buildSearchCardsElement(
-                  itemsToRender,
-                  core._lastTurnWasMaps,
-                  core._lastMapsPlaceQuery
-                );
-                const actionsBar = lastModelBody.querySelector(".model-msg-actions");
-                if (cardsStrip) {
-                  if (actionsBar) {
-                    lastModelBody.insertBefore(cardsStrip, actionsBar);
-                  } else {
-                    lastModelBody.appendChild(cardsStrip);
-                  }
-                  if (typeof assistant.scrollToBottom === "function") {
-                    assistant.scrollToBottom();
-                  }
-                }
-              }
-            }
-            core._lastTurnWasMaps = false;
-            core._lastMapsPlaceQuery = "";
-          }
-        };
-      }
+    } catch (err) {
+      clearTimeout(timeoutId);
+      const reason =
+        err?.name === "AbortError"
+          ? "استغرق توليد الوسائط وقتاً طويلاً، يرجى المحاولة مرة أخرى."
+          : err?.message || "تعذر الاتصال بخادم توليد الوسائط.";
+      return { status: "error", message: reason };
     }
   }
 
-  const coreInstance = new KaramAiCore();
-  window.KaramCore = coreInstance;
+  // ================= الكشف الفوري عن طلبات يوتيوب والفيديو =================
+  detectDirectMediaRequest(text) {
+    const clean = String(text || "").trim();
+    if (!clean) return null;
 
-  function tryBind() {
-    if (window.KaramAI) {
-      coreInstance.attachToAssistant(window.KaramAI);
-      return true;
+    if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|api|gs|js|html|github)/i.test(clean)) {
+      return null;
     }
+
+    const isVideoReq = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|اليوتيوب|youtube|شغل\s+لي|اسمع)(?=$|[\s،؟!.:"'()\-])/i.test(clean);
+    if (!isVideoReq) return null;
+
+    let topic = clean
+      .replace(/site:(?:www\.|m\.)?youtube\.com/gi, "")
+      .replace(/(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/\S*/gi, "")
+      .replace(/(?:مرحبا|أهلا|اهلا|السلام\s+عليكم|صديقي|يا\s+صديقي|يا\s+صاحبي|كيف\s+حالك|عامل\s+ايه|ازيك|من\s+فضلك|لو\s+سمحت)[،!؟.\s]*/gi, " ")
+      .replace(/(?:أنا\s+|انا\s+)?(?:عايز|عاوز|محتاج|هات|هاتلي|شغل|شغل\s+لي|ابحث\s+عن|دور\s+على|جيب|جيبلي)\s*/gi, " ")
+      .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|youtube)\s*/gi, " ")
+      .replace(/\b(?:يكون|عايزه|عاوزه)\b/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (!topic) {
+      topic = clean;
+    }
+
+    return { type: "video", query: topic };
+  }
+
+  // ================= الكشف الذكي عن البحث والبحث المباشر =================
+  isRealTimeQuery(text, session) {
+    const clean = String(text || "").trim();
+    if (!clean) return false;
+
+    const mediaBoundaryRegex = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|youtube|صورة|صور|صوره)(?=$|[\s،؟!.:"'()\-])/i;
+    if (mediaBoundaryRegex.test(clean)) {
+      return false;
+    }
+
+    if (/^(?:ابحث|بحث|دور|جوجل)(?=$|[\s،؟!.:"'()\-])/i.test(clean)) return true;
+
+    const liveKeywords = /(?:سعر|أسعار|اسعار|بكام|بكم|صرف|الدولار|دولار|الجنيه|جنيه|الذهب|ذهب|عيار|اليورو|الريال|عملة|عملات|اليوم|الآن|الان|حاليا|حالياً|مباشر|أخبار|اخبار|عاجل|طقس|درجة الحرارة|مباراة|نتيجة|بورصة|مقابل)/i;
+    if (liveKeywords.test(clean)) return true;
+
+    const msgs = session?.messages || [];
+    if (msgs.length >= 2 && clean.length <= 55) {
+      const lastModelMsg = [...msgs].reverse().find((m) => m.role === "model")?.text || "";
+      if (/(?:محرك البحث|اتصال نشط|نتائج بحث جوجل|أسعار)/i.test(lastModelMsg)) {
+        return true;
+      }
+    }
+
     return false;
   }
 
-  if (!tryBind()) {
-    document.addEventListener("DOMContentLoaded", tryBind);
-    let attempts = 0;
-    const bindTimer = setInterval(() => {
-      attempts++;
-      if (tryBind() || attempts > 100) {
-        clearInterval(bindTimer);
+  buildContextualSearchQuery(text, session) {
+    let clean = String(text || "")
+      .trim()
+      .replace(/^(?:ابحث|بحث)\s+(?:في\s+جوجل|في\s+الويب|على\s+جوجل)?\s*(?:عن\s+)?/i, "")
+      .trim();
+
+    const msgs = session?.messages || [];
+    const priorUserMsgs = msgs.slice(0, -1).filter((m) => m.role === "user");
+    const lastUserText = priorUserMsgs.length > 0 ? priorUserMsgs[priorUserMsgs.length - 1].text : "";
+
+    if (clean.length < 32 && lastUserText && !lastUserText.startsWith("صف وحلل")) {
+      const cleanPrev = lastUserText
+        .replace(/^(?:ابحث|بحث)\s+(?:في\s+جوجل|في\s+الويب|على\s+جوجل)?\s*(?:عن\s+)?/i, "")
+        .trim();
+      if (cleanPrev && cleanPrev !== clean) {
+        clean = `${cleanPrev} ${clean}`;
       }
-    }, 30);
+    }
+
+    if (/(?:سعر|أسعار|اسعار|صرف|الدولار|الذهب|اليورو|الريال)/i.test(clean) && !/(?:اليوم|202\d)/i.test(clean)) {
+      clean += " اليوم";
+    }
+
+    return clean.trim();
   }
-})();
+
+  async searchGoogleWeb(query, type = "web") {
+    const cleanQuery = String(query || "").trim();
+    if (!cleanQuery) {
+      return { status: "error", message: "يرجى تحديد عبارة البحث." };
+    }
+
+    if (type === "image") {
+      try {
+        const wikiUrl =
+          `https://commons.wikimedia.org/w/api.php?action=query&generator=search` +
+          `&gsrsearch=filetype:bitmap%20${encodeURIComponent(cleanQuery)}` +
+          `&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url&iiurlwidth=800&format=json&origin=*`;
+
+        const res = await fetch(wikiUrl, { cache: "no-store" });
+        const data = await res.json();
+        const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
+
+        const items = pages
+          .filter((p) => p.imageinfo && p.imageinfo[0])
+          .map((p) => ({
+            title: (p.title || "").replace(/^File:/i, "").replace(/\.[^.]+$/, ""),
+            link: p.imageinfo[0].thumburl || p.imageinfo[0].url,
+            snippet: "صورة من الإنترنت"
+          }));
+
+        return {
+          searchQuery: cleanQuery,
+          mediaType: "image",
+          items
+        };
+      } catch (err) {
+        return {
+          status: "error",
+          message: err?.message || "تعذر جلب الصور من الإنترنت."
+        };
+      }
+    }
+
+    if (type === "video") {
+      let pureVideoQuery = cleanQuery
+        .replace(/site:(?:www\.|m\.)?youtube\.com/gi, "")
+        .replace(/(?:على\s+|في\s+|من\s+)?(?:يوتيوب|اليوتيوب|youtube)/gi, "")
+        .replace(/\s+/g, " ")
+        .trim();
+
+      const vagueVideoRegex = /^(?:فيديو|فيديوهات|مقطع|كليب|أغنية|اغنية|أغاني|اغاني|حاجة|شيء|و)?\s*(?:جميل|حلو|مميز|ممتع|مسلي|رائع|هادئ|للسماع|للمشاهدة|جديد|كويس|تحفة|منوعات|و|\s)+$/i;
+      if (!pureVideoQuery || vagueVideoRegex.test(pureVideoQuery)) {
+        pureVideoQuery = "أجمل الأغاني العربية الطربية";
+      }
+
+      try {
+        const searchUrl = `${this.gasUrl}?type=video&q=${encodeURIComponent(pureVideoQuery)}`;
+        const res = await fetch(searchUrl, {
+          method: "GET",
+          redirect: "follow",
+          cache: "no-store"
+        });
+
+        const rawText = await res.text();
+        let data;
+        try {
+          data = JSON.parse(rawText);
+        } catch (_) {
+          return {
+            status: "error",
+            message: "تعذر قراءة نتائج يوتيوب من الخادم."
+          };
+        }
+
+        if (!res.ok || data.error) {
+          return {
+            status: "error",
+            message:
+              typeof data.error === "string"
+                ? data.error
+                : data.error?.message || "حدث خطأ أثناء البحث في يوتيوب."
+          };
+        }
+
+        return {
+          searchQuery: pureVideoQuery,
+          mediaType: "video",
+          items: Array.isArray(data.items) ? data.items : []
+        };
+      } catch (err) {
+        return {
+          status: "error",
+          message: err?.message || "تعذر الاتصال بخدمة البحث عن الفيديو."
+        };
+      }
+    }
+
+    try {
+      const searchUrl = `${this.gasUrl}?q=${encodeURIComponent(cleanQuery)}`;
+      const res = await fetch(searchUrl, {
+        method: "GET",
+        redirect: "follow",
+        cache: "no-store"
+      });
+
+      const rawText = await res.text();
+      let data;
+      try {
+        data = JSON.parse(rawText);
+      } catch (_) {
+        return {
+          status: "error",
+          message: "تعذر قراءة نتائج البحث من الخادم."
+        };
+      }
+
+      if (!res.ok || data.error) {
+        return {
+          status: "error",
+          message:
+            typeof data.error === "string"
+              ? data.error
+              : data.error?.message || "حدث خطأ أثناء البحث في جوجل."
+        };
+      }
+
+      return {
+        searchQuery: cleanQuery,
+        mediaType: type,
+        items: Array.isArray(data.items) ? data.items : []
+      };
+    } catch (err) {
+      return {
+        status: "error",
+        message: err?.message || "تعذر الاتصال بخدمة البحث."
+      };
+    }
+  }
+
+  // ================= ربط أدوات Google Workspace الشخصي + بحث جوجل ويوتيوب + توليد الوسائط =================
+  getWorkspaceSystemPrompt() {
+    const now = new Date();
+    const tzOffset = this.getLocalTimezoneOffset();
+    const localIso = this.formatDateWithOffset(now, tzOffset);
+    const localDate = now.toLocaleString("ar-EG", { dateStyle: "full", timeStyle: "short" });
+    const hasWorkspace = Boolean(window.KaramWorkspace || window.KaramWorkspaceTools);
+
+    const lines = [
+      `الوقت الحالي للمستخدم: ${localDate} (ISO المحلي: ${localIso}).`,
+      "مهم جداً: لا تكتب أبداً أكواد JSON داخل ```json أو كنص عادي للمستخدم. لتنفيذ أي أداة، اكتب الوسم [[WORKSPACE_ACTION:...]] فقط في نهاية ردك.",
+      "ممنوع منعاً باتاً كتابة أي رابط يوتيوب أو وسم [video](...) أو ![...](...) من ذاكرتك؛ لأن النظام هو الذي يجلب الفيديو أو الصورة الحقيقية ويعرضها. اكتب سطراً ترحيبياً قصيراً فقط وضع الوسم في النهاية.",
+      '1) للبحث النصي في الإنترنت: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث","type":"web"}}]]',
+      '2) لعرض صور حقيقية موجودة على الإنترنت (اكتب query بالإنجليزية دائماً لأدق النتائج): [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"english keywords","type":"image"}}]]',
+      '3) لعرض فيديوهات أو أغاني من يوتيوب: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"اسم الفيديو أو الأغنية","type":"video"}}]]',
+      '4) لتوليد أو رسم أو تصميم صورة جديدة أو كتابة نص/اسم على صورة: [[WORKSPACE_ACTION:{"tool":"generateAiImage","params":{"prompt":"وصف الصورة والنص المطلوب كتابته"}}]]',
+      '5) لإنشاء فيديو متحرك بالذكاء الاصطناعي (اكتب title بالعربية القصيرة و prompt بالإنجليزية لوصف المشهد): [[WORKSPACE_ACTION:{"tool":"generateAiVideo","params":{"title":"عنوان عربي قصير","prompt":"Detailed English visual scene description"}}]]'
+    ];
+
+    if (hasWorkspace) {
+      const sampleStart = this.formatDateWithOffset(new Date(now.getTime() + 24 * 60 * 60 * 1000), tzOffset);
+      const sampleEnd = this.formatDateWithOffset(new Date(now.getTime() + 25 * 60 * 60 * 1000), tzOffset);
+      lines.push(
+        `أدوات Google Workspace المتاحة (استخدم الأرقام الإنجليزية 0-9 وصيغة ISO 8601 الكاملة مع فرق التوقيت ${tzOffset}):`,
+        `1) التقويم: [[WORKSPACE_ACTION:{"tool":"createCalendarEvent","params":{"title":"عنوان الموعد","startTime":"${sampleStart}","endTime":"${sampleEnd}","description":"وصف"}}]] | [[WORKSPACE_ACTION:{"tool":"listUpcomingEvents","params":{"maxResults":5}}]] | [[WORKSPACE_ACTION:{"tool":"deleteCalendarEvent","params":{"eventId":"ID"}}]]`,
+        '2) المستندات: [[WORKSPACE_ACTION:{"tool":"createGoogleDoc","params":{"title":"عنوان المستند","content":"المحتوى"}}]] | [[WORKSPACE_ACTION:{"tool":"appendToGoogleDoc","params":{"documentId":"ID","text":"النص"}}]]',
+        '3) الجداول: [[WORKSPACE_ACTION:{"tool":"createGoogleSheet","params":{"title":"اسم الجدول","headers":["عمود1","عمود2"],"rows":[["قيمة1","قيمة2"]]}}]] | [[WORKSPACE_ACTION:{"tool":"appendSheetRow","params":{"spreadsheetId":"ID","rowValues":["قيمة1","قيمة2"]}}]] | [[WORKSPACE_ACTION:{"tool":"readSheetRows","params":{"spreadsheetId":"ID","range":"A1:Z50"}}]]',
+        '4) درايف: [[WORKSPACE_ACTION:{"tool":"listDriveFiles","params":{"query":"كلمة البحث","pageSize":10}}]] | [[WORKSPACE_ACTION:{"tool":"listDriveActivity","params":{"pageSize":10}}]]',
+        `5) المهام: [[WORKSPACE_ACTION:{"tool":"createTask","params":{"title":"عنوان المهمة","notes":"ملاحظات","due":"${sampleStart}"}}]] | [[WORKSPACE_ACTION:{"tool":"listTasks","params":{"maxResults":10}}]] | [[WORKSPACE_ACTION:{"tool":"completeTask","params":{"taskId":"ID"}}]]`,
+        '6) العروض التقديمية: [[WORKSPACE_ACTION:{"tool":"createGoogleSlide","params":{"title":"عنوان العرض","firstSlideTitle":"عنوان الشريحة","firstSlideBody":"نص الشريحة"}}]] | [[WORKSPACE_ACTION:{"tool":"addSlidePage","params":{"presentationId":"ID","title":"العنوان","bodyText":"النص"}}]]',
+        '7) متجر بلاي وفحص الروابط: [[WORKSPACE_ACTION:{"tool":"listPlayAppReviews","params":{"packageName":"io.github.karamegy.Ton2","maxResults":10}}]] | [[WORKSPACE_ACTION:{"tool":"checkUrlSafety","params":{"uri":"https://..."}}]]'
+      );
+    }
+
+    return lines.join("\n");
+  }
+
+  formatWorkspaceResult(res) {
+    if (!res || typeof res !== "object") {
+      return "تم تنفيذ العملية.";
+    }
+    if (res.status === "error") {
+      return `⚠️ ${res.message || "تعذر تنفيذ الإجراء."}`;
+    }
+
+    if (res.mediaWorkerResult) {
+      const data = res.data || {};
+      if (res.mediaType === "image") {
+        const rawImages = Array.isArray(data.images) && data.images.length > 0
+          ? data.images
+          : [data];
+        const safeAlt = (res.prompt || "صورة بالذكاء الاصطناعي").replace(/[\[\]]/g, "");
+        const blocks = [];
+
+        rawImages.forEach((item, idx) => {
+          const imgUrl =
+            typeof item === "string"
+              ? item
+              : item.dataUrl || (item.imageBase64 ? `data:${item.mimeType || "image/jpeg"};base64,${item.imageBase64}` : "");
+          if (imgUrl) {
+            const label = rawImages.length > 1 ? `${safeAlt} (${idx + 1})` : safeAlt;
+            blocks.push(`![${label}](${imgUrl})\n[[AI_IMAGE_DOWNLOAD]]`);
+          }
+        });
+
+        if (blocks.length === 0) {
+          return "⚠️ تعذر استخراج الصورة المولدة من الخادم.";
+        }
+        return blocks.join("\n\n");
+      }
+
+      if (res.mediaType === "video") {
+        const scenes = Array.isArray(data.scenes) ? data.scenes : [];
+        if (scenes.length === 0) {
+          return "⚠️ لم يتم توليد أي مشاهد للفيديو.";
+        }
+        const encodedPayload = encodeURIComponent(
+          JSON.stringify({
+            title: data.title || res.prompt || "فيديو بالذكاء الاصطناعي",
+            scenes: scenes.map((sc, idx) => ({
+              sceneNumber: sc.sceneNumber || idx + 1,
+              narration: sc.narration || "",
+              durationSec: sc.durationSec || 3.5,
+              imageDataUrl: sc.imageDataUrl || "",
+              error: sc.error?.message || sc.error || ""
+            }))
+          })
+        );
+        return `[[STORYBOARD_VIDEO:${encodedPayload}]]`;
+      }
+    }
+
+    if (Array.isArray(res.items)) {
+      if (res.items.length === 0) {
+        return `🔍 لم يتم العثور على نتائج مطابقة لعبارة: **${res.searchQuery || ""}**`;
+      }
+
+      if (res.mediaType === "image") {
+        const imgs = res.items
+          .filter((item) => item.link)
+          .slice(0, 3)
+          .map((item) => `![${(item.title || res.searchQuery || "صورة").replace(/[\[\]]/g, "")}](${item.link})`);
+        return imgs.join("\n");
+      }
+
+      if (res.mediaType === "video") {
+        const ytRegex = /(?:youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{11})/i;
+        const videoBlocks = [];
+        const seenIds = new Set();
+        for (const item of res.items) {
+          const match = (item.link || "").match(ytRegex);
+          if (match && match[1] && !seenIds.has(match[1])) {
+            seenIds.add(match[1]);
+            const title = (item.title || "فيديو يوتيوب").replace(/\s*-\s*YouTube\s*$/i, "");
+            videoBlocks.push(`🎬 **${title}**\n[video](https://www.youtube.com/watch?v=${match[1]})`);
+          }
+          if (videoBlocks.length >= 2) break;
+        }
+        if (videoBlocks.length > 0) {
+          return videoBlocks.join("\n\n");
+        }
+      }
+
+      const lines = res.items.slice(0, 5).map((item, i) => {
+        const title = item.title || item.link || "نتيجة بحث";
+        const snippet = item.snippet ? `\n   ${item.snippet}` : "";
+        return item.link
+          ? `${i + 1}. **[${title}](${item.link})**${snippet}`
+          : `${i + 1}. **${title}**${snippet}`;
+      });
+      return `🔍 **نتائج بحث جوجل${res.searchQuery ? ` (${res.searchQuery})` : ""}:**\n${lines.join("\n\n")}`;
+    }
+
+    if (typeof res.isSafe === "boolean") {
+      return res.isSafe
+        ? `🛡️ **الرابط آمن:** ${res.uri}`
+        : `🚨 **تحذير أمني:** ${res.message || "رابط غير آمن"} (${res.uri})`;
+    }
+
+    if (Array.isArray(res.events)) {
+      if (res.events.length === 0) {
+        return "📅 لا توجد مواعيد قادمة مسجلة في تقويم جوجل.";
+      }
+      const lines = res.events.map((ev, i) => {
+        const dt = ev.start ? new Date(ev.start).toLocaleString("ar-EG", { dateStyle: "medium", timeStyle: "short" }) : "";
+        return `${i + 1}. **${ev.title}**${dt ? ` (${dt})` : ""}`;
+      });
+      return `📅 **مواعيدك القادمة:**\n${lines.join("\n")}`;
+    }
+
+    if (Array.isArray(res.tasks)) {
+      if (res.tasks.length === 0) {
+        return "✅ لا توجد مهام حالية في Google Tasks.";
+      }
+      const lines = res.tasks.map((t, i) => {
+        const done = t.status === "completed" ? "✔️" : "⬜";
+        return `${i + 1}. ${done} **${t.title}**${t.notes ? ` — ${t.notes}` : ""}`;
+      });
+      return `📋 **قائمة مهامك:**\n${lines.join("\n")}`;
+    }
+
+    if (Array.isArray(res.files)) {
+      if (res.files.length === 0) {
+        return "📂 لم يتم العثور على ملفات مطابقة في Google Drive.";
+      }
+      const lines = res.files.map((f, i) =>
+        f.webViewLink
+          ? `${i + 1}. [${f.name}](${f.webViewLink})`
+          : `${i + 1}. **${f.name}**`
+      );
+      return `📁 **ملفات Google Drive:**\n${lines.join("\n")}`;
+    }
+
+    if (Array.isArray(res.activities)) {
+      if (res.activities.length === 0) {
+        return "🕒 لا توجد نشاطات مسجلة مؤخراً على ملفات Drive.";
+      }
+      return `🕒 تم العثور على **${res.activities.length}** من أحدث التعديلات والنشاطات على ملفات Google Drive.`;
+    }
+
+    if (Array.isArray(res.reviews)) {
+      if (res.reviews.length === 0) {
+        return `⭐ لا توجد تقييمات جديدة للتطبيق (${res.packageName || "GITI للفواتير"}).`;
+      }
+      const lines = res.reviews.map((r, i) => {
+        const comment = r.comments?.[0]?.userComment;
+        const stars = comment?.starRating ? `${"⭐".repeat(comment.starRating)} ` : "";
+        const text = comment?.text || "تقييم بدون تعليق نصي";
+        return `${i + 1}. **${r.authorName || "مستخدم"}**: ${stars}${text}`;
+      });
+      return `📱 **أحدث تقييمات تطبيقك على Google Play:**\n${lines.join("\n")}`;
+    }
+
+    if (Array.isArray(res.values)) {
+      if (res.values.length === 0) {
+        return "📊 الجدول فارغ ولا يحتوي على بيانات في النطاق المحدد.";
+      }
+      const preview = res.values.slice(0, 15).map((row, i) => `${i + 1}. ${row.join(" | ")}`);
+      return `📊 **بيانات الجدول (${res.values.length} صف):**\n${preview.join("\n")}`;
+    }
+
+    let out = res.message ? `✅ ${res.message}` : JSON.stringify(res, null, 2);
+    if (res.url) {
+      out += `\n[فتح في Google Workspace](${res.url})`;
+    }
+    return out;
+  }
+
+  sanitizeJsonString(raw) {
+    let out = "";
+    let inStr = false;
+    let esc = false;
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (esc) {
+        out += ch;
+        esc = false;
+        continue;
+      }
+      if (ch === "\\") {
+        out += ch;
+        esc = true;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = !inStr;
+        out += ch;
+        continue;
+      }
+      if (inStr) {
+        if (ch === "\n") out += "\\n";
+        else if (ch === "\r") out += "\\r";
+        else if (ch === "\t") out += "\\t";
+        else out += ch;
+      } else {
+        if (ch === ",") {
+          let j = i + 1;
+          while (j < raw.length && /\s/.test(raw[j])) j++;
+          if (raw[j] === "}" || raw[j] === "]") {
+            continue;
+          }
+        }
+        out += ch;
+      }
+    }
+    return out;
+  }
+
+  async processWorkspaceDirectives(rawReply) {
+    if (!rawReply || typeof rawReply !== "string") return "";
+
+    const legacyMap = {
+      google_search: "googleSearch",
+      web_search: "googleSearch",
+      search_google: "googleSearch",
+      generate_ai_image: "generateAiImage",
+      generate_image: "generateAiImage",
+      generate_ai_video: "generateAiVideo",
+      generate_video: "generateAiVideo",
+      create_calendar_event: "createCalendarEvent",
+      list_upcoming_events: "listUpcomingEvents",
+      delete_calendar_event: "deleteCalendarEvent",
+      create_google_doc: "createGoogleDoc",
+      append_to_google_doc: "appendToGoogleDoc",
+      create_google_sheet: "createGoogleSheet",
+      append_sheet_row: "appendSheetRow",
+      read_sheet_rows: "readSheetRows",
+      list_drive_files: "listDriveFiles",
+      list_drive_activity: "listDriveActivity",
+      create_task: "createTask",
+      list_tasks: "listTasks",
+      complete_task: "completeTask",
+      create_google_slide: "createGoogleSlide",
+      add_slide_page: "addSlidePage",
+      list_play_app_reviews: "listPlayAppReviews",
+      check_url_safety: "checkUrlSafety"
+    };
+
+    const marker = "[[WORKSPACE_ACTION:";
+    let startIdx = rawReply.indexOf(marker);
+    let searchFrom = startIdx !== -1 ? startIdx + marker.length : 0;
+
+    if (startIdx === -1) {
+      const fencedMatch = rawReply.match(/```(?:json)?\s*\{[\s\S]*?"tool"\s*:\s*"[^"]+"[\s\S]*?(?:```|$)/i);
+      if (fencedMatch) {
+        startIdx = fencedMatch.index;
+        searchFrom = startIdx;
+      } else {
+        const rawJsonMatch = rawReply.match(/\{[\s\S]*?"tool"\s*:\s*"[^"]+"/);
+        if (rawJsonMatch) {
+          startIdx = rawJsonMatch.index;
+          searchFrom = startIdx;
+        }
+      }
+    }
+
+    if (startIdx === -1) {
+      return rawReply.replace(/\[\[WORKSPACE_ACTION:[\s\S]*$/g, "").trim();
+    }
+
+    const jsonStart = rawReply.indexOf("{", searchFrom);
+    let jsonEnd = -1;
+    let depth = 0;
+    let inString = false;
+    let escapeNext = false;
+
+    if (jsonStart !== -1) {
+      for (let i = jsonStart; i < rawReply.length; i++) {
+        const ch = rawReply[i];
+        if (escapeNext) {
+          escapeNext = false;
+          continue;
+        }
+        if (ch === "\\") {
+          escapeNext = true;
+          continue;
+        }
+        if (ch === '"') {
+          inString = !inString;
+          continue;
+        }
+        if (!inString) {
+          if (ch === "{") depth++;
+          else if (ch === "}") {
+            depth--;
+            if (depth === 0) {
+              jsonEnd = i;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    let endIdx = rawReply.length;
+    if (jsonEnd !== -1) {
+      const afterJson = rawReply.slice(jsonEnd + 1);
+      const closeBrackets = afterJson.match(/^\s*\]\]/);
+      const closeFence = afterJson.match(/^\s*```/);
+      if (closeBrackets) {
+        endIdx = jsonEnd + 1 + closeBrackets[0].length;
+      } else if (closeFence) {
+        endIdx = jsonEnd + 1 + closeFence[0].length;
+      } else {
+        endIdx = jsonEnd + 1;
+      }
+    }
+
+    let cleanText = (rawReply.slice(0, startIdx) + rawReply.slice(endIdx))
+      .replace(/```(?:json)?\s*```/gi, "")
+      .replace(/!\[[^\]]*\]\([^)]+\)/g, "")
+      .replace(/\[video\]\([^)]+\)/gi, "")
+      .trim();
+
+    let directive = null;
+
+    if (jsonStart !== -1 && jsonEnd !== -1) {
+      try {
+        const rawJsonStr = rawReply.slice(jsonStart, jsonEnd + 1);
+        const jsonStr = this.sanitizeJsonString(rawJsonStr);
+        directive = JSON.parse(jsonStr);
+      } catch (_) {}
+    }
+
+    if (!directive && jsonStart !== -1) {
+      const partialSnippet = rawReply.slice(jsonStart);
+      const toolMatch = partialSnippet.match(/"tool"\s*:\s*"([^"]+)"/);
+      if (toolMatch) {
+        const queryMatch = partialSnippet.match(/"query"\s*:\s*"([^"]+)"/);
+        const promptMatch = partialSnippet.match(/"prompt"\s*:\s*"([^"]+)"/);
+        const titleMatch = partialSnippet.match(/"title"\s*:\s*"([^"]+)"/);
+        const typeMatch = partialSnippet.match(/"type"\s*:\s*"([^"]+)"/);
+        directive = {
+          tool: toolMatch[1],
+          params: {
+            ...(queryMatch ? { query: queryMatch[1] } : {}),
+            ...(promptMatch ? { prompt: promptMatch[1] } : {}),
+            ...(titleMatch ? { title: titleMatch[1] } : {}),
+            ...(typeMatch ? { type: typeMatch[1] } : {})
+          }
+        };
+      }
+    }
+
+    if (!directive || !directive.tool) {
+      return cleanText;
+    }
+
+    try {
+      const params = { ...(directive.params || {}) };
+      const toolName = legacyMap[directive.tool] || directive.tool;
+      let res = null;
+
+      if (toolName === "generateAiImage") {
+        res = await this.generateCloudflareMedia("image", params.prompt || params.query || "", {
+          width: params.width,
+          height: params.height
+        });
+        if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(cleanText)) {
+          cleanText = "";
+        }
+      } else if (toolName === "generateAiVideo") {
+        res = await this.generateCloudflareMedia("video", params.prompt || params.query || "", {
+          title: params.title || ""
+        });
+        if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(cleanText)) {
+          cleanText = "";
+        }
+      } else if (toolName === "googleSearch") {
+        res = await this.searchGoogleWeb(params.query || params.q || "", params.type || "web");
+        if (/(?:أعتذر|لا أستطيع|لا يمكنني|عدم توفر اتصال|مساعد ذكي نصي)/i.test(cleanText)) {
+          cleanText = "";
+        }
+      } else if (window.KaramWorkspaceTools || window.KaramWorkspace) {
+        if (toolName === "createCalendarEvent") {
+          if (!params.title || params.title === "...") {
+            params.title = "موعد جديد";
+          }
+          const fixedStart = this.normalizeDateTime(params.startTime);
+          if (fixedStart) {
+            params.startTime = fixedStart;
+            const fixedEnd = this.normalizeDateTime(params.endTime);
+            const startMs = new Date(fixedStart).getTime();
+            if (fixedEnd && new Date(fixedEnd).getTime() > startMs) {
+              params.endTime = fixedEnd;
+            } else {
+              params.endTime = this.formatDateWithOffset(
+                new Date(startMs + 60 * 60 * 1000),
+                this.getLocalTimezoneOffset()
+              );
+            }
+          }
+        }
+
+        if (toolName === "createTask" && params.due) {
+          const fixedDue = this.normalizeDateTime(params.due);
+          if (fixedDue) {
+            params.due = fixedDue;
+          } else {
+            delete params.due;
+          }
+        }
+
+        if (window.KaramWorkspaceTools?.execute) {
+          res = await window.KaramWorkspaceTools.execute(toolName, params);
+        } else if (typeof window.KaramWorkspace?.[toolName] === "function") {
+          res = await window.KaramWorkspace[toolName](params);
+        } else if (typeof window.KaramWorkspace?.executeTool === "function") {
+          res = await window.KaramWorkspace.executeTool(toolName, params);
+        }
+      }
+
+      if (res) {
+        const formatted = this.formatWorkspaceResult(res);
+        cleanText = cleanText ? `${cleanText}\n\n${formatted}` : formatted;
+      }
+    } catch (wsErr) {
+      cleanText += `\n\n⚠️ ${wsErr?.message || "تعذر تنفيذ الإجراء المطلوب."}`;
+    }
+
+    return cleanText.trim();
+  }
+
+  // ================= استدعاء النموذج مع تبديل تلقائي عند الضغط =================
+  async requestModelWithFallback(primaryModel, systemInstruction, apiContents, signal) {
+    const modelsToTry =
+      primaryModel !== DEFAULT_MODEL ? [primaryModel, DEFAULT_MODEL] : [DEFAULT_MODEL];
+
+    let lastError = null;
+
+    for (let i = 0; i < modelsToTry.length; i++) {
+      const modelName = modelsToTry[i];
+      const response = await fetch(this.gasUrl, {
+        method: "POST",
+        redirect: "follow",
+        cache: "no-store",
+        signal,
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          model: modelName,
+          systemInstruction,
+          contents: apiContents
+        })
+      });
+
+      const rawResponseText = await response.text();
+      let data;
+      try {
+        data = JSON.parse(rawResponseText);
+      } catch (_) {
+        throw new Error("استجابة غير صالحة من الخادم، تأكد من صلاحيات النشر.");
+      }
+
+      if (!response.ok || data.error) {
+        const errMsg =
+          typeof data.error === "string"
+            ? data.error
+            : data.error?.message || `خطأ في الخادم (${response.status})`;
+        lastError = new Error(errMsg);
+
+        const isOverloaded = /high demand|overloaded|unavailable|503|429|resource_exhausted/i.test(errMsg);
+        if (isOverloaded && i < modelsToTry.length - 1) {
+          continue;
+        }
+        throw lastError;
+      }
+
+      return data;
+    }
+
+    throw lastError || new Error("تعذر الاتصال بالنموذج.");
+  }
+
+  // ================= إدارة الجلسات =================
+  loadLocalChats() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(this.keys.localChats) || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  saveLocalChats() {
+    const buildTrimmed = (maxMediaItems, maxTotalChars) => {
+      let mediaCount = 0;
+      let totalBytes = 0;
+
+      return this.sessions.slice(0, 30).map((s) => {
+        const msgs = [...(s.messages || [])].reverse().map((m) => {
+          const updated = { ...m };
+
+          if (updated.imageUrl) {
+            mediaCount++;
+            totalBytes += updated.imageUrl.length;
+            if (mediaCount > maxMediaItems || totalBytes > maxTotalChars) {
+              delete updated.imageUrl;
+            }
+          }
+
+          if (typeof updated.text === "string") {
+            updated.text = updated.text.replace(
+              /\[\[AI_IMAGE_DOWNLOAD:data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+\]\]/g,
+              "[[AI_IMAGE_DOWNLOAD]]"
+            );
+
+            if (updated.text.includes("data:image/") || updated.text.includes("[[STORYBOARD_VIDEO:")) {
+              mediaCount++;
+              totalBytes += updated.text.length;
+              if (mediaCount > maxMediaItems || totalBytes > maxTotalChars) {
+                updated.text = updated.text
+                  .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "🎬 *[تم إنشاء فيديو بالذكاء الاصطناعي سابقاً]*")
+                  .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "🖼️ *[تم توليد صورة: $1]*")
+                  .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "");
+              }
+            }
+          }
+          return updated;
+        }).reverse();
+
+        return { ...s, messages: msgs };
+      });
+    };
+
+    const tiers = [
+      [6, 2200000],
+      [3, 1200000],
+      [1, 500000],
+      [0, 0]
+    ];
+
+    for (const [maxItems, maxBytes] of tiers) {
+      try {
+        const payload = JSON.stringify(buildTrimmed(maxItems, maxBytes));
+        localStorage.setItem(this.keys.localChats, payload);
+        return;
+      } catch (_) {}
+    }
+  }
+
+  getActiveSession() {
+    return this.sessions.find((s) => s.id === this.activeSessionId) || null;
+  }
+
+  startNewChat() {
+    this.stopSpeaking();
+    this.activeSessionId = null;
+    this.clearAttachment();
+    const chatBox = document.getElementById("chat-messages");
+    const welcome = document.getElementById("welcome-screen");
+    if (chatBox) chatBox.innerHTML = "";
+    if (welcome) welcome.style.display = "flex";
+    this.renderSidebarHistory();
+    document.getElementById("sidebar")?.classList.remove("open");
+  }
+
+  openChatSession(sessionId) {
+    const session = this.sessions.find((s) => s.id === sessionId);
+    if (!session) return;
+
+    this.stopSpeaking();
+    this.activeSessionId = session.id;
+    const welcome = document.getElementById("welcome-screen");
+    if (welcome) welcome.style.display = "none";
+
+    const container = document.getElementById("chat-messages");
+    if (container) {
+      container.innerHTML = "";
+      (session.messages || []).forEach((msg) => {
+        this.renderMessageBubble(msg.role, msg.text, msg.attachmentName, msg.imageUrl || "");
+      });
+    }
+
+    this.renderSidebarHistory();
+    this.scrollToBottom();
+    document.getElementById("sidebar")?.classList.remove("open");
+  }
+
+  async deleteChatSession(sessionId) {
+    this.sessions = this.sessions.filter((s) => s.id !== sessionId);
+    this.saveLocalChats();
+
+    if (this.activeSessionId === sessionId) {
+      this.startNewChat();
+    } else {
+      this.renderSidebarHistory();
+    }
+
+    if (window.KaramFirebase?.isLoggedIn?.()) {
+      await window.KaramFirebase.deleteChatSession(sessionId);
+    }
+  }
+
+  renderSidebarHistory() {
+    const list = document.getElementById("chat-history-list");
+    if (!list) return;
+
+    if (this.sessions.length === 0) {
+      list.innerHTML = '<li class="empty-list-hint">لا توجد محادثات سابقة</li>';
+      return;
+    }
+
+    list.innerHTML = "";
+    this.sessions.forEach((s) => {
+      const li = document.createElement("li");
+      li.className = `history-item ${s.id === this.activeSessionId ? "active" : ""}`;
+
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "history-item-title";
+      titleSpan.textContent = s.title || "محادثة";
+
+      const delBtn = document.createElement("button");
+      delBtn.className = "history-del-btn";
+      delBtn.type = "button";
+      delBtn.title = "حذف";
+      delBtn.innerHTML = '<i class="fa-solid fa-trash-can"></i>';
+
+      li.addEventListener("click", (e) => {
+        if (e.target.closest(".history-del-btn")) return;
+        this.openChatSession(s.id);
+      });
+
+      delBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.deleteChatSession(s.id);
+      });
+
+      li.appendChild(titleSpan);
+      li.appendChild(delBtn);
+      list.appendChild(li);
+    });
+  }
+
+  // ================= إرسال الرسائل =================
+  async sendMessage(rawText, options = {}) {
+    const text = (rawText || "").trim();
+    const liveFrameAttachment = options.liveAttachment || null;
+    const isFromLive = Boolean(options.fromLive);
+
+    if (!text && !this.pendingAttachment && !liveFrameAttachment) return;
+
+    if (!this.gasUrl || !this.gasUrl.includes("/exec")) {
+      this.renderErrorBubble("يرجى ضبط رابط Google Apps Script الصحيح أولاً.");
+      return;
+    }
+
+    if (this.isBusy) return;
+
+    let typingNode = null;
+    let timeoutId = null;
+
+    try {
+      this.isBusy = true;
+      this.setBusyState(true);
+      this.stopSpeaking();
+      this.closeAttachPopover();
+
+      if (isFromLive) {
+        this.updateLiveState("thinking", "جاري تحليل رسالتك...");
+      }
+
+      const welcome = document.getElementById("welcome-screen");
+      if (welcome) welcome.style.display = "none";
+
+      let session = this.getActiveSession();
+      if (!session) {
+        session = {
+          id: "chat_" + Date.now(),
+          title: (text || this.pendingAttachment?.name || (isFromLive ? "محادثة Live" : "محادثة جديدة")).slice(0, 42),
+          messages: [],
+          updatedAtLocal: new Date().toISOString()
+        };
+        this.sessions.unshift(session);
+        this.activeSessionId = session.id;
+      }
+
+      if (!Array.isArray(session.messages)) {
+        session.messages = [];
+      }
+
+      const currentAttachment = liveFrameAttachment || this.pendingAttachment;
+      this.lastImageBase64 = currentAttachment?.type === "image" ? currentAttachment.data : "";
+
+      if (!liveFrameAttachment) {
+        this.clearAttachment();
+      }
+
+      const displayUserText =
+        text ||
+        (currentAttachment?.type === "image"
+          ? "صف وحلل هذه الصورة بالتفصيل."
+          : `تحليل الملف المرفق: ${currentAttachment?.name || "ملف"}`);
+
+      const bubbleImageUrl = currentAttachment?.type === "image" ? currentAttachment.previewUrl || "" : "";
+      this.renderMessageBubble("user", displayUserText, currentAttachment?.name || "", bubbleImageUrl);
+
+      session.messages.push({
+        role: "user",
+        text: displayUserText,
+        attachmentName: currentAttachment?.name || "",
+        imageUrl: bubbleImageUrl
+      });
+      session.updatedAtLocal = new Date().toISOString();
+      this.saveLocalChats();
+      this.renderSidebarHistory();
+
+      // 1) التنفيذ الفوري لأوامر Google Workspace المباشرة
+      if (!currentAttachment && text && window.KaramWorkspaceTools?.handleQuickVoiceCommand) {
+        const quickRes = await window.KaramWorkspaceTools.handleQuickVoiceCommand(text);
+        if (quickRes) {
+          const replyText = this.formatWorkspaceResult(quickRes);
+
+          session.messages.push({ role: "model", text: replyText });
+          session.updatedAtLocal = new Date().toISOString();
+          this.saveLocalChats();
+          this.renderMessageBubble("model", replyText);
+
+          if (window.KaramFirebase?.isLoggedIn?.()) {
+            window.KaramFirebase.saveChatSession(session).catch(() => {});
+          }
+
+          if (isFromLive && this.isLiveActive) {
+            const modelCap = document.getElementById("live-model-transcript");
+            if (modelCap) modelCap.textContent = replyText;
+            this.speakArabic(replyText, true, () => {
+              if (this.isLiveActive && !this.liveMicPaused) {
+                this.startLiveListening();
+              }
+            });
+          } else {
+            this.speakArabic(replyText);
+          }
+          return;
+        }
+      }
+
+      // 2) التنفيذ الفوري لطلبات توليد الصور والفيديو بالذكاء الاصطناعي عبر Cloudflare Worker
+      if (!currentAttachment && text) {
+        const aiGenReq = this.detectAiMediaGenerationRequest(text);
+        if (aiGenReq) {
+          typingNode = this.renderTypingIndicator();
+          const mediaRes = await this.generateCloudflareMedia(
+            aiGenReq.type,
+            aiGenReq.prompt,
+            aiGenReq.type === "video" ? { title: aiGenReq.prompt } : {}
+          );
+          typingNode?.remove();
+          typingNode = null;
+
+          const replyText = this.formatWorkspaceResult(mediaRes);
+
+          session.messages.push({ role: "model", text: replyText });
+          session.updatedAtLocal = new Date().toISOString();
+          this.saveLocalChats();
+          this.renderMessageBubble("model", replyText);
+
+          if (isFromLive && this.isLiveActive) {
+            const speakMsg =
+              aiGenReq.type === "video"
+                ? "تم تجهيز الفيديو المطلوب بنجاح."
+                : "تم تصميم الصورة المطلوبة بنجاح.";
+            const modelCap = document.getElementById("live-model-transcript");
+            if (modelCap) modelCap.textContent = speakMsg;
+            this.speakArabic(speakMsg, true, () => {
+              if (this.isLiveActive && !this.liveMicPaused) {
+                this.startLiveListening();
+              }
+            });
+          }
+          return;
+        }
+      }
+
+      // 3) التنفيذ الفوري لطلبات يوتيوب والفيديو والأغاني عبر Google Apps Script
+      if (!currentAttachment && text) {
+        const directMedia = this.detectDirectMediaRequest(text);
+        if (directMedia) {
+          typingNode = this.renderTypingIndicator();
+          const videoRes = await this.searchGoogleWeb(directMedia.query, directMedia.type);
+          typingNode?.remove();
+          typingNode = null;
+
+          const replyText = this.formatWorkspaceResult(videoRes);
+
+          session.messages.push({ role: "model", text: replyText });
+          session.updatedAtLocal = new Date().toISOString();
+          this.saveLocalChats();
+          this.renderMessageBubble("model", replyText);
+
+          if (window.KaramFirebase?.isLoggedIn?.()) {
+            window.KaramFirebase.saveChatSession(session).catch(() => {});
+          }
+
+          if (isFromLive && this.isLiveActive) {
+            const speakMsg = "تفضل، هذه نتائج يوتيوب المطلوبة.";
+            const modelCap = document.getElementById("live-model-transcript");
+            if (modelCap) modelCap.textContent = speakMsg;
+            this.speakArabic(speakMsg, true, () => {
+              if (this.isLiveActive && !this.liveMicPaused) {
+                this.startLiveListening();
+              }
+            });
+          }
+          return;
+        }
+      }
+
+      typingNode = this.renderTypingIndicator();
+
+      // 4) البحث الحي التلقائي في جوجل
+      let liveSearchContext = "";
+      let liveSearchSourcesBlock = "";
+
+      if (!currentAttachment && text && this.isRealTimeQuery(text, session)) {
+        const searchQuery = this.buildContextualSearchQuery(text, session);
+        const searchRes = await this.searchGoogleWeb(searchQuery);
+
+        if (Array.isArray(searchRes.items) && searchRes.items.length > 0) {
+          const topItems = searchRes.items.slice(0, 5);
+          liveSearchContext =
+            `[نتائج بحث جوجل الحية الآن حول "${searchQuery}"]\n` +
+            topItems
+              .map((it, idx) => `${idx + 1}. ${it.title || ""}: ${it.snippet || ""} (${it.link || ""})`)
+              .join("\n");
+
+          const linksList = topItems
+            .filter((it) => it.link)
+            .slice(0, 3)
+            .map((it, idx) => `${idx + 1}. [${it.title || "مصدر"}](${it.link})`)
+            .join("\n");
+
+          if (linksList) {
+            liveSearchSourcesBlock = `\n\n---\n🔍 **مصادر البحث (${searchQuery}):**\n${linksList}`;
+          }
+        }
+      }
+
+      const currentParts = [];
+      if (currentAttachment?.type === "image") {
+        currentParts.push({
+          inlineData: {
+            mimeType: currentAttachment.mimeType,
+            data: currentAttachment.data
+          }
+        });
+      } else if (currentAttachment?.type === "text") {
+        currentParts.push({
+          text: `[محتوى الملف المرفق: ${currentAttachment.name}]\n${currentAttachment.data}`
+        });
+      }
+
+      if (liveSearchContext) {
+        currentParts.push({
+          text:
+            `${liveSearchContext}\n\n` +
+            `تعليمات الإجابة: اعتمد على نتائج البحث الحية أعلاه للإجابة على طلب المستخدم التالي بدقة ووضوح وبالأرقام المتوفرة فيها، ولا تعتذر أبداً عن عدم توفر اتصال بالإنترنت.\n` +
+            `طلب المستخدم: ${displayUserText}`
+        });
+      } else if (displayUserText) {
+        currentParts.push({ text: displayUserText });
+      }
+
+      const apiContents = session.messages.slice(-7, -1).map((m) => {
+        const cleanHistoryText = String(m.text || "")
+          .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "[تم إنشاء فيديو بالذكاء الاصطناعي]")
+          .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "[تم توليد صورة: $1]")
+          .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "")
+          .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, "[صورة]")
+          .trim();
+        return {
+          role: m.role,
+          parts: [{ text: cleanHistoryText || "..." }]
+        };
+      });
+      apiContents.push({ role: "user", parts: currentParts });
+
+      const controller = new AbortController();
+      timeoutId = setTimeout(() => controller.abort(), 55000);
+
+      const activeModel = resolveValidModel(this.model, this.isOwnerUser());
+      const baseProfile = (window.KARAM_AI_PROFILE || "").trim();
+      const customPrompt = (this.systemPrompt || "").trim();
+      const workspacePrompt = this.getWorkspaceSystemPrompt();
+      const liveInstruction = isFromLive
+        ? "أنت الآن في وضع محادثة صوتية حية (Karam Live). أجب باللغة العربية بأسلوب طبيعي ومباشر ومختصر يناسب الاستماع الصوتي، وتجنب الرموز المعقدة أو الأكواد الطويلة إلا إذا طُلبت."
+        : "";
+
+      const finalSystemInstruction =
+        [baseProfile, customPrompt, workspacePrompt, liveInstruction]
+          .filter(Boolean)
+          .join("\n\n---\n") ||
+        "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية بوضوح وتنظيم واحترافية.";
+
+      const data = await this.requestModelWithFallback(
+        activeModel,
+        finalSystemInstruction,
+        apiContents,
+        controller.signal
+      );
+
+      clearTimeout(timeoutId);
+      timeoutId = null;
+
+      typingNode?.remove();
+      typingNode = null;
+
+      const rawReplyText =
+        data?.candidates?.[0]?.content?.parts
+          ?.map((p) => p.text || "")
+          .join("")
+          .trim() || "لم يتم استلام رد من النموذج.";
+
+      let replyText = await this.processWorkspaceDirectives(rawReplyText);
+      if (liveSearchSourcesBlock && !isFromLive) {
+        replyText += liveSearchSourcesBlock;
+      }
+
+      session.messages.push({ role: "model", text: replyText });
+      session.updatedAtLocal = new Date().toISOString();
+      this.saveLocalChats();
+
+      this.renderMessageBubble("model", replyText);
+
+      if (window.KaramFirebase?.isLoggedIn?.()) {
+        window.KaramFirebase.saveChatSession(session).catch(() => {});
+      }
+
+      if (isFromLive && this.isLiveActive) {
+        const modelCap = document.getElementById("live-model-transcript");
+        if (modelCap) modelCap.textContent = replyText;
+        this.speakArabic(replyText, true, () => {
+          if (this.isLiveActive && !this.liveMicPaused) {
+            this.startLiveListening();
+          }
+        });
+      } else {
+        this.speakArabic(replyText);
+      }
+    } catch (err) {
+      if (timeoutId) clearTimeout(timeoutId);
+      typingNode?.remove();
+      let reason = err?.message || "حدث خطأ غير متوقع.";
+      if (err?.name === "AbortError") {
+        reason = "انتهت مهلة الاتصال (55 ثانية)، تأكد من سرعة الإنترنت وأعد المحاولة.";
+      } else if (reason === "Failed to fetch") {
+        reason = "تعذر الاتصال بالخادم، تحقق من اتصال الإنترنت وأعد المحاولة.";
+      }
+      this.renderErrorBubble(`تعذر الحصول على رد: ${reason}`);
+
+      if (isFromLive && this.isLiveActive) {
+        this.updateLiveState("listening", reason);
+        setTimeout(() => {
+          if (this.isLiveActive && !this.liveMicPaused) this.startLiveListening();
+        }, 1200);
+      }
+    } finally {
+      this.isBusy = false;
+      this.setBusyState(false);
+    }
+  }
+
+  // ================= عرض الفقاعات وتنسيق Markdown =================
+  renderMessageBubble(role, text, attachmentName = "", imageUrl = "") {
+    const container = document.getElementById("chat-messages");
+    if (!container) return;
+
+    const row = document.createElement("div");
+    row.className = `msg-row ${role}`;
+
+    if (role === "user") {
+      const bubble = document.createElement("div");
+      bubble.className = "msg-bubble-user";
+
+      if (imageUrl) {
+        const imgEl = document.createElement("img");
+        imgEl.className = "msg-bubble-image";
+        imgEl.src = imageUrl;
+        imgEl.alt = attachmentName || "صورة مرفقة";
+        imgEl.addEventListener("click", () => this.openLightbox(imageUrl));
+        bubble.appendChild(imgEl);
+      } else if (attachmentName) {
+        const tag = document.createElement("div");
+        tag.className = "msg-attachment-tag";
+        tag.innerHTML = `<i class="fa-solid fa-paperclip"></i> <span>${this.escapeHtml(attachmentName)}</span>`;
+        bubble.appendChild(tag);
+      }
+
+      if (text) {
+        const textNode = document.createElement("div");
+        textNode.textContent = text;
+        bubble.appendChild(textNode);
+      }
+
+      row.appendChild(bubble);
+    } else {
+      const wrap = document.createElement("div");
+      wrap.className = "model-msg-container";
+
+      const avatar = document.createElement("div");
+      avatar.className = "model-avatar";
+      avatar.innerHTML = '<i class="fa-solid fa-sparkles"></i>';
+
+      const body = document.createElement("div");
+      body.className = "model-content-body";
+      body.innerHTML = this.formatRichText(text);
+
+      // تشغيل محرك إخراج الفيديو الحقيقي لأي بطاقة فيديو داخل الفقاعة
+      body.querySelectorAll(".storyboard-video-host[data-payload]").forEach((hostEl) => {
+        this.compileStoryboardToRealVideo(hostEl);
+      });
+
+      body.querySelectorAll(".copy-code-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const codeText = btn.closest(".code-block-wrapper")?.querySelector("code")?.innerText || "";
+          navigator.clipboard?.writeText(codeText);
+          btn.innerHTML = '<i class="fa-solid fa-check"></i> تم النسخ';
+          setTimeout(() => {
+            btn.innerHTML = '<i class="fa-regular fa-copy"></i> نسخ';
+          }, 1500);
+        });
+      });
+
+      const actions = document.createElement("div");
+      actions.className = "model-msg-actions";
+
+      const speakBtn = document.createElement("button");
+      speakBtn.type = "button";
+      speakBtn.className = "msg-mini-btn";
+      speakBtn.innerHTML = '<i class="fa-solid fa-volume-high"></i> استماع';
+      speakBtn.addEventListener("click", () => {
+        if (this.isSpeaking) {
+          this.stopSpeaking();
+        } else {
+          this.speakArabic(text, true);
+        }
+      });
+
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "msg-mini-btn";
+      copyBtn.innerHTML = '<i class="fa-regular fa-copy"></i> نسخ الرد';
+      copyBtn.addEventListener("click", () => {
+        navigator.clipboard?.writeText(text);
+        copyBtn.innerHTML = '<i class="fa-solid fa-check"></i> نُسخ';
+        setTimeout(() => {
+          copyBtn.innerHTML = '<i class="fa-regular fa-copy"></i> نسخ الرد';
+        }, 1500);
+      });
+
+      actions.appendChild(speakBtn);
+      actions.appendChild(copyBtn);
+      body.appendChild(actions);
+
+      wrap.appendChild(avatar);
+      wrap.appendChild(body);
+      row.appendChild(wrap);
+    }
+
+    container.appendChild(row);
+    this.scrollToBottom();
+  }
+
+  openLightbox(src) {
+    const lb = document.getElementById("image-lightbox");
+    const img = document.getElementById("lightbox-img");
+    if (lb && img && src) {
+      img.src = src;
+      lb.style.display = "flex";
+    }
+  }
+
+  closeLightbox() {
+    const lb = document.getElementById("image-lightbox");
+    if (lb) lb.style.display = "none";
+  }
+
+  // ================= الحفظ والتحميل الفعلي للصور والفيديو (يدعم Android Capacitor + المتصفح) =================
+  async saveMediaFile(dataUrlOrBlob, fileName) {
+    try {
+      let dataUrl = "";
+      let blob = null;
+
+      if (dataUrlOrBlob instanceof Blob) {
+        blob = dataUrlOrBlob;
+        dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+      } else {
+        dataUrl = String(dataUrlOrBlob || "");
+      }
+
+      if (!dataUrl) return;
+
+      const capPlugins = window.Capacitor?.Plugins;
+      const isNative = Boolean(window.Capacitor?.isNativePlatform?.() || capPlugins?.Filesystem);
+
+      if (isNative && capPlugins?.Filesystem) {
+        const base64Data = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+
+        // 1) محاولة الحفظ المباشر في مجلد Download/Documents على الهاتف
+        try {
+          await capPlugins.Filesystem.writeFile({
+            path: fileName,
+            data: base64Data,
+            directory: "DOCUMENTS",
+            recursive: true
+          });
+        } catch (_) {}
+
+        // 2) الحفظ في Cache وفتح نافذة الحفظ/المشاركة الأصلية للأندرويد فوراً
+        const saved = await capPlugins.Filesystem.writeFile({
+          path: fileName,
+          data: base64Data,
+          directory: "CACHE",
+          recursive: true
+        });
+
+        if (capPlugins.Share && saved?.uri) {
+          await capPlugins.Share.share({
+            title: fileName,
+            url: saved.uri,
+            dialogTitle: "حفظ أو مشاركة الملف"
+          });
+          return;
+        }
+      }
+
+      // التحميل القياسي للمتصفحات عبر Blob ObjectURL
+      if (!blob) {
+        const parts = dataUrl.split(",");
+        const mime = (parts[0].match(/:(.*?);/) || [])[1] || "application/octet-stream";
+        const binary = atob(parts[1] || "");
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        blob = new Blob([bytes], { type: mime });
+      }
+
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = fileName;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        a.remove();
+        URL.revokeObjectURL(blobUrl);
+      }, 4000);
+    } catch (err) {
+      this.renderErrorBubble(`تعذر حفظ الملف: ${err?.message || "حدث خطأ غير متوقع"}`);
+    }
+  }
+
+  async downloadBubbleImage(btn) {
+    const body = btn?.closest(".model-content-body");
+    if (!body) return;
+    const btns = Array.from(body.querySelectorAll(".ai-dl-btn"));
+    const imgs = Array.from(body.querySelectorAll("img.chat-media-img"));
+    const idx = btns.indexOf(btn);
+    const targetImg = idx >= 0 && imgs[idx] ? imgs[idx] : imgs[0];
+    if (!targetImg?.src) return;
+
+    const oldHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري الحفظ...';
+
+    try {
+      await this.saveMediaFile(targetImg.src, `karam-ai-${Date.now()}.jpg`);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = oldHtml;
+    }
+  }
+
+  renderTypingIndicator() {
+    const container = document.getElementById("chat-messages");
+    if (!container) return null;
+    const row = document.createElement("div");
+    row.className = "msg-row model";
+    row.innerHTML = `
+      <div class="model-msg-container">
+        <div class="model-avatar"><i class="fa-solid fa-sparkles"></i></div>
+        <div class="typing-dots"><span></span><span></span><span></span></div>
+      </div>
+    `;
+    container.appendChild(row);
+    this.scrollToBottom();
+    return row;
+  }
+
+  renderErrorBubble(msg) {
+    const container = document.getElementById("chat-messages");
+    if (!container) return;
+    const welcome = document.getElementById("welcome-screen");
+    if (welcome) welcome.style.display = "none";
+    const div = document.createElement("div");
+    div.className = "msg-error";
+    div.textContent = msg;
+    container.appendChild(div);
+    this.scrollToBottom();
+  }
+
+  escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
+  // ================= تحويل المشاهد إلى ملف فيديو حقيقي قابل للتشغيل والتحميل =================
+  renderStoryboardHtml(encodedPayload) {
+    return `
+      <div class="storyboard-video-host" data-payload="${encodedPayload}" style="border:1px solid rgba(56,189,248,0.35);border-radius:14px;padding:12px;background:rgba(15,23,42,0.65);margin-top:6px;">
+        <div style="display:flex;align-items:center;gap:8px;color:#38bdf8;font-weight:700;font-size:0.95rem;">
+          <i class="fa-solid fa-film fa-spin"></i>
+          <span class="vid-status-label">جاري دمج المشاهد وإخراج الفيديو... 0%</span>
+        </div>
+        <div style="width:100%;height:6px;background:rgba(148,163,184,0.2);border-radius:99px;overflow:hidden;margin-top:8px;">
+          <div class="vid-progress-bar" style="width:5%;height:100%;background:linear-gradient(90deg,#38bdf8,#818cf8);transition:width 0.2s;"></div>
+        </div>
+      </div>
+    `;
+  }
+
+  wrapCanvasText(ctx, text, maxWidth) {
+    const words = String(text || "").split(/\s+/);
+    const lines = [];
+    let current = "";
+    for (const w of words) {
+      const test = current ? `${current} ${w}` : w;
+      if (ctx.measureText(test).width > maxWidth && current) {
+        lines.push(current);
+        current = w;
+      } else {
+        current = test;
+      }
+    }
+    if (current) lines.push(current);
+    return lines.slice(0, 2);
+  }
+
+  async compileStoryboardToRealVideo(hostEl) {
+    if (!hostEl || hostEl.dataset.compiled === "1") return;
+    hostEl.dataset.compiled = "1";
+
+    let payload;
+    try {
+      payload = JSON.parse(decodeURIComponent(hostEl.dataset.payload || ""));
+    } catch (_) {
+      hostEl.innerHTML = "⚠️ تعذر قراءة بيانات الفيديو.";
+      return;
+    }
+
+    const validScenes = (Array.isArray(payload.scenes) ? payload.scenes : []).filter((s) => s.imageDataUrl);
+    if (validScenes.length === 0) {
+      hostEl.innerHTML = "⚠️ تعذر توليد مشاهد الفيديو من الخادم.";
+      return;
+    }
+
+    const fullNarration = validScenes.map((s) => s.narration || "").filter(Boolean).join(" . ");
+    const safeTitle = this.escapeHtml(payload.title || "فيديو بالذكاء الاصطناعي");
+
+    const loadedImgs = await Promise.all(
+      validScenes.map(
+        (sc) =>
+          new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => resolve(null);
+            img.src = sc.imageDataUrl;
+          })
+      )
+    );
+
+    const readyScenes = validScenes
+      .map((sc, i) => ({ ...sc, img: loadedImgs[i] }))
+      .filter((s) => s.img);
+
+    if (readyScenes.length === 0) {
+      hostEl.innerHTML = "⚠️ تعذر تحميل صور مشاهد الفيديو.";
+      return;
+    }
+
+    const canRecord =
+      typeof MediaRecorder !== "undefined" &&
+      typeof HTMLCanvasElement.prototype.captureStream === "function";
+
+    if (!canRecord) {
+      this.renderInteractiveVideoFallback(hostEl, readyScenes, safeTitle, fullNarration);
+      return;
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = 854;
+    canvas.height = 480;
+    canvas.style.cssText = "position:fixed;left:-9999px;top:0;width:854px;height:480px;opacity:0;pointer-events:none;";
+    document.body.appendChild(canvas);
+    const ctx = canvas.getContext("2d");
+
+    const mimeCandidates = [
+      "video/webm;codecs=vp8",
+      "video/webm",
+      "video/mp4"
+    ];
+    const selectedMime = mimeCandidates.find((m) => {
+      try {
+        return MediaRecorder.isTypeSupported(m);
+      } catch (_) {
+        return false;
+      }
+    }) || "";
+
+    let stream;
+    let recorder;
+    try {
+      stream = canvas.captureStream(20);
+      recorder = selectedMime
+        ? new MediaRecorder(stream, { mimeType: selectedMime, videoBitsPerSecond: 2000000 })
+        : new MediaRecorder(stream);
+    } catch (_) {
+      try { canvas.remove(); } catch (_) {}
+      this.renderInteractiveVideoFallback(hostEl, readyScenes, safeTitle, fullNarration);
+      return;
+    }
+
+    const chunks = [];
+    let finished = false;
+    let timerId = null;
+    let watchdogId = null;
+
+    const cleanupTimers = () => {
+      if (timerId) clearInterval(timerId);
+      if (watchdogId) clearTimeout(watchdogId);
+      try { canvas.remove(); } catch (_) {}
+    };
+
+    const fallbackNow = () => {
+      if (finished) return;
+      finished = true;
+      cleanupTimers();
+      try { if (recorder.state !== "inactive") recorder.stop(); } catch (_) {}
+      this.renderInteractiveVideoFallback(hostEl, readyScenes, safeTitle, fullNarration);
+    };
+
+    recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) chunks.push(e.data);
+    };
+
+    recorder.onerror = () => fallbackNow();
+
+    const sceneDurationMs = 2600;
+    const totalDurationMs = readyScenes.length * sceneDurationMs;
+    const statusLabel = hostEl.querySelector(".vid-status-label");
+    const progressBar = hostEl.querySelector(".vid-progress-bar");
+
+    recorder.onstop = () => {
+      if (finished) return;
+      finished = true;
+      cleanupTimers();
+
+      if (chunks.length === 0) {
+        this.renderInteractiveVideoFallback(hostEl, readyScenes, safeTitle, fullNarration);
+        return;
+      }
+
+      const finalMime = recorder.mimeType || selectedMime || "video/webm";
+      const ext = finalMime.includes("mp4") ? "mp4" : "webm";
+      const blob = new Blob(chunks, { type: finalMime });
+      if (blob.size < 1000) {
+        this.renderInteractiveVideoFallback(hostEl, readyScenes, safeTitle, fullNarration);
+        return;
+      }
+
+      const videoUrl = URL.createObjectURL(blob);
+
+      hostEl.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+          <strong style="color:#38bdf8;font-size:0.96rem;">🎬 ${safeTitle}</strong>
+          <span style="font-size:0.75rem;color:#94a3b8;background:rgba(56,189,248,0.12);padding:2px 8px;border-radius:99px;">فيديو AI (${readyScenes.length} مشاهد)</span>
+        </div>
+        <video controls playsinline autoplay muted loop src="${videoUrl}" style="width:100%;border-radius:10px;background:#000;display:block;max-height:360px;"></video>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
+          <button type="button" class="msg-mini-btn vid-dl-btn">
+            <i class="fa-solid fa-download"></i> تحميل الفيديو
+          </button>
+          <button type="button" class="msg-mini-btn vid-speak-btn">
+            <i class="fa-solid fa-volume-high"></i> تشغيل التعليق الصوتي
+          </button>
+        </div>
+      `;
+
+      hostEl.querySelector(".vid-dl-btn")?.addEventListener("click", async (e) => {
+        const dlBtn = e.currentTarget;
+        const oldHtml = dlBtn.innerHTML;
+        dlBtn.disabled = true;
+        dlBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري الحفظ...';
+        try {
+          await this.saveMediaFile(blob, `karam-ai-video-${Date.now()}.${ext}`);
+        } finally {
+          dlBtn.disabled = false;
+          dlBtn.innerHTML = oldHtml;
+        }
+      });
+
+      hostEl.querySelector(".vid-speak-btn")?.addEventListener("click", () => {
+        this.speakArabic(fullNarration, true);
+      });
+      this.scrollToBottom();
+    };
+
+    const renderSceneFrame = (elapsed) => {
+      const sceneIdx = Math.min(readyScenes.length - 1, Math.floor(elapsed / sceneDurationMs));
+      const sceneProgress = (elapsed % sceneDurationMs) / sceneDurationMs;
+      const sc = readyScenes[sceneIdx];
+
+      ctx.fillStyle = "#090d16";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const zoom = 1.0 + sceneProgress * 0.12;
+      const panX = (sceneIdx % 2 === 0 ? -1 : 1) * sceneProgress * 18;
+      const drawW = canvas.width * zoom;
+      const drawH = canvas.height * zoom;
+      const offsetX = (canvas.width - drawW) / 2 + panX;
+      const offsetY = (canvas.height - drawH) / 2;
+
+      let alpha = 1;
+      if (sceneProgress < 0.12) alpha = sceneProgress / 0.12;
+      else if (sceneProgress > 0.9 && sceneIdx < readyScenes.length - 1) alpha = (1 - sceneProgress) / 0.1;
+
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.2, Math.min(1, alpha));
+      ctx.drawImage(sc.img, offsetX, offsetY, drawW, drawH);
+      ctx.restore();
+
+      const grad = ctx.createLinearGradient(0, canvas.height - 130, 0, canvas.height);
+      grad.addColorStop(0, "rgba(0,0,0,0)");
+      grad.addColorStop(1, "rgba(0,0,0,0.88)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, canvas.height - 130, canvas.width, 130);
+
+      const caption = String(sc.narration || "").trim();
+      if (caption) {
+        const isAr = /[\u0600-\u06FF]/.test(caption);
+        ctx.save();
+        ctx.direction = isAr ? "rtl" : "ltr";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = isAr
+          ? 'bold 26px "Cairo", "Tajawal", "Noto Sans Arabic", Tahoma, sans-serif'
+          : 'bold 24px "Poppins", "Segoe UI", Arial, sans-serif';
+
+        const lines = this.wrapCanvasText(ctx, caption, canvas.width * 0.86);
+        lines.forEach((line, lIdx) => {
+          const yPos = canvas.height - (lines.length === 1 ? 42 : 58 - lIdx * 32);
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = "rgba(0,0,0,0.9)";
+          ctx.strokeText(line, canvas.width / 2, yPos);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(line, canvas.width / 2, yPos);
+        });
+        ctx.restore();
+      }
+
+      const track = stream.getVideoTracks()[0];
+      if (track && typeof track.requestFrame === "function") {
+        track.requestFrame();
+      }
+    };
+
+    try {
+      renderSceneFrame(0);
+      recorder.start(250);
+    } catch (_) {
+      fallbackNow();
+      return;
+    }
+
+    const startTime = Date.now();
+
+    // مهلة أمان: إذا لم يكتمل التسجيل في الموعد، انتقل فوراً للمشغل التفاعلي
+    watchdogId = setTimeout(() => {
+      if (!finished) fallbackNow();
+    }, totalDurationMs + 2500);
+
+    timerId = setInterval(() => {
+      if (finished) return;
+      const elapsed = Date.now() - startTime;
+
+      if (elapsed >= totalDurationMs) {
+        clearInterval(timerId);
+        if (statusLabel) statusLabel.textContent = "جاري حفظ ملف الفيديو... 100%";
+        if (progressBar) progressBar.style.width = "100%";
+        try {
+          if (recorder.state !== "inactive") recorder.stop();
+        } catch (_) {
+          fallbackNow();
+        }
+        return;
+      }
+
+      const pct = Math.min(99, Math.max(1, Math.round((elapsed / totalDurationMs) * 100)));
+      if (statusLabel) statusLabel.textContent = `جاري دمج المشاهد وإخراج الفيديو... ${pct}%`;
+      if (progressBar) progressBar.style.width = `${pct}%`;
+
+      renderSceneFrame(elapsed);
+    }, 50);
+  }
+
+  renderInteractiveVideoFallback(hostEl, readyScenes, safeTitle, fullNarration) {
+    let idx = 0;
+    let playing = true;
+
+    hostEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <strong style="color:#38bdf8;font-size:0.96rem;">🎬 ${safeTitle}</strong>
+        <span class="fb-counter" style="font-size:0.78rem;color:#94a3b8;background:rgba(56,189,248,0.12);padding:2px 8px;border-radius:99px;">مشهد 1 / ${readyScenes.length}</span>
+      </div>
+      <div style="position:relative;border-radius:10px;overflow:hidden;background:#000;aspect-ratio:16/9;">
+        <img class="fb-img" src="${readyScenes[0].imageDataUrl}" style="width:100%;height:100%;object-fit:cover;display:block;transform:scale(1.06);transition:transform 3.2s ease-out;">
+        <div class="fb-cap" style="position:absolute;bottom:0;inset-inline:0;padding:14px 12px;background:linear-gradient(transparent,rgba(0,0,0,0.9));color:#fff;text-align:center;font-weight:700;font-size:0.95rem;">${this.escapeHtml(readyScenes[0].narration)}</div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
+        <button type="button" class="msg-mini-btn fb-toggle"><i class="fa-solid fa-pause"></i> إيقاف مؤقت</button>
+        <button type="button" class="msg-mini-btn fb-next"><i class="fa-solid fa-forward-step"></i> المشهد التالي</button>
+        <button type="button" class="msg-mini-btn fb-dl"><i class="fa-solid fa-download"></i> تحميل المشهد</button>
+        <button type="button" class="msg-mini-btn fb-speak"><i class="fa-solid fa-volume-high"></i> التعليق الصوتي</button>
+      </div>
+    `;
+
+    const imgEl = hostEl.querySelector(".fb-img");
+    const capEl = hostEl.querySelector(".fb-cap");
+    const cntEl = hostEl.querySelector(".fb-counter");
+    const toggleBtn = hostEl.querySelector(".fb-toggle");
+
+    const showScene = (newIdx) => {
+      idx = (newIdx + readyScenes.length) % readyScenes.length;
+      if (imgEl) {
+        imgEl.style.transition = "none";
+        imgEl.style.transform = "scale(1.0)";
+        imgEl.src = readyScenes[idx].imageDataUrl;
+        requestAnimationFrame(() => {
+          imgEl.style.transition = "transform 3.2s ease-out";
+          imgEl.style.transform = "scale(1.08)";
+        });
+      }
+      if (capEl) capEl.textContent = readyScenes[idx].narration;
+      if (cntEl) cntEl.textContent = `مشهد ${idx + 1} / ${readyScenes.length}`;
+    };
+
+    toggleBtn?.addEventListener("click", () => {
+      playing = !playing;
+      toggleBtn.innerHTML = playing
+        ? '<i class="fa-solid fa-pause"></i> إيقاف مؤقت'
+        : '<i class="fa-solid fa-play"></i> تشغيل';
+    });
+
+    hostEl.querySelector(".fb-next")?.addEventListener("click", () => showScene(idx + 1));
+    hostEl.querySelector(".fb-dl")?.addEventListener("click", async () => {
+      await this.saveMediaFile(readyScenes[idx].imageDataUrl, `karam-ai-scene-${idx + 1}-${Date.now()}.jpg`);
+    });
+    hostEl.querySelector(".fb-speak")?.addEventListener("click", () => this.speakArabic(fullNarration, true));
+
+    const slideTimer = setInterval(() => {
+      if (!document.body.contains(hostEl)) {
+        clearInterval(slideTimer);
+        return;
+      }
+      if (playing) showScene(idx + 1);
+    }, 3200);
+
+    this.scrollToBottom();
+  }
+
+  formatRichText(raw) {
+    const codeBlocks = [];
+    let processed = this.escapeHtml(raw).replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
+      const idx = codeBlocks.length;
+      codeBlocks.push(`
+        <div class="code-block-wrapper">
+          <div class="code-block-header">
+            <span>${lang || "code"}</span>
+            <button type="button" class="copy-code-btn"><i class="fa-regular fa-copy"></i> نسخ</button>
+          </div>
+          <pre><code>${code.trim()}</code></pre>
+        </div>
+      `);
+      return `__CODE_BLOCK_${idx}__`;
+    });
+
+    processed = processed
+      .replace(/\[\[STORYBOARD_VIDEO:([^\]]+)\]\]/g, (_, encoded) => this.renderStoryboardHtml(encoded))
+      .replace(
+        /\[\[AI_IMAGE_DOWNLOAD(?::data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)?\]\]/g,
+        '<div style="margin-top:6px;"><button type="button" class="msg-mini-btn ai-dl-btn" onclick="window.KaramAI?.downloadBubbleImage(this)"><i class="fa-solid fa-download"></i> تحميل الصورة بجودة كاملة</button></div>'
+      )
+      .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(
+        /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)\)/g,
+        '<img class="chat-media-img" src="$2" alt="$1" loading="lazy" onclick="window.KaramAI?.openLightbox(this.src)" onerror="this.style.display=\'none\'">'
+      )
+      .replace(
+        /\[video\]\((?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{11})(?:[^\s)]*)\)/gi,
+        '<div class="chat-video-box"><iframe src="https://www.youtube.com/embed/$1" title="YouTube video" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe></div>'
+      )
+      .replace(
+        /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+        '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;text-decoration:underline;font-weight:600;">$1</a>'
+      )
+      .replace(/\n/g, "<br>");
+
+    codeBlocks.forEach((block, i) => {
+      processed = processed.replace(`__CODE_BLOCK_${i}__`, block);
+    });
+
+    return processed;
+  }
+
+  scrollToBottom() {
+    const area = document.getElementById("chat-scroll-area");
+    if (area) area.scrollTop = area.scrollHeight;
+  }
+
+  // ================= المرفقات (صور + كاميرا + ملفات نصية) =================
+  closeAttachPopover() {
+    const pop = document.getElementById("attach-popover");
+    if (pop) pop.style.display = "none";
+  }
+
+  handleFileSelected(file) {
+    if (!file) return;
+    this.closeAttachPopover();
+    const reader = new FileReader();
+
+    if (file.type.startsWith("image/")) {
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const fullUrl = this.resizeImageToDataUrl(img, 1280, 0.82);
+          const fullBase64 = fullUrl.split(",")[1] || "";
+          const previewUrl = this.resizeImageToDataUrl(img, 480, 0.68);
+
+          this.pendingAttachment = {
+            type: "image",
+            name: file.name || `camera_${Date.now()}.jpg`,
+            mimeType: "image/jpeg",
+            data: fullBase64,
+            previewUrl
+          };
+          this.showAttachmentPreview(this.pendingAttachment.name, previewUrl);
+        };
+        img.onerror = () => {
+          const rawUrl = String(reader.result || "");
+          const base64 = rawUrl.split(",")[1] || "";
+          this.pendingAttachment = {
+            type: "image",
+            name: file.name,
+            mimeType: file.type,
+            data: base64,
+            previewUrl: rawUrl
+          };
+          this.showAttachmentPreview(file.name, rawUrl);
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    } else {
+      reader.onload = () => {
+        const content = String(reader.result || "").slice(0, 18000);
+        this.pendingAttachment = {
+          type: "text",
+          name: file.name,
+          mimeType: file.type || "text/plain",
+          data: content
+        };
+        this.showAttachmentPreview(file.name, "");
+      };
+      reader.readAsText(file);
+    }
+  }
+
+  resizeImageToDataUrl(img, maxDim, quality) {
+    let { width, height } = img;
+    if (width > maxDim || height > maxDim) {
+      if (width > height) {
+        height = Math.round((height * maxDim) / width);
+        width = maxDim;
+      } else {
+        width = Math.round((width * maxDim) / height);
+        height = maxDim;
+      }
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0, width, height);
+    return canvas.toDataURL("image/jpeg", quality);
+  }
+
+  showAttachmentPreview(name, thumbUrl = "") {
+    const box = document.getElementById("attachment-preview");
+    const nameEl = document.getElementById("attachment-name");
+    const thumbEl = document.getElementById("attachment-thumb");
+    const iconEl = document.getElementById("attachment-icon");
+
+    if (nameEl) nameEl.textContent = name;
+    if (thumbEl && iconEl) {
+      if (thumbUrl) {
+        thumbEl.src = thumbUrl;
+        thumbEl.style.display = "block";
+        iconEl.style.display = "none";
+      } else {
+        thumbEl.style.display = "none";
+        iconEl.style.display = "inline-block";
+      }
+    }
+    if (box) box.style.display = "flex";
+  }
+
+  clearAttachment() {
+    this.pendingAttachment = null;
+    const box = document.getElementById("attachment-preview");
+    if (box) box.style.display = "none";
+    ["file-input", "image-input", "camera-input"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = "";
+    });
+  }
+
+  // ================= وضع Karam Live (صوت + كاميرا حية) =================
+  async openLiveMode() {
+    if (!this.recognition) {
+      this.renderErrorBubble("التعرف الصوتي المباشر غير مدعوم في هذا المتصفح.");
+      return;
+    }
+
+    this.stopSpeaking();
+    this.closeAttachPopover();
+    this.isLiveActive = true;
+    this.liveMicPaused = false;
+
+    const overlay = document.getElementById("live-overlay");
+    if (overlay) overlay.style.display = "flex";
+
+    const userCap = document.getElementById("live-user-transcript");
+    const modelCap = document.getElementById("live-model-transcript");
+    if (userCap) userCap.textContent = "";
+    if (modelCap) modelCap.textContent = "";
+
+    this.updateLiveMicButton();
+    this.startLiveListening();
+  }
+
+  closeLiveMode() {
+    this.isLiveActive = false;
+    this.liveMicPaused = false;
+    clearTimeout(this.liveSilenceTimer);
+    this.stopSpeaking();
+    this.stopLiveCamera();
+
+    try { this.recognition?.stop(); } catch (_) {}
+
+    const overlay = document.getElementById("live-overlay");
+    if (overlay) overlay.style.display = "none";
+  }
+
+  updateLiveState(mode, statusMsg) {
+    const orb = document.getElementById("live-orb");
+    const statusEl = document.getElementById("live-status-text");
+    const actionLabel = document.getElementById("live-action-label");
+
+    if (orb) {
+      orb.classList.remove("listening", "thinking", "speaking");
+      orb.classList.add(mode);
+    }
+    if (statusEl && statusMsg) {
+      statusEl.textContent = statusMsg;
+    }
+    if (actionLabel) {
+      if (mode === "speaking") actionLabel.textContent = "قاطِع للحديث";
+      else if (mode === "thinking") actionLabel.textContent = "يفكر...";
+      else actionLabel.textContent = this.liveMicPaused ? "متوقف مؤقتاً" : "إرسال الآن";
+    }
+  }
+
+  updateLiveMicButton() {
+    const btn = document.getElementById("live-mic-btn");
+    if (!btn) return;
+    btn.classList.toggle("active", !this.liveMicPaused);
+    btn.innerHTML = this.liveMicPaused
+      ? '<i class="fa-solid fa-microphone-slash"></i>'
+      : '<i class="fa-solid fa-microphone"></i>';
+  }
+
+  startLiveListening() {
+    if (!this.isLiveActive || this.liveMicPaused || this.isBusy || this.isSpeaking) return;
+    this.sttPrefix = "";
+    this.sttConfirmed = "";
+    this.updateLiveState("listening", this.liveCameraStream ? "تحدث الآن (الكاميرا نشطة)..." : "تحدث الآن، أنا أستمع إليك...");
+    try {
+      this.recognition.start();
+    } catch (_) {}
+  }
+
+  commitLiveTurn() {
+    clearTimeout(this.liveSilenceTimer);
+    const userCap = document.getElementById("live-user-transcript");
+    const spokenText = (this.sttConfirmed || userCap?.textContent || "").trim();
+
+    try { this.recognition?.stop(); } catch (_) {}
+
+    if (!spokenText) {
+      if (this.isLiveActive && !this.liveMicPaused) {
+        setTimeout(() => this.startLiveListening(), 250);
+      }
+      return;
+    }
+
+    this.sttConfirmed = "";
+    let liveAttachment = null;
+
+    if (this.liveCameraStream) {
+      liveAttachment = this.captureLiveVideoFrame();
+    }
+
+    this.sendMessage(spokenText, { fromLive: true, liveAttachment });
+  }
+
+  async toggleLiveCamera() {
+    if (this.liveCameraStream) {
+      this.stopLiveCamera();
+    } else {
+      await this.startLiveCamera();
+    }
+  }
+
+  async startLiveCamera() {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.updateLiveState("listening", "الكاميرا غير مدعومة في هذا المتصفح.");
+      return;
+    }
+
+    this.stopLiveCamera();
+
+    try {
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: this.liveCameraFacing, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+      } catch (_) {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+
+      this.liveCameraStream = stream;
+      const video = document.getElementById("live-video");
+      const camStage = document.getElementById("live-camera-stage");
+      const orbStage = document.getElementById("live-orb-stage");
+      const camBtn = document.getElementById("live-cam-btn");
+
+      if (video) {
+        video.srcObject = stream;
+        await video.play().catch(() => {});
+      }
+      if (camStage) camStage.style.display = "block";
+      if (orbStage) orbStage.style.display = "none";
+      if (camBtn) camBtn.classList.add("active");
+
+      this.updateLiveState("listening", "الكاميرا جاهزة، اسألني عما تراه...");
+    } catch (_) {
+      this.updateLiveState("listening", "تعذر الوصول للكاميرا، تأكد من منح الإذن.");
+    }
+  }
+
+  stopLiveCamera() {
+    if (this.liveCameraStream) {
+      this.liveCameraStream.getTracks().forEach((t) => t.stop());
+      this.liveCameraStream = null;
+    }
+    const video = document.getElementById("live-video");
+    const camStage = document.getElementById("live-camera-stage");
+    const orbStage = document.getElementById("live-orb-stage");
+    const camBtn = document.getElementById("live-cam-btn");
+
+    if (video) video.srcObject = null;
+    if (camStage) camStage.style.display = "none";
+    if (orbStage) orbStage.style.display = "flex";
+    if (camBtn) camBtn.classList.remove("active");
+  }
+
+  async flipLiveCamera() {
+    this.liveCameraFacing = this.liveCameraFacing === "environment" ? "user" : "environment";
+    if (this.liveCameraStream) {
+      await this.startLiveCamera();
+    }
+  }
+
+  captureLiveVideoFrame() {
+    const video = document.getElementById("live-video");
+    if (!video || !video.videoWidth || !video.videoHeight) return null;
+
+    const maxDim = 1024;
+    let w = video.videoWidth;
+    let h = video.videoHeight;
+    if (w > maxDim || h > maxDim) {
+      if (w > h) {
+        h = Math.round((h * maxDim) / w);
+        w = maxDim;
+      } else {
+        w = Math.round((w * maxDim) / h);
+        h = maxDim;
+      }
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext("2d").drawImage(video, 0, 0, w, h);
+    const fullUrl = canvas.toDataURL("image/jpeg", 0.78);
+
+    const thumbScale = Math.min(1, 420 / Math.max(w, h));
+    const tCanvas = document.createElement("canvas");
+    tCanvas.width = Math.round(w * thumbScale);
+    tCanvas.height = Math.round(h * thumbScale);
+    tCanvas.getContext("2d").drawImage(video, 0, 0, tCanvas.width, tCanvas.height);
+    const previewUrl = tCanvas.toDataURL("image/jpeg", 0.65);
+
+    return {
+      type: "image",
+      name: `live_cam_${Date.now()}.jpg`,
+      mimeType: "image/jpeg",
+      data: fullUrl.split(",")[1] || "",
+      previewUrl
+    };
+  }
+
+  // ================= الصوت العربي (TTS & STT) =================
+  initSpeechSynthesis() {
+    if (!("speechSynthesis" in window)) return;
+    const loadVoice = () => {
+      const voices = window.speechSynthesis.getVoices() || [];
+      this.arabicVoice =
+        voices.find((v) => /ar[-_]EG/i.test(v.lang)) ||
+        voices.find((v) => /ar[-_]SA/i.test(v.lang)) ||
+        voices.find((v) => /^ar/i.test(v.lang)) ||
+        null;
+    };
+    loadVoice();
+    window.speechSynthesis.onvoiceschanged = loadVoice;
+  }
+
+  speakArabic(text, force = false, onComplete = null) {
+    if (this.isLiveActive && this.liveMuted) {
+      if (typeof onComplete === "function") onComplete();
+      return;
+    }
+    if (!force && !this.voiceEnabled) {
+      if (typeof onComplete === "function") onComplete();
+      return;
+    }
+    if (!("speechSynthesis" in window)) {
+      if (typeof onComplete === "function") onComplete();
+      return;
+    }
+
+    this.stopSpeaking();
+    const clean = text
+      .replace(/```[\s\S]*?```/g, " كود برمجي ")
+      .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم إنشاء الفيديو المطلوب. ")
+      .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, " ")
+      .replace(/!\[([^\]]*)\]\((?:https?:\/\/[^\s)]+|data:image\/[^)]+)\)/g, " ")
+      .replace(/\[video\]\(https?:\/\/[^\s)]+\)/gi, " ")
+      .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1")
+      .replace(/https?:\/\/\S+/g, "رابط")
+      .replace(/[*#_`~>|[\]()]/g, " ")
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (!clean) {
+      if (typeof onComplete === "function") onComplete();
+      return;
+    }
+
+    const chunks = clean.match(/[^.،؟!\n]{1,150}(?:[.،؟!\n]|$)/g) || [clean];
+    this.isSpeaking = true;
+    if (this.isLiveActive) {
+      this.updateLiveState("speaking", "Karam AI يتحدث...");
+    }
+
+    setTimeout(() => {
+      if (!this.isSpeaking) return;
+      let idx = 0;
+      const speakNext = () => {
+        if (!this.isSpeaking || idx >= chunks.length) {
+          this.isSpeaking = false;
+          if (typeof onComplete === "function") onComplete();
+          return;
+        }
+        const u = new SpeechSynthesisUtterance(chunks[idx].trim());
+        u.lang = this.arabicVoice?.lang || "ar-EG";
+        if (this.arabicVoice) u.voice = this.arabicVoice;
+        u.rate = this.voiceRate;
+        u.onend = () => {
+          idx++;
+          speakNext();
+        };
+        u.onerror = () => {
+          this.isSpeaking = false;
+          if (typeof onComplete === "function") onComplete();
+        };
+        window.speechSynthesis.speak(u);
+      };
+      speakNext();
+    }, 60);
+  }
+
+  stopSpeaking() {
+    this.isSpeaking = false;
+    try { window.speechSynthesis?.cancel(); } catch (_) {}
+  }
+
+  initSpeechRecognition() {
+    const API = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!API) return;
+
+    const rec = new API();
+    rec.lang = "ar-EG";
+    rec.continuous = false;
+    rec.interimResults = true;
+
+    rec.onstart = () => {
+      this.isListening = true;
+      this.sttConfirmed = "";
+      document.getElementById("mic-btn")?.classList.add("listening");
+    };
+
+    rec.onresult = (e) => {
+      const input = document.getElementById("prompt-input");
+      let finalStr = "";
+      let interimStr = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0]?.transcript || "";
+        if (e.results[i].isFinal) finalStr += t;
+        else interimStr += t;
+      }
+      if (finalStr.trim()) {
+        this.sttConfirmed = `${this.sttConfirmed} ${finalStr}`.trim();
+      }
+      const spoken = (this.sttConfirmed || interimStr).trim();
+
+      if (this.isLiveActive) {
+        const userCap = document.getElementById("live-user-transcript");
+        if (userCap && spoken) userCap.textContent = spoken;
+
+        clearTimeout(this.liveSilenceTimer);
+        if (spoken) {
+          this.liveSilenceTimer = setTimeout(() => {
+            if (this.isLiveActive && !this.isBusy) {
+              this.sttConfirmed = spoken;
+              this.commitLiveTurn();
+            }
+          }, 1350);
+        }
+        return;
+      }
+
+      if (input && spoken) {
+        input.value = this.sttPrefix ? `${this.sttPrefix} ${spoken}`.trim() : spoken;
+        this.autoResizeTextarea(input);
+      }
+    };
+
+    rec.onerror = (e) => {
+      this.isListening = false;
+      document.getElementById("mic-btn")?.classList.remove("listening");
+
+      if (this.isLiveActive && !this.liveMicPaused && !this.isBusy && !this.isSpeaking) {
+        const err = e?.error || "";
+        if (err === "no-speech" || err === "aborted") {
+          setTimeout(() => this.startLiveListening(), 350);
+        }
+      }
+    };
+
+    rec.onend = () => {
+      this.isListening = false;
+      document.getElementById("mic-btn")?.classList.remove("listening");
+
+      if (this.isLiveActive) {
+        if (this.sttConfirmed && !this.isBusy) {
+          this.commitLiveTurn();
+        } else if (!this.liveMicPaused && !this.isBusy && !this.isSpeaking) {
+          setTimeout(() => this.startLiveListening(), 300);
+        }
+        return;
+      }
+
+      const input = document.getElementById("prompt-input");
+      const fullText = (input?.value || "").trim();
+      if (this.voiceAutoSend && this.sttConfirmed && fullText && !this.isBusy) {
+        input.value = "";
+        this.autoResizeTextarea(input);
+        this.sendMessage(fullText);
+      }
+    };
+
+    this.recognition = rec;
+  }
+
+  toggleMic() {
+    if (!this.recognition) {
+      this.renderErrorBubble("التعرف الصوتي غير مدعوم في هذا المتصفح.");
+      return;
+    }
+    if (this.isListening) {
+      try { this.recognition.stop(); } catch (_) {}
+      return;
+    }
+    this.stopSpeaking();
+    const input = document.getElementById("prompt-input");
+    this.sttPrefix = (input?.value || "").trim();
+    this.sttConfirmed = "";
+    try { this.recognition.start(); } catch (_) {}
+  }
+
+  // ================= الإعدادات والأحداث =================
+  applySettings(s) {
+    if (!s) return;
+    if (typeof s.gasUrl === "string" && s.gasUrl.trim().includes("/exec")) {
+      const candidate = resolveValidGasUrl(s.gasUrl);
+      if (this.gasUrl !== DEFAULT_GAS_URL || candidate === DEFAULT_GAS_URL) {
+        this.gasUrl = candidate;
+        localStorage.setItem(this.keys.gasUrl, this.gasUrl);
+      }
+    }
+    if (s.model) {
+      this.model = resolveValidModel(s.model, this.isOwnerUser());
+      localStorage.setItem(this.keys.model, this.model);
+    }
+    if (typeof s.systemPrompt === "string") {
+      this.systemPrompt = s.systemPrompt;
+      localStorage.setItem(this.keys.systemPrompt, this.systemPrompt);
+    }
+    if (typeof s.voiceEnabled === "boolean") {
+      this.voiceEnabled = s.voiceEnabled;
+      localStorage.setItem(this.keys.voiceEnabled, String(this.voiceEnabled));
+    }
+    if (typeof s.voiceAutoSend === "boolean") {
+      this.voiceAutoSend = s.voiceAutoSend;
+      localStorage.setItem(this.keys.voiceAutoSend, String(this.voiceAutoSend));
+    }
+    if (s.voiceRate) {
+      this.voiceRate = Number(s.voiceRate) || 1.0;
+      localStorage.setItem(this.keys.voiceRate, String(this.voiceRate));
+    }
+    this.syncSettingsToInputs();
+  }
+
+  syncSettingsToInputs() {
+    const gasEl = document.getElementById("gas-url-input");
+    const modelHeadEl = document.getElementById("header-model-select");
+    const modelSetEl = document.getElementById("settings-model-select");
+    const sysEl = document.getElementById("system-prompt-input");
+    const voiceChk = document.getElementById("voice-enabled-chk");
+    const autoSendChk = document.getElementById("voice-autosend-chk");
+    const rateSel = document.getElementById("voice-rate-select");
+
+    if (gasEl) gasEl.value = this.gasUrl;
+
+    const owner = this.isOwnerUser();
+    this.model = resolveValidModel(this.model, owner);
+
+    const buildModelOptions = (sel, isHeader) => {
+      if (!sel) return;
+      sel.innerHTML = "";
+
+      const liteOpt = document.createElement("option");
+      liteOpt.value = DEFAULT_MODEL;
+      liteOpt.textContent = isHeader ? "3.5 Lite" : DEFAULT_MODEL;
+      sel.appendChild(liteOpt);
+
+      if (owner) {
+        const flashOpt = document.createElement("option");
+        flashOpt.value = FLASH_MODEL;
+        flashOpt.textContent = isHeader ? "3 Flash" : FLASH_MODEL;
+        sel.appendChild(flashOpt);
+      }
+
+      sel.value = this.model;
+    };
+
+    buildModelOptions(modelHeadEl, true);
+    buildModelOptions(modelSetEl, false);
+
+    if (sysEl) sysEl.value = this.systemPrompt;
+    if (voiceChk) voiceChk.checked = this.voiceEnabled;
+    if (autoSendChk) autoSendChk.checked = this.voiceAutoSend;
+    if (rateSel) rateSel.value = String(this.voiceRate);
+
+    this.updateVoiceButtonIcon();
+  }
+
+  updateVoiceButtonIcon() {
+    const btn = document.getElementById("voice-toggle-btn");
+    if (!btn) return;
+    btn.classList.toggle("active-accent", this.voiceEnabled);
+    btn.innerHTML = this.voiceEnabled
+      ? '<i class="fa-solid fa-volume-high"></i>'
+      : '<i class="fa-solid fa-volume-xmark"></i>';
+  }
+
+  autoResizeTextarea(el) {
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 140) + "px";
+  }
+
+  setBusyState(busy) {
+    const sendBtn = document.getElementById("send-btn");
+    if (sendBtn) sendBtn.disabled = busy;
+  }
+
+  bindEvents() {
+    const sidebar = document.getElementById("sidebar");
+    const modal = document.getElementById("settings-modal");
+    const input = document.getElementById("prompt-input");
+
+    document.getElementById("toggle-sidebar")?.addEventListener("click", () => sidebar?.classList.toggle("open"));
+    document.getElementById("toggle-sidebar-close")?.addEventListener("click", () => sidebar?.classList.remove("open"));
+    document.getElementById("new-chat-btn")?.addEventListener("click", () => this.startNewChat());
+
+    document.getElementById("close-settings-btn")?.addEventListener("click", () => modal?.classList.remove("open"));
+    modal?.addEventListener("click", (e) => {
+      if (e.target === modal) modal.classList.remove("open");
+    });
+
+    document.getElementById("header-model-select")?.addEventListener("change", (e) => {
+      this.model = resolveValidModel(e.target.value, this.isOwnerUser());
+      localStorage.setItem(this.keys.model, this.model);
+      this.syncSettingsToInputs();
+
+      if (window.KaramFirebase?.isLoggedIn?.()) {
+        window.KaramFirebase.saveAiSettings({
+          gasUrl: this.gasUrl,
+          model: this.model,
+          systemPrompt: this.systemPrompt,
+          voiceEnabled: this.voiceEnabled,
+          voiceAutoSend: this.voiceAutoSend,
+          voiceRate: this.voiceRate
+        });
+      }
+    });
+
+    document.getElementById("voice-toggle-btn")?.addEventListener("click", () => {
+      this.voiceEnabled = !this.voiceEnabled;
+      localStorage.setItem(this.keys.voiceEnabled, String(this.voiceEnabled));
+      this.updateVoiceButtonIcon();
+      if (!this.voiceEnabled) this.stopSpeaking();
+    });
+
+    document.getElementById("save-settings-btn")?.addEventListener("click", async () => {
+      const btn = document.getElementById("save-settings-btn");
+      const enteredUrl = (document.getElementById("gas-url-input")?.value || "").trim();
+      this.gasUrl = resolveValidGasUrl(enteredUrl);
+      this.model = resolveValidModel(document.getElementById("settings-model-select")?.value, this.isOwnerUser());
+      this.systemPrompt = (document.getElementById("system-prompt-input")?.value || "").trim();
+      this.voiceEnabled = Boolean(document.getElementById("voice-enabled-chk")?.checked);
+      this.voiceAutoSend = Boolean(document.getElementById("voice-autosend-chk")?.checked);
+      this.voiceRate = parseFloat(document.getElementById("voice-rate-select")?.value || "1.0") || 1.0;
+
+      localStorage.setItem(this.keys.gasUrl, this.gasUrl);
+      localStorage.setItem(this.keys.model, this.model);
+      localStorage.setItem(this.keys.systemPrompt, this.systemPrompt);
+      localStorage.setItem(this.keys.voiceEnabled, String(this.voiceEnabled));
+      localStorage.setItem(this.keys.voiceAutoSend, String(this.voiceAutoSend));
+      localStorage.setItem(this.keys.voiceRate, String(this.voiceRate));
+
+      this.syncSettingsToInputs();
+
+      if (window.KaramFirebase?.isLoggedIn?.()) {
+        btn.disabled = true;
+        btn.innerText = "جاري الحفظ...";
+        await window.KaramFirebase.saveAiSettings({
+          gasUrl: this.gasUrl,
+          model: this.model,
+          systemPrompt: this.systemPrompt,
+          voiceEnabled: this.voiceEnabled,
+          voiceAutoSend: this.voiceAutoSend,
+          voiceRate: this.voiceRate
+        });
+        btn.disabled = false;
+        btn.innerText = "حفظ الإعدادات";
+      }
+
+      modal?.classList.remove("open");
+    });
+
+    document.querySelectorAll(".suggestion-card[data-prompt]").forEach((card) => {
+      card.addEventListener("click", () => {
+        const prompt = card.getAttribute("data-prompt");
+        if (prompt) this.sendMessage(prompt);
+      });
+    });
+
+    document.getElementById("welcome-live-card")?.addEventListener("click", () => this.openLiveMode());
+
+    document.getElementById("attach-menu-btn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const pop = document.getElementById("attach-popover");
+      if (pop) {
+        pop.style.display = pop.style.display === "none" ? "flex" : "none";
+      }
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("#attach-popover") && !e.target.closest("#attach-menu-btn")) {
+        this.closeAttachPopover();
+      }
+    });
+
+    document.getElementById("open-camera-btn")?.addEventListener("click", () => {
+      this.closeAttachPopover();
+      document.getElementById("camera-input")?.click();
+    });
+
+    document.getElementById("open-gallery-btn")?.addEventListener("click", () => {
+      this.closeAttachPopover();
+      document.getElementById("image-input")?.click();
+    });
+
+    document.getElementById("open-file-btn")?.addEventListener("click", () => {
+      this.closeAttachPopover();
+      document.getElementById("file-input")?.click();
+    });
+
+    ["camera-input", "image-input", "file-input"].forEach((id) => {
+      document.getElementById(id)?.addEventListener("change", (e) => {
+        this.handleFileSelected(e.target.files?.[0]);
+      });
+    });
+
+    document.getElementById("remove-attachment-btn")?.addEventListener("click", () => {
+      this.clearAttachment();
+    });
+
+    document.getElementById("lightbox-close")?.addEventListener("click", () => this.closeLightbox());
+    document.getElementById("image-lightbox")?.addEventListener("click", (e) => {
+      if (e.target.id === "image-lightbox") this.closeLightbox();
+    });
+
+    document.getElementById("live-mode-btn")?.addEventListener("click", () => this.openLiveMode());
+    document.getElementById("header-live-btn")?.addEventListener("click", () => this.openLiveMode());
+    document.getElementById("live-close-btn")?.addEventListener("click", () => this.closeLiveMode());
+
+    document.getElementById("live-mic-btn")?.addEventListener("click", () => {
+      this.liveMicPaused = !this.liveMicPaused;
+      this.updateLiveMicButton();
+      if (this.liveMicPaused) {
+        clearTimeout(this.liveSilenceTimer);
+        try { this.recognition?.stop(); } catch (_) {}
+        this.updateLiveState("listening", "الميكروفون متوقف مؤقتاً");
+      } else {
+        this.startLiveListening();
+      }
+    });
+
+    document.getElementById("live-action-pill")?.addEventListener("click", () => {
+      if (this.isSpeaking) {
+        this.stopSpeaking();
+        this.liveMicPaused = false;
+        this.updateLiveMicButton();
+        this.startLiveListening();
+      } else if (!this.isBusy) {
+        this.commitLiveTurn();
+      }
+    });
+
+    document.getElementById("live-cam-btn")?.addEventListener("click", () => this.toggleLiveCamera());
+    document.getElementById("live-flip-cam-btn")?.addEventListener("click", () => this.flipLiveCamera());
+
+    document.getElementById("live-mute-btn")?.addEventListener("click", (e) => {
+      this.liveMuted = !this.liveMuted;
+      const btn = e.currentTarget;
+      btn.classList.toggle("active", this.liveMuted);
+      btn.innerHTML = this.liveMuted
+        ? '<i class="fa-solid fa-volume-xmark"></i>'
+        : '<i class="fa-solid fa-volume-high"></i>';
+      if (this.liveMuted && this.isSpeaking) {
+        this.stopSpeaking();
+        if (!this.liveMicPaused) this.startLiveListening();
+      }
+    });
+
+    document.getElementById("live-captions-btn")?.addEventListener("click", (e) => {
+      this.liveShowCaptions = !this.liveShowCaptions;
+      e.currentTarget.classList.toggle("active", this.liveShowCaptions);
+      const box = document.getElementById("live-caption-box");
+      if (box) box.style.display = this.liveShowCaptions ? "flex" : "none";
+    });
+
+    document.getElementById("mic-btn")?.addEventListener("click", () => this.toggleMic());
+
+    input?.addEventListener("input", () => this.autoResizeTextarea(input));
+    input?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        document.getElementById("chat-form")?.requestSubmit();
+      }
+    });
+
+    document.getElementById("chat-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const val = input?.value || "";
+      if (input) {
+        input.value = "";
+        this.autoResizeTextarea(input);
+      }
+      this.sendMessage(val);
+    });
+
+    window.addEventListener("karamAiSettingsUpdated", (e) => {
+      this.applySettings(e.detail?.aiSettings);
+    });
+
+    window.addEventListener("karamAuthStateChanged", (e) => {
+      this.userEmail = e.detail?.email || "";
+      const owner = Boolean(e.detail?.isOwner) || this.isOwnerUser();
+      const storedModel = localStorage.getItem(this.keys.model) || this.model;
+      this.model = resolveValidModel(storedModel, owner);
+      localStorage.setItem(this.keys.model, this.model);
+      this.syncSettingsToInputs();
+
+      const cloudChats = e.detail?.chats || [];
+      if (cloudChats.length > 0) {
+        const map = new Map();
+        [...cloudChats, ...this.sessions].forEach((c) => {
+          if (!map.has(c.id)) map.set(c.id, c);
+        });
+        this.sessions = Array.from(map.values()).sort((a, b) =>
+          (b.updatedAtLocal || "").localeCompare(a.updatedAtLocal || "")
+        );
+        this.saveLocalChats();
+        this.renderSidebarHistory();
+      }
+    });
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  window.KaramAI = new KaramAiAssistant();
+});
