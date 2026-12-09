@@ -1,9 +1,10 @@
 /**
  * ai-core.js
- * نواة الربط المباشر لـ Karam AI (متوافق 100% مع ai-engine.js)
- * - يعترض detectDirectMediaRequest و searchGoogleWeb لمنع تحويل الخرائط إلى يوتيوب
+ * نواة الربط المباشر لـ Karam AI (متوافق 100% مع ai-engine.js وبيئة Android Capacitor)
+ * - يعترض detectAiMediaGenerationRequest و detectDirectMediaRequest و searchGoogleWeb لمنع تحويل الخرائط إلى يوتيوب
  * - يبحث في خرائط جوجل بدقة عالية عبر Generative Language API (Google Maps Grounding)
  * - محرك خرائط تفاعلي حر باللمس في كافة الاتجاهات (سحب حر + تكبير/تصغير + تدوير 360° بإصبعين بدون أزرار أسهم)
+ * - يعالج فتح روابط خرائط جوجل خارجياً في الأندرويد لمنع خطأ net::ERR_UNKNOWN_URL_SCHEME
  */
 (function () {
   "use strict";
@@ -110,6 +111,11 @@
     return /(?:يوتيوب|يتيوب|youtube|youtu\.be|أغنية|اغنية|أغاني|اغاني|كليب|شغل\s+لي|اسمع|قناة\s+يوتيوب)/i.test(q);
   }
 
+  function hasExplicitAiArtIntent(text) {
+    const q = String(text || "").trim();
+    return /(?:صورة|صوره|صور|لوجو|شعار|بوستر|رسمة|ارسم|تخيل|فيديو\s+بالذكاء|ستوري\s+بورد)/i.test(q);
+  }
+
   function hasMapsIntent(text) {
     const q = String(text || "").trim();
     if (q.length < 3 || hasExplicitYouTubeIntent(q)) return false;
@@ -177,7 +183,7 @@
       if (isValidCoord(lat, lng)) return { lat, lng };
     }
 
-    m = s.match(/[?&](?:q|ll|center)=(-?\d+\.\d+),(-?\d+\.\d+)/);
+    m = s.match(/[?&](?:q|ll|center)=(-?\d+\.\d+)(?:,|%2C)(-?\d+\.\d+)/i);
     if (m) {
       const lat = parseFloat(m[1]);
       const lng = parseFloat(m[2]);
@@ -187,9 +193,20 @@
     return null;
   }
 
+  function normalizeMapHttpUrl(rawUri) {
+    const s = String(rawUri || "").trim();
+    if (!s) return "";
+    if (/^intent:\/\//i.test(s)) {
+      const stripped = s.replace(/^intent:\/\//i, "https://").split("#Intent;")[0];
+      return stripped;
+    }
+    return s;
+  }
+
   function buildGoogleMapsUrl(placeQuery, rawUri = "", coords = null) {
-    if (rawUri && /(?:google\.com\/maps|maps\.google\.|maps\.app\.goo\.gl)/i.test(rawUri)) {
-      return rawUri;
+    const cleanRaw = normalizeMapHttpUrl(rawUri);
+    if (cleanRaw && /(?:google\.com\/maps|maps\.google\.|maps\.app\.goo\.gl)/i.test(cleanRaw)) {
+      return cleanRaw;
     }
     if (coords && isValidCoord(coords.lat, coords.lng)) {
       return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
@@ -197,6 +214,86 @@
       )}`;
     }
     return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeQuery)}`;
+  }
+
+  // ================= فتح روابط الخرائط بأمان في Android WebView و Capacitor =================
+  function isNativeAndroidWebView() {
+    if (typeof window === "undefined") return false;
+    const ua = navigator.userAgent || "";
+    return Boolean(
+      window.Capacitor?.isNativePlatform?.() ||
+      window.Capacitor?.Plugins ||
+      /;\s*wv\)/i.test(ua) ||
+      (/Android/i.test(ua) && /Version\/[\d.]+/i.test(ua))
+    );
+  }
+
+  async function openExternalMapUrl(rawUrl, placeQuery = "", coords = null) {
+    const targetUrl = buildGoogleMapsUrl(placeQuery, rawUrl, coords);
+    if (!targetUrl) return;
+
+    const capPlugins = window.Capacitor?.Plugins;
+
+    // 1) استخدام Capacitor Browser Plugin (Chrome Custom Tabs) إن وجد
+    if (capPlugins?.Browser?.open) {
+      try {
+        await capPlugins.Browser.open({ url: targetUrl });
+        return;
+      } catch (_) {}
+    }
+
+    // 2) استخدام Capacitor AppLauncher إن وجد
+    if (capPlugins?.AppLauncher?.openUrl) {
+      try {
+        await capPlugins.AppLauncher.openUrl({ url: targetUrl });
+        return;
+      } catch (_) {}
+    }
+
+    // 3) في Android WebView: التمرير المباشر بدون target="_blank" ليلتقطه shouldOverrideUrlLoading ويفتح تطبيق الخرائط
+    if (isNativeAndroidWebView()) {
+      window.location.assign(targetUrl);
+      return;
+    }
+
+    // 4) في المتصفحات القياسية
+    window.open(targetUrl, "_blank", "noopener,noreferrer");
+  }
+
+  function bindSafeMapAnchor(anchorEl, getUrlFn, placeQuery = "", getCoordsFn = null) {
+    if (!anchorEl) return;
+    anchorEl.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const url = typeof getUrlFn === "function" ? getUrlFn() : anchorEl.href;
+      const coords = typeof getCoordsFn === "function" ? getCoordsFn() : null;
+      openExternalMapUrl(url, placeQuery, coords);
+    });
+  }
+
+  // معترض عام لأي رابط خرائط أو intent:// لمنع ظهور net::ERR_UNKNOWN_URL_SCHEME نهائياً
+  if (typeof document !== "undefined" && !window.__karamMapLinkInterceptorBound) {
+    window.__karamMapLinkInterceptorBound = true;
+    document.addEventListener(
+      "click",
+      (e) => {
+        const anchor = e.target?.closest?.("a[href]");
+        if (!anchor) return;
+        const href = anchor.getAttribute("href") || "";
+        if (
+          /^intent:\/\//i.test(href) ||
+          /(?:google\.com\/maps|maps\.google\.|maps\.app\.goo\.gl)/i.test(href)
+        ) {
+          if (isNativeAndroidWebView() || /^intent:\/\//i.test(href)) {
+            e.preventDefault();
+            e.stopPropagation();
+            const coords = extractCoordsFromUri(href);
+            openExternalMapUrl(href, anchor.textContent || "", coords);
+          }
+        }
+      },
+      true
+    );
   }
 
   // ================= تحديد الإحداثيات الجغرافية بدقة عالية =================
@@ -272,7 +369,7 @@
     let centerLat = isValidCoord(initialLat, initialLng) ? initialLat : DEFAULT_LAT;
     let centerLng = isValidCoord(initialLat, initialLng) ? initialLng : DEFAULT_LNG;
     let zoom = initialZoom;
-    let bearing = 0; // زاوية التدوير الحر 0..360
+    let bearing = 0;
     let layer = initialLayer === "h" ? "h" : "m";
     let activeMarkerIndex = 0;
 
@@ -295,7 +392,6 @@
       "cursor:grab"
     ].join(";");
 
-    // طبقة المركز الدوارة
     const pivot = document.createElement("div");
     pivot.style.cssText =
       "position:absolute;left:50%;top:50%;width:0;height:0;will-change:transform;transform-origin:0 0;";
@@ -310,7 +406,7 @@
     pivot.appendChild(markersLayer);
     viewport.appendChild(pivot);
 
-    // بوصلة الشمال التفاعلية (تظهر وتدور مع تدوير الخريطة وتعيدها للشمال بلمسة واحدة)
+    // بوصلة الشمال التفاعلية
     const compassBtn = document.createElement("button");
     compassBtn.type = "button";
     compassBtn.title = "إعادة توجيه الشمال";
@@ -377,11 +473,21 @@
     infoTextWrap.appendChild(infoSub);
 
     const openNativeBtn = document.createElement("a");
-    openNativeBtn.target = "_blank";
-    openNativeBtn.rel = "noopener noreferrer";
     openNativeBtn.textContent = "فتح في جوجل ماب ↗";
     openNativeBtn.style.cssText =
-      "flex-shrink:0;background:#16a34a;color:#ffffff;padding:5px 10px;border-radius:8px;text-decoration:none;font-size:11px;font-weight:700;";
+      "flex-shrink:0;background:#16a34a;color:#ffffff;padding:5px 10px;border-radius:8px;text-decoration:none;font-size:11px;font-weight:700;cursor:pointer;";
+
+    bindSafeMapAnchor(
+      openNativeBtn,
+      () => openNativeBtn.href,
+      markers[0]?.title || "",
+      () => {
+        const m = markers[activeMarkerIndex] || markers[0];
+        return m && isValidCoord(m.lat, m.lng)
+          ? { lat: m.lat, lng: m.lng }
+          : { lat: centerLat, lng: centerLng };
+      }
+    );
 
     infoBar.appendChild(infoTextWrap);
     infoBar.appendChild(openNativeBtn);
@@ -403,7 +509,6 @@
       );
     }
 
-    // حسابات إسقاط ميركاتور
     function lngToWorldX(lng, z) {
       const scale = TILE_SIZE * Math.pow(2, z);
       return ((lng + 180) / 360) * scale;
@@ -476,7 +581,6 @@
 
       const vw = viewport.clientWidth || 360;
       const vh = viewport.clientHeight || 380;
-      // نصف قطر يغطي الشاشة بالكامل حتى عند التدوير بزاوية 45 درجة
       const diag = Math.hypot(vw, vh) / scaleFactor;
       const halfTiles = Math.ceil(diag / 2 / TILE_SIZE) + 1;
 
@@ -526,7 +630,6 @@
         }
       }
 
-      // تحديث مواقع الدبابيس مع إبقائها معتدلة عكس زاوية التدوير
       markersLayer.innerHTML = "";
       markers.forEach((m, idx) => {
         if (!isValidCoord(m.lat, m.lng)) return;
@@ -586,7 +689,6 @@
       });
     }
 
-    // حركة طيران ناعمة للكاميرا عند اختيار مكان أو إعادة البوصلة
     let animFrameId = null;
 
     function flyToLocation(targetLat, targetLng, targetZoom = 16.8, markerIdx = activeMarkerIndex) {
@@ -683,7 +785,6 @@
           const t = e.touches[0];
           const now = performance.now();
 
-          // نقر مزدوج للتقريب السلس
           if (
             now - lastTapTime < 280 &&
             Math.hypot(t.clientX - lastTapX, t.clientY - lastTapY) < 35
@@ -749,16 +850,13 @@
             return;
           }
 
-          // 1) السحب أثناء اللمس المزدوج
           const dMidX = m.midX - prevMidX;
           const dMidY = m.midY - prevMidY;
           panByScreenDelta(dMidX, dMidY);
 
-          // 2) التكبير والتصغير بإصبعين (Pinch)
           const zoomDelta = Math.log2(m.dist / prevDist);
           zoomAtScreenPoint(zoom + zoomDelta, m.midX, m.midY);
 
-          // 3) التدوير الحر 360 درجة بإصبعين (Twist)
           let angleDelta = m.angle - prevAngle;
           if (angleDelta > 180) angleDelta -= 360;
           if (angleDelta < -180) angleDelta += 360;
@@ -788,7 +886,6 @@
         isPanning = false;
         isPinching = false;
 
-        // انسيابية الحركة بعد رفع الإصبع
         if (wasPanning && Math.hypot(velX, velY) > 0.8) {
           function inertiaStep() {
             velX *= 0.91;
@@ -806,7 +903,6 @@
       }
     });
 
-    // دعم الفأرة وعجلة التكبير أيضاً
     let mouseDragging = false;
     let lastMouseX = 0;
     let lastMouseY = 0;
@@ -1107,7 +1203,6 @@
               .join("")
               .trim();
 
-            // استخراج الإحداثيات والعناوين المهيكلة من رد Google Maps Grounding
             let parsedPlaces = [];
             const jsonMatch = rawFullText.match(/<<<PLACES_JSON>>>\s*([\s\S]*?)\s*<<<END_PLACES_JSON>>>/);
             if (jsonMatch && jsonMatch[1]) {
@@ -1225,7 +1320,6 @@
               }
             });
 
-            // إذا أعاد النموذج أماكن مهيكلة بإحداثيات ولم تكن في groundingChunks
             if (isMaps && items.length === 0 && parsedPlaces.length > 0) {
               parsedPlaces.forEach((p) => {
                 const pName = p.name || placeQuery;
@@ -1250,7 +1344,6 @@
               });
             }
 
-            // ضمان دقة الإحداثيات لأول نتيجة خرائط عبر الجيوكود المباشر إذا لم تتوفر إحداثياتها
             if (isMaps) {
               if (items.length === 0) {
                 const geo = await geocodePlaceExact(placeQuery);
@@ -1403,7 +1496,6 @@
             "flex-direction:column"
           ].join(";");
 
-          // الشريط العلوي المتطور للإطار
           const mapTopBar = document.createElement("div");
           mapTopBar.style.cssText = [
             "display:flex",
@@ -1444,11 +1536,19 @@
               ? { lat: mapMarkers[0].lat, lng: mapMarkers[0].lng }
               : null
           );
-          openExtBtn.target = "_blank";
-          openExtBtn.rel = "noopener noreferrer";
           openExtBtn.textContent = "جوجل ماب ↗";
           openExtBtn.style.cssText =
-            "color:#ffffff;background:linear-gradient(135deg,#16a34a,#15803d);padding:4px 9px;border-radius:8px;text-decoration:none;font-size:11px;font-weight:700;box-shadow:0 2px 6px rgba(22,163,74,0.35);";
+            "color:#ffffff;background:linear-gradient(135deg,#16a34a,#15803d);padding:4px 9px;border-radius:8px;text-decoration:none;font-size:11px;font-weight:700;box-shadow:0 2px 6px rgba(22,163,74,0.35);cursor:pointer;";
+
+          bindSafeMapAnchor(
+            openExtBtn,
+            () => openExtBtn.href,
+            primaryPlace,
+            () =>
+              isValidCoord(mapMarkers[0]?.lat, mapMarkers[0]?.lng)
+                ? { lat: mapMarkers[0].lat, lng: mapMarkers[0].lng }
+                : null
+          );
 
           actionsRow.appendChild(toggleLayerBtn);
           actionsRow.appendChild(fullscreenBtn);
@@ -1458,7 +1558,6 @@
           mapTopBar.appendChild(actionsRow);
           mapFrameBox.appendChild(mapTopBar);
 
-          // بناء الخريطة الحرة باللمس بدون أي أزرار أسهم
           touchMapController = createFreeTouchMapCanvas({
             markers: mapMarkers,
             initialLat: mapMarkers[0]?.lat || DEFAULT_LAT,
@@ -1561,8 +1660,10 @@
 
         const linkBtn = document.createElement("a");
         linkBtn.href = item.link || item.url || "#";
-        linkBtn.target = "_blank";
-        linkBtn.rel = "noopener noreferrer";
+        if (!isMap) {
+          linkBtn.target = "_blank";
+          linkBtn.rel = "noopener noreferrer";
+        }
         linkBtn.textContent = isMap ? "📍 الانتقال إلى جوجل ماب ↗" : "🌐 فتح الرابط ↗";
         linkBtn.style.cssText = [
           "margin-top:4px",
@@ -1573,11 +1674,21 @@
           "border-radius:7px",
           "text-align:center",
           "text-decoration:none",
-          "display:block"
+          "display:block",
+          "cursor:pointer"
         ].join(";");
+
+        if (isMap) {
+          bindSafeMapAnchor(
+            linkBtn,
+            () => item.link || item.url || "",
+            cleanTitle,
+            () => (isValidCoord(item.lat, item.lng) ? { lat: item.lat, lng: item.lng } : null)
+          );
+        }
+
         card.appendChild(linkBtn);
 
-        // عند لمس البطاقة يتم توجيه الكاميرا مباشرة إلى هذا المكان على الخريطة
         if (isMap && touchMapController) {
           card.addEventListener("click", async (ev) => {
             if (ev.target.closest("a")) return;
@@ -1609,19 +1720,19 @@
         throw new Error("مفتاح GOOGLE_API_KEY غير مضبوط.");
       }
 
-      const modelsToTry = Array.from(
-        new Set([CORE_MAPS_MODEL, primaryModel, CORE_FLASH_MODEL].filter(Boolean))
-      );
+      const orderedModels = this._lastTurnWasMaps
+        ? [CORE_MAPS_MODEL, CORE_FLASH_MODEL, primaryModel]
+        : [primaryModel, CORE_FLASH_MODEL, CORE_MAPS_MODEL];
+
+      const modelsToTry = Array.from(new Set(orderedModels.filter(Boolean)));
+      const toolConfigs = this._lastTurnWasMaps
+        ? [[{ google_maps: {} }], [{ google_maps: {} }, { google_search: {} }], [{ google_search: {} }], []]
+        : [[{ google_search: {} }], []];
 
       let lastError = null;
 
       for (const modelName of modelsToTry) {
-        for (const toolsList of [
-          [{ google_maps: {} }],
-          [{ google_maps: {} }, { google_search: {} }],
-          [{ google_search: {} }],
-          []
-        ]) {
+        for (const toolsList of toolConfigs) {
           try {
             const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
             const bodyPayload = {
@@ -1763,7 +1874,7 @@
       };
     }
 
-    // ================= ربط النواة تلقائياً بمحرك KaramAI بدون أي تضارب =================
+    // ================= ربط النواة تلقائياً بمحرك KaramAI في ai-engine.js =================
     attachToAssistant(assistant) {
       if (!assistant || assistant.__karamCoreAttached) return;
       assistant.__karamCoreAttached = true;
@@ -1786,7 +1897,18 @@
         };
       }
 
-      // 2) منع detectDirectMediaRequest من تحويل طلبات الخرائط إلى يوتيوب
+      // 2) منع detectAiMediaGenerationRequest من اعتراض طلبات الخرائط والعناوين
+      if (typeof assistant.detectAiMediaGenerationRequest === "function") {
+        const origDetectAiGen = assistant.detectAiMediaGenerationRequest.bind(assistant);
+        assistant.detectAiMediaGenerationRequest = function (text) {
+          if (hasMapsIntent(text) && !hasExplicitAiArtIntent(text)) {
+            return null;
+          }
+          return origDetectAiGen(text);
+        };
+      }
+
+      // 3) منع detectDirectMediaRequest من تحويل طلبات الخرائط إلى يوتيوب
       if (typeof assistant.detectDirectMediaRequest === "function") {
         const origDetectMedia = assistant.detectDirectMediaRequest.bind(assistant);
         assistant.detectDirectMediaRequest = function (text) {
@@ -1797,7 +1919,7 @@
         };
       }
 
-      // 3) توسيع اكتشاف البحث الحي ليشمل خرائط جوجل والروابط والعناوين والأماكن
+      // 4) توسيع اكتشاف البحث الحي ليشمل خرائط جوجل والروابط والعناوين والأماكن
       if (typeof assistant.isRealTimeQuery === "function") {
         const origIsRealTime = assistant.isRealTimeQuery.bind(assistant);
         assistant.isRealTimeQuery = function (text, session) {
@@ -1813,7 +1935,7 @@
         };
       }
 
-      // 4) تنظيف عبارة البحث في buildContextualSearchQuery عند طلب الخرائط
+      // 5) تنظيف عبارة البحث في buildContextualSearchQuery عند طلب الخرائط
       if (typeof assistant.buildContextualSearchQuery === "function") {
         const origBuildQuery = assistant.buildContextualSearchQuery.bind(assistant);
         assistant.buildContextualSearchQuery = function (text, session) {
@@ -1824,7 +1946,7 @@
         };
       }
 
-      // 5) اعتراض searchGoogleWeb لتنفيذ بحث خرائط جوجل الفعلي
+      // 6) اعتراض searchGoogleWeb لتنفيذ بحث خرائط جوجل الفعلي ودمج نتائج الويب
       if (typeof assistant.searchGoogleWeb === "function") {
         const origSearchGoogleWeb = assistant.searchGoogleWeb.bind(assistant);
         assistant.searchGoogleWeb = async function (query, type = "web") {
@@ -1882,7 +2004,27 @@
         };
       }
 
-      // 6) منع تكرار بحث الخرائط إذا حاول النموذج استدعاء googleSearch مرة ثانية في نفس الدور
+      // 7) تنسيق نتائج الخرائط في formatWorkspaceResult داخل ai-engine.js
+      if (typeof assistant.formatWorkspaceResult === "function") {
+        const origFormatResult = assistant.formatWorkspaceResult.bind(assistant);
+        assistant.formatWorkspaceResult = function (res) {
+          if (res && res.mediaType === "maps" && Array.isArray(res.items)) {
+            if (res.items.length === 0) {
+              return `📍 لم يتم العثور على مواقع مطابقة لعبارة: **${res.searchQuery || ""}**`;
+            }
+            const lines = res.items.slice(0, 5).map((item, i) => {
+              const addr = item.address || item.snippet || "";
+              return `${i + 1}. **${item.title}**${addr ? ` — ${addr}` : ""}`;
+            });
+            return res.summary
+              ? `${res.summary}\n\n📍 **الأماكن المطابقة على الخريطة:**\n${lines.join("\n")}`
+              : `📍 **الأماكن المطابقة على الخريطة (${res.searchQuery || ""}):**\n${lines.join("\n")}`;
+          }
+          return origFormatResult(res);
+        };
+      }
+
+      // 8) منع تكرار بحث الخرائط إذا حاول النموذج استدعاء googleSearch مرة ثانية في نفس الدور
       if (typeof assistant.processWorkspaceDirectives === "function") {
         const origProcessDirectives = assistant.processWorkspaceDirectives.bind(assistant);
         assistant.processWorkspaceDirectives = async function (rawReply) {
@@ -1902,7 +2044,7 @@
         };
       }
 
-      // 7) تمرير نتائج البحث والخرائط للنموذج + التبديل المباشر عند تعطل GAS
+      // 9) تمرير نتائج البحث والخرائط للنموذج + التبديل المباشر عند تعطل GAS
       if (typeof assistant.requestModelWithFallback === "function") {
         const origRequestModel = assistant.requestModelWithFallback.bind(assistant);
         assistant.requestModelWithFallback = async function (primaryModel, systemInstruction, apiContents, signal) {
@@ -1957,7 +2099,18 @@
         };
       }
 
-      // 8) حقن الخريطة والبطاقات وإزالة أي كتل مصادر نصية مكررة
+      // 10) تنظيف أي وسوم إحداثيات مخفية قبل النطق الصوتي في ai-engine.js
+      if (typeof assistant.speakArabic === "function") {
+        const origSpeakArabic = assistant.speakArabic.bind(assistant);
+        assistant.speakArabic = function (text, force = false, onComplete = null) {
+          const cleaned = String(text || "")
+            .replace(/<<<PLACES_JSON>>>[\s\S]*?(?:<<<END_PLACES_JSON>>>|$)/g, "")
+            .trim();
+          return origSpeakArabic(cleaned, force, onComplete);
+        };
+      }
+
+      // 11) حقن الخريطة والبطاقات وإزالة أي كتل مصادر نصية مكررة
       if (typeof assistant.renderMessageBubble === "function") {
         const origRenderBubble = assistant.renderMessageBubble.bind(assistant);
         assistant.renderMessageBubble = function (role, text, attachmentName = "", imageUrl = "") {
