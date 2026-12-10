@@ -1,9 +1,10 @@
 /**
  * ai-core.js
- * نواة الربط المباشر لـ Karam AI (متوافق 100% مع ai-engine.js و Google Apps Script و Android Capacitor)
+ * نواة الربط المباشر لـ Karam AI (متوافق 100% مع ai-engine.js و Google Apps Script و Android Capacitor و GitHub Secrets)
  * 1) مصنف نوايا ذكي موسع 4 أوضاع: المناقشات (Discussion) / البحث (Search) / المشاهدة (Watch) / الخرائط (Maps)
  * 2) خرائط جوجل فائقة السرعة (Zero-Hang Parallel Geocoding + Gemini Maps Grounding + GPS + خريطة لمس حرة 360°)
  * 3) بحث جوجل للويب عبر GAS doGet (karamGoogleSearch) أو Gemini Grounding عند الطلب أو البيانات اللحظية
+ * 4) دعم كامل لمفاتيح AIza (generativelanguage) ومفاتيح AQ. (aiplatform Vertex Express) بالتطابق مع Code.gs
  */
 (function () {
   "use strict";
@@ -29,6 +30,10 @@
     );
   }
 
+  function isVertexExpressKey(apiKey) {
+    return String(apiKey || "").trim().startsWith("AQ.");
+  }
+
   function scanStorageForApiKey() {
     try {
       const direct = localStorage.getItem(STORAGE_API_KEY);
@@ -38,7 +43,9 @@
         const k = localStorage.key(i);
         const v = localStorage.getItem(k);
         if (!v) continue;
-        if (isValidKeyString(v) && v.startsWith("AIza")) return v.trim();
+        if (isValidKeyString(v) && (v.startsWith("AIza") || v.startsWith("AQ."))) {
+          return v.trim();
+        }
         if (v.startsWith("{")) {
           try {
             const parsed = JSON.parse(v);
@@ -110,6 +117,67 @@
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  // موجه موحد بين generativelanguage (AIza) و aiplatform Vertex Express (AQ.) مطابق لـ Code.gs
+  async function fetchGeminiGenerateContent(
+    modelName,
+    bodyPayload,
+    apiKey,
+    signal = null,
+    timeoutMs = 15000
+  ) {
+    const cleanModel = String(modelName || CORE_LITE_MODEL).trim();
+    const cleanKey = String(apiKey || "").trim();
+
+    const glUrl =
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}` +
+      `:generateContent?key=${encodeURIComponent(cleanKey)}`;
+
+    const vertexUrl =
+      `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(cleanModel)}` +
+      `:generateContent?key=${encodeURIComponent(cleanKey)}`;
+
+    const urls = isVertexExpressKey(cleanKey) ? [vertexUrl, glUrl] : [glUrl, vertexUrl];
+    const reqOptions = {
+      method: "POST",
+      cache: "no-store",
+      signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(bodyPayload)
+    };
+
+    let lastResult = null;
+
+    for (let i = 0; i < urls.length; i++) {
+      const response = await fetchWithTimeout(urls[i], reqOptions, timeoutMs);
+      const rawText = await response.text();
+      let data = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch (_) {
+        data = { error: { message: "استجابة غير صالحة من Google API." } };
+      }
+
+      lastResult = { ok: response.ok && !data.error, status: response.status, data, rawText };
+
+      if (lastResult.ok) {
+        return lastResult;
+      }
+
+      // التبديل التلقائي للمسار الآخر إذا كان المفتاح مرفوضاً في المسار الأول (مثل Code.gs)
+      if (
+        i === 0 &&
+        response.status === 400 &&
+        rawText.indexOf("API_KEY_INVALID") !== -1
+      ) {
+        continue;
+      }
+
+      break;
+    }
+
+    return lastResult;
   }
 
   // جلب موقع المستخدم الحالي (GPS) عند الحاجة للأماكن القريبة بدون تعطيل
@@ -297,10 +365,10 @@
       ""
     );
 
-    // إزالة كلمة "مكان / موقع / لوكيشن / عنوان" فقط إذا سبقت اسماً واضحاً (مثل: "مكان مستشفى..." وليس "موقع الأهرامات" إذا كانت الكلمة الوحيدة)
+    // إزالة كلمة "مكان / موقع / لوكيشن / عنوان" فقط إذا سبقت اسماً واضحاً
     q = q.replace(/^(?:مكان|موقع|لوكيشن|location|عنوان|إحداثيات|احداثيات)\s+(?=\S{2,})/gi, "");
 
-    // إزالة لواحق الطلب في نهاية الجملة ("على الخريطة" / "في جوجل ماب" / "واعرض النتائج")
+    // إزالة لواحق الطلب في نهاية الجملة
     q = q.replace(
       /\s*(?:و\s*)?(?:اعرض\s*البحث|اعرض\s*النتائج|اعرضها|وريني\s*المكان|(?:في|على|علي|من|بـ|ب|لـ|ل|عن)?\s*(?:(?:جوجل|قوقل)\s*ماب|(?:ال)?(?:خرائط|خرايط|خريطة|خريطه)(?:\s*(?:جوجل|قوقل))?|google\s*maps?))\s*$/gi,
       ""
@@ -1440,7 +1508,7 @@
       return Boolean(this.getApiKey());
     }
 
-    // ================= البحث السريع عبر Gemini Grounding (بمهلة صارمة بدون تعليق) =================
+    // ================= البحث السريع عبر Gemini Grounding (متوافق مع AIza و AQ.) =================
     async searchWithGoogleApiKey(cleanQuery, options = {}) {
       const apiKey = this.getApiKey();
       const normalizedQuery = String(cleanQuery || "").trim();
@@ -1467,15 +1535,22 @@
       const today = new Date().toISOString().split("T")[0];
       const hasUrl = /https?:\/\/[^\s]+/i.test(normalizedQuery);
 
-      // استخدام النموذج المخصص لكل أداة مباشرة بدون حلقات مكررة بطيئة
+      // استخدام النموذج المخصص لكل أداة مع بديل gemini-2.5-flash المضمون لـ Vertex AQ.
       const attempts = isMaps
         ? [
             { model: CORE_MAPS_MODEL, tools: [{ google_maps: {} }] },
+            { model: CORE_MAPS_MODEL, tools: [{ google_search: {} }] },
             { model: CORE_LITE_MODEL, tools: [{ google_search: {} }] }
           ]
         : hasUrl
-        ? [{ model: CORE_LITE_MODEL, tools: [{ google_search: {} }, { url_context: {} }] }]
-        : [{ model: CORE_LITE_MODEL, tools: [{ google_search: {} }] }];
+        ? [
+            { model: CORE_LITE_MODEL, tools: [{ google_search: {} }, { url_context: {} }] },
+            { model: CORE_MAPS_MODEL, tools: [{ google_search: {} }] }
+          ]
+        : [
+            { model: CORE_LITE_MODEL, tools: [{ google_search: {} }] },
+            { model: CORE_MAPS_MODEL, tools: [{ google_search: {} }] }
+          ];
 
       const promptText = isMaps
         ? `تاريخ اليوم هو ${today}. ابحث بدقة في خرائط جوجل (Google Maps) عن المكان المحدد: "${placeQuery}".\n` +
@@ -1490,24 +1565,20 @@
 
       for (const attempt of attempts) {
         try {
-          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(attempt.model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-          const res = await fetchWithTimeout(
-            endpoint,
+          const apiRes = await fetchGeminiGenerateContent(
+            attempt.model,
             {
-              method: "POST",
-              cache: "no-store",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                contents: [{ role: "user", parts: [{ text: promptText }] }],
-                tools: attempt.tools
-              })
+              contents: [{ role: "user", parts: [{ text: promptText }] }],
+              tools: attempt.tools
             },
+            apiKey,
+            null,
             8500
           );
 
-          const data = await res.json();
-          if (!res.ok || data.error) {
-            lastError = data.error?.message || `خطأ في Google API (${res.status})`;
+          const data = apiRes?.data || {};
+          if (!apiRes?.ok || data.error) {
+            lastError = data.error?.message || `خطأ في Google API (${apiRes?.status || 0})`;
             continue;
           }
 
@@ -2126,7 +2197,7 @@
       return root;
     }
 
-    // ================= الاتصال المباشر بنموذج Gemini عند تعطل GAS =================
+    // ================= الاتصال المباشر بنموذج Gemini عند تعطل GAS (متوافق مع AIza و AQ.) =================
     async requestDirectGeminiApi(primaryModel, systemInstruction, apiContents, signal) {
       const apiKey = this.getApiKey();
       if (!apiKey) {
@@ -2135,7 +2206,7 @@
 
       const alreadySearchedThisTurn = Date.now() - this._turnSearchExecutedAt < 12000;
       const modelsToTry = Array.from(
-        new Set([primaryModel, CORE_LITE_MODEL, CORE_FLASH_MODEL].filter(Boolean))
+        new Set([primaryModel, CORE_LITE_MODEL, CORE_FLASH_MODEL, CORE_MAPS_MODEL].filter(Boolean))
       );
       // إذا تم جلب نتائج الخرائط أو البحث مسبقاً في هذا الدور، لا نعيد تفعيل أدوات بطيئة
       const toolConfigs = alreadySearchedThisTurn
@@ -2152,7 +2223,6 @@
 
         for (const toolsList of toolConfigs) {
           try {
-            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
             const bodyPayload = {
               contents: apiContents
             };
@@ -2165,32 +2235,20 @@
               bodyPayload.tools = toolsList;
             }
 
-            const response = await fetchWithTimeout(
-              endpoint,
-              {
-                method: "POST",
-                cache: "no-store",
-                signal,
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(bodyPayload)
-              },
+            const apiRes = await fetchGeminiGenerateContent(
+              activeModel,
+              bodyPayload,
+              apiKey,
+              signal,
               18000
             );
 
-            const rawText = await response.text();
-            let data;
-            try {
-              data = JSON.parse(rawText);
-            } catch (_) {
-              lastError = new Error("استجابة غير صالحة من Google API.");
-              continue;
-            }
-
-            if (!response.ok || data.error) {
+            const data = apiRes?.data || {};
+            if (!apiRes?.ok || data.error) {
               const errMsg =
                 typeof data.error === "string"
                   ? data.error
-                  : data.error?.message || `خطأ في Google API (${response.status})`;
+                  : data.error?.message || `خطأ في Google API (${apiRes?.status || 0})`;
               lastError = new Error(errMsg);
               continue;
             }
@@ -2278,7 +2336,6 @@
         assistant.buildContextualSearchQuery = function (text, session) {
           if (hasMapsIntent(text)) {
             let place = extractCleanPlaceQuery(text);
-            // إذا كان السؤال مرجعياً مثل "مكانه فين" أو "عنوانه على الخريطة"، نربطه بآخر رسالة
             if ((!place || /^(?:مكانه|عنوانه|فرعه|هناك|المكان|الموقع)$/i.test(place)) && session?.messages?.length) {
               const prevUser = [...session.messages]
                 .slice(0, -1)
@@ -2481,7 +2538,6 @@
         ) {
           let enrichedSystemInstruction = systemInstruction || "";
 
-          // حقن نتائج الخرائط التي تم جلبها مسبقاً في _runMapsSearch ليرد النموذج بوصف دقيق للمكان
           if (
             core._lastTurnWasMaps &&
             Array.isArray(core._pendingCardsItems) &&
