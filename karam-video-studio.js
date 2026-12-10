@@ -1,7 +1,7 @@
 /**
  * karam-image-studio.js
- * الذراع التنفيذي الذكي لتعديل الصور وتغيير الخلفيات وتحويل الصور إلى تصاميم وفيديوهات عبر النصوص
- * متوافق 100% مع ai-engine.js و الرمز.gs (Google Apps Script) و Cloednew_7.js دون أي تعديل عليها
+ * الذراع التنفيذي الذكي لتعديل الصور وتغيير الخلفيات وتحويل الصور إلى تصاميم وفيديوهات
+ * متوافق 100% مع ai-engine.js و الرمز.gs و Cloednew.js دون تعديل أي ملف خارجي
  */
 
 (function () {
@@ -21,15 +21,6 @@
     warm: { b: 104, c: 106, s: 115, extra: "sepia(0.14)" },
     cool: { b: 101, c: 108, s: 105, extra: "hue-rotate(-8deg)" },
     hdr: { b: 105, c: 122, s: 124, extra: "" }
-  };
-
-  const GRADIENT_PRESETS = {
-    royal: ["#0f172a", "#1e3a8a"],
-    sunset: ["#f59e0b", "#b91c1c"],
-    clean: ["#ffffff", "#e2e8f0"],
-    emerald: ["#064e3b", "#10b981"],
-    purple: ["#311042", "#7c3aed"],
-    gold: ["#1c1917", "#b45309"]
   };
 
   class KaramAiImageEngine {
@@ -58,7 +49,7 @@
       this.sessionImageCache.set(sid, url);
     }
 
-    // ================= التقاط الصورة الأصلية بأعلى جودة قبل التصغير =================
+    // ================= 1. التقاط الصورة الأصلية بأعلى جودة قبل التصغير =================
     bindFileCapture() {
       const captureFromInput = (e) => {
         const file = e.target?.files?.[0];
@@ -100,7 +91,7 @@
       }
     }
 
-    // ================= استخراج أحدث صورة نشطة في الجلسة =================
+    // ================= 2. استخراج أحدث صورة نشطة في الجلسة =================
     resolveTargetImageDataUrl(aiInstance) {
       const ai = aiInstance || window.KaramAI;
       if (!ai) return this.activeTurnImageUrl || this.pendingUploadDataUrl || "";
@@ -162,36 +153,20 @@
       return Boolean(this.resolveTargetImageDataUrl(aiInstance));
     }
 
-    // ================= تصنيف نوايا المستخدم مع الصور النشطة =================
+    // ================= 3. تصنيف نوايا المستخدم بدقة دون تقييد النموذج =================
+    isCodeOrTechnicalQuery(text) {
+      return /(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|\bapi\b|\bgs\b|\bjs\b|\bhtml\b|github|worker|وركر)/i.test(
+        String(text || "")
+      );
+    }
+
+    isExplicitYouTubeQuery(text) {
+      return /(?:يوتيوب|اليوتيوب|youtube|أغنية|اغنية|أغاني|اغاني|شغل\s+لي|اسمع)/i.test(String(text || ""));
+    }
+
     isExplicitBrandNewMediaRequest(text) {
       const clean = String(text || "").trim();
-      return /(?:صورة\s+جديدة|صوره\s+جديده|فيديو\s+جديد|ارسم\s+لي\s+صورة\s+جديدة|تخيل\s+صورة\s+جديدة|ابحث\s+في\s+يوتيوب|يوتيوب|youtube)/i.test(
-        clean
-      );
-    }
-
-    isQuestionOnlyAboutImage(text) {
-      const clean = String(text || "").trim();
-      if (!clean) return false;
-
-      const hasQuestionOrAnalysis =
-        /(?:^|\s)(?:ما|ماذا|من|أين|اين|متى|كيف|لماذا|ليه|هل|كم|اشرح|وضح\s+لي|صف|اوصف|اقرأ|اقرا|استخرج|لخص|ترجم|حلل|ما\s*رأيك|ما\s*رايك|ايه\s+اللي|إيه\s+اللي|what|who|where|when|how|why|explain|describe|read|extract|analyze|translate)\b/i.test(
-          clean
-        );
-
-      const hasExplicitEditAction =
-        /(?:عدل|عدّل|تعديل|غير|غيّر|بدل|بدّل|شيل|أزل|ازل|احذف|امسح|فرغ|تفريغ|عزل|بلور|حسن|حسّن|نقي|فلتر|قص|اقطع|دور|دوّر|اقلب|اكتب|أضف|اضف|حط|حول|حوّل|صمم|انمي|أنمي|كرتون|فيديو|حرك|حرّك|edit|remove|change|replace|blur|enhance|filter|crop|rotate|flip|write|add|convert|animate|video)/i.test(
-          clean
-        );
-
-      return hasQuestionOrAnalysis && !hasExplicitEditAction;
-    }
-
-    referencesExistingImage(text) {
-      const clean = String(text || "").trim();
-      return /(?:الصورة|الصوره|عليها|فوقها|فيها|لها|منها|خلفيتها|الخلفية|الخلفيه|خلفية|خلفيه|جودتها|الجودة|الجوده|إضاءتها|اضاءتها|ألوانها|الوانها|قصها|تدويرها|قلبها|عدلها|عدلي|حولها|حوّلها|اعملها|اجعلها|خليها|this\s+image|this\s+photo|attached|it\b)/i.test(
-        clean
-      );
+      return /(?:صورة\s+جديدة|صوره\s+جديده|فيديو\s+جديد|ارسم\s+لي\s+صورة\s+جديدة|تخيل\s+صورة\s+جديدة)/i.test(clean);
     }
 
     isExplicitCropRequest(text) {
@@ -200,44 +175,74 @@
       );
     }
 
-    isImageToVideoIntent(text) {
+    referencesExistingImage(text) {
+      return /(?:الصورة|الصوره|صورتي|عليها|فوقها|فيها|لها|منها|خلفيتها|الخلفية|الخلفيه|خلفية|خلفيه|جودتها|الجودة|الجوده|إضاءتها|اضاءتها|ألوانها|الوانها|قصها|تدويرها|قلبها|عدلها|عدلي|حولها|حوّلها|اعملها|اجعلها|خليها|خلّيها|ملابسي|شكلي|this\s+image|this\s+photo|attached)/i.test(
+        String(text || "")
+      );
+    }
+
+    isQuestionOnlyAboutImage(text) {
       const clean = String(text || "").trim();
       if (!clean) return false;
+
+      const hasActionVerb =
+        /(?:عدل|عدّل|تعديل|غير|غيّر|بدل|بدّل|شيل|أزل|ازل|احذف|امسح|فرغ|عزل|اعزل|ضباب|بلور|حسن|حسّن|نقي|وضح|فلتر|قص|اقطع|دور|دوّر|اقلب|اكتب|أضف|اضف|حط|حول|حوّل|صمم|انمي|أنمي|كرتون|فيديو|حرك|حرّك|اعملها|اجعلها|خليها|خلّيها|edit|remove|change|replace|blur|enhance|filter|crop|rotate|flip|write|add|convert|animate|video)/i.test(
+          clean
+        );
+      if (hasActionVerb) return false;
+
+      return /^(?:ما|ماذا|من|أين|اين|متى|كيف|لماذا|ليه|هل|كم|ايه|إيه|شو|شنو|اشرح|وضح\s+لي|صف|اوصف|اقرأ|اقرا|استخرج|لخص|ترجم|حلل|ما\s*رأيك|ما\s*رايك|ايه\s+اللي|إيه\s+اللي|what|who|where|when|how|why|explain|describe|read|extract|analyze|translate)\b/i.test(
+        clean
+      );
+    }
+
+    isImageToVideoIntent(text) {
+      const clean = String(text || "").trim();
+      if (!clean || this.isCodeOrTechnicalQuery(clean) || this.isExplicitYouTubeQuery(clean)) return false;
       return /(?:فيديو|مقطع|حرك|حرّك|تحريك|انيميشن|أنيميشن|ستوري\s*بورد|اعملها\s+فيديو|حولها\s+لفيديو|صمم\s+فيديو|video|animate|motion)/i.test(
         clean
       );
     }
 
-    isReimagineStyleIntent(text) {
+    isSceneOrStyleReimagineIntent(text) {
       const clean = String(text || "").trim();
-      if (!clean) return false;
-      return /(?:انمي|أنمي|كرتون|كاريكاتير|رسم\s*زيتي|ثلاثي\s*الابعاد|ثلاثي\s*الأبعاد|3d|بوستر|إعلان|اعلان|غلاف|لوجو|شعار|سايبربانك|خيال|غير\s+ملابس|بدلة|زي\s+فرعوني|حولها\s+(?:إلى|الى|لـ|ل)|anime|cartoon|oil\s*painting|poster|reimagine|redesign)/i.test(
-        clean
-      );
+      if (!clean || this.isCodeOrTechnicalQuery(clean)) return false;
+
+      const hasBgChange =
+        /(?:خلفي[ةه]|خلفيتها|الخلفي[ةه]|حطني\s+في|خليها\s+في|خلّيها\s+في|اجعلها\s+في|مكان|شاطئ|بحر|قمر|فضاء|نجوم|مكتب|غابة|طبيعة|صحراء|استوديو|مدينة|background|scenery)/i.test(
+          clean
+        ) && !/(?:عزل|ضباب|بلور|blur)/i.test(clean);
+
+      const hasStyleOrOutfitChange =
+        /(?:انمي|أنمي|كرتون|كاريكاتير|رسم\s*زيتي|بيكسار|ثلاثي\s*الابعاد|ثلاثي\s*الأبعاد|\b3d\b|بوستر|إعلان|اعلان|غلاف|لوجو|شعار|سايبربانك|خيال|ملابس|بدلة|بدله|زي\s+فرعوني|البس|ألبس|حولها\s+(?:إلى|الى|لـ|ل)|حوّلها\s+(?:إلى|الى|لـ|ل)|حولني|حوّلني|anime|cartoon|pixar|oil\s*painting|poster|reimagine|redesign|outfit|suit)/i.test(
+          clean
+        );
+
+      return hasBgChange || hasStyleOrOutfitChange;
     }
 
     isImageEditIntent(text) {
       const clean = String(text || "").trim();
-      if (!clean) return false;
+      if (!clean || this.isCodeOrTechnicalQuery(clean)) return false;
       if (this.isExplicitBrandNewMediaRequest(clean)) return false;
       if (this.isQuestionOnlyAboutImage(clean)) return false;
 
       const hasCurrentTurnImage = Boolean(this.activeTurnImageUrl || this.pendingUploadDataUrl);
       const targetsSessionImage = hasCurrentTurnImage || this.referencesExistingImage(clean);
 
-      if ((this.isImageToVideoIntent(clean) || this.isReimagineStyleIntent(clean)) && targetsSessionImage) {
+      if ((this.isImageToVideoIntent(clean) || this.isSceneOrStyleReimagineIntent(clean)) && targetsSessionImage) {
         return true;
       }
 
       return (
         targetsSessionImage &&
-        /(?:الصورة|الصوره|عليها|فوقها|فيها|خلفيتها|الخلفية|الخلفيه|خلفية|خلفيه|جودتها|الجودة|الجوده|إضاءتها|اضاءتها|الإضاءة|الاضاءة|ألوانها|الوانها|الألوان|الالوان|قصها|تدويرها|قلبها|تعديل|عدلها|عدلي|فلتر|عزل|شيل|أزل|ازل|احذف|امسح|نقي|وضح|حسن|حسّن|اقلب|دور|دوّر|ابيض\s*واسود|أبيض\s*وأسود|(?:اكتب|أضف|اضف|حط)\s+(?:عليها|فوقها|على|فوق|اسم|كلمة|عبارة|نص))/i.test(
+        /(?:الصورة|الصوره|صورتي|عليها|فوقها|فيها|جودتها|الجودة|الجوده|إضاءتها|اضاءتها|الإضاءة|الاضاءة|ألوانها|الوانها|الألوان|الالوان|قصها|تدويرها|قلبها|تعديل|عدلها|عدلي|فلتر|عزل|ضباب|بلور|نقي|وضح|حسن|حسّن|اقلب|دور|دوّر|ابيض\s*واسود|أبيض\s*وأسود|(?:اكتب|أضف|اضف|حط)\s+(?:عليها|فوقها|على|فوق|اسم|كلمة|عبارة|نص))/i.test(
           clean
         )
       );
     }
 
-    // ================= محلل احتياطي ذكي في حال نسي النموذج كتابة وسم التنفيذ =================
+    // ================= 4. محلل احتياطي ذكي عند نسيان النموذج لوسم التنفيذ =================
     inferFallbackEditsFromText(userText) {
       const t = String(userText || "").trim();
       const edits = {};
@@ -246,26 +251,8 @@
         edits.enhance = true;
       }
 
-      if (/(?:شيل|أزل|ازل|احذف|امسح|فرغ|تفريغ)\s*(?:ال)?خلفي[ةه]/i.test(t)) {
-        edits.removeBg = true;
-      }
-
       if (/(?:عزل|ضباب|بلور|blur)/i.test(t)) {
         edits.bgBlur = 18;
-      }
-
-      const bgMatch = t.match(
-        /(?:اضاف[ةه]|اضف|أضف|حط|غير|غيّر|بدل|بدّل|خلي|اجعل)?\s*(?:لها\s+|ال)?خلفي[ةه]\s*(?:لـ|ل|من|في|على|بـ|ب)?\s*([^\n،.؟!]+)/i
-      );
-      if (bgMatch && bgMatch[1] && !edits.bgBlur && !edits.removeBg) {
-        const bgDesc = bgMatch[1].trim();
-        if (/بيضاء|ابيض|أبيض/i.test(bgDesc)) edits.bgColor = "#ffffff";
-        else if (/سوداء|اسود|أسود/i.test(bgDesc)) edits.bgColor = "#090d16";
-        else if (/زرقاء|ازرق|أزرق/i.test(bgDesc)) edits.bgColor = "#1e3a8a";
-        else if (/خضراء|اخضر|أخضر/i.test(bgDesc)) edits.bgColor = "#065f46";
-        else if (/ذهبي[ةه]/i.test(bgDesc)) edits.bgGradient = "gold";
-        else if (/ملكي[ةه]/i.test(bgDesc)) edits.bgGradient = "royal";
-        else edits.bgPrompt = bgDesc;
       }
 
       if (/ابيض\s*واسود|أبيض\s*وأسود|noir/i.test(t)) edits.filter = "noir";
@@ -280,9 +267,14 @@
       if (/اقلب\s*افقي|أفقي/i.test(t)) edits.flipH = true;
       if (/اقلب\s*عمودي|رأسي/i.test(t)) edits.flipV = true;
 
-      const textMatch = t.match(/(?:اكتب|أضف|اضف|حط)\s+(?:عليها|فوقها|على|فوق)?\s*[:«"']?\s*([^\n،.؟!«»"']+)/i);
+      const textMatch = t.match(
+        /(?:اكتب|أضف|اضف|حط)\s+(?:عليها|فوقها|فيها|على\s+الصور[ةه]|فوق\s+الصور[ةه]|على|فوق)?\s*[:«"']?\s*([^\n،.؟!«»"']+)/i
+      );
       if (textMatch && textMatch[1]) {
-        edits.overlayText = textMatch[1].replace(/^(?:اسم|كلمة|عبارة)\s+/i, "").trim();
+        edits.overlayText = textMatch[1]
+          .replace(/^(?:اسم|كلمة|عبارة|نص)\s+/i, "")
+          .replace(/\s*(?:بالعربي|بالعربية|بلعربي|بخط\s+\S+)\s*$/i, "")
+          .trim();
       }
 
       if (this.isExplicitCropRequest(t)) {
@@ -298,7 +290,7 @@
       return edits;
     }
 
-    // ================= تحسين الجودة والحدة والإضاءة الذكية مع الحفاظ على الملامح =================
+    // ================= 5. تحسين الجودة والحدة والإضاءة مع الحفاظ الكامل على الملامح =================
     enhanceImagePixels(canvas, strength = 0.85) {
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
       const w = canvas.width;
@@ -380,154 +372,7 @@
       ctx.putImageData(imgData, 0, 0);
     }
 
-    // ================= كشف درجات البشرة (YCbCr) لحماية الوجه واليدين أثناء عزل الخلفية =================
-    isLikelySkinPixel(r, g, b) {
-      if (r < 60 || g < 40 || b < 20) return false;
-      if (r <= g || r <= b) return false;
-      if (Math.abs(r - g) < 12) return false;
-      const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-      const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-      return cr >= 133 && cr <= 176 && cb >= 77 && cb <= 127;
-    }
-
-    // ================= خوارزمية عزل الخلفية الذكية بحاجز الحواف + تنظيف الهالة =================
-    floodRemoveColors(imgData, seeds, targetColors, tolerance, feather) {
-      const w = imgData.width;
-      const h = imgData.height;
-      const data = imgData.data;
-      const visited = new Uint8Array(w * h);
-      const queue = new Int32Array(w * h);
-      let head = 0;
-      let tail = 0;
-
-      const edgeMap = new Float32Array(w * h);
-      for (let y = 1; y < h - 1; y++) {
-        for (let x = 1; x < w - 1; x++) {
-          const idx = (y * w + x) * 4;
-          const lIdx = idx - 4;
-          const rIdx = idx + 4;
-          const tIdx = idx - w * 4;
-          const bIdx = idx + w * 4;
-          const gx =
-            Math.abs(data[rIdx] - data[lIdx]) +
-            Math.abs(data[rIdx + 1] - data[lIdx + 1]) +
-            Math.abs(data[rIdx + 2] - data[lIdx + 2]);
-          const gy =
-            Math.abs(data[bIdx] - data[tIdx]) +
-            Math.abs(data[bIdx + 1] - data[tIdx + 1]) +
-            Math.abs(data[bIdx + 2] - data[tIdx + 2]);
-          edgeMap[y * w + x] = (gx + gy) / 6;
-        }
-      }
-
-      const maxDist = tolerance * 1.55;
-      const softDist = maxDist + feather * 1.4;
-
-      const colorDist = (idx) => {
-        const r = data[idx];
-        const g = data[idx + 1];
-        const b = data[idx + 2];
-        let minD = 9999;
-        for (let i = 0; i < targetColors.length; i++) {
-          const tc = targetColors[i];
-          const dr = r - tc[0];
-          const dg = g - tc[1];
-          const db = b - tc[2];
-          const d = Math.sqrt(0.3 * dr * dr + 0.59 * dg * dg + 0.11 * db * db) * 1.72;
-          if (d < minD) minD = d;
-        }
-        return minD;
-      };
-
-      for (const [x, y] of seeds) {
-        const pos = y * w + x;
-        if (!visited[pos]) {
-          visited[pos] = 1;
-          queue[tail++] = pos;
-        }
-      }
-
-      while (head < tail) {
-        const pos = queue[head++];
-        const idx = pos * 4;
-        if (data[idx + 3] === 0) continue;
-
-        const r = data[idx];
-        const g = data[idx + 1];
-        const b = data[idx + 2];
-
-        const x = pos % w;
-        const y = (pos - x) / w;
-        const inCenterZone = x > w * 0.22 && x < w * 0.78 && y > h * 0.1 && y < h * 0.85;
-        if (inCenterZone && this.isLikelySkinPixel(r, g, b)) {
-          continue;
-        }
-
-        const edgePenalty = edgeMap[pos] > 28 ? (edgeMap[pos] - 28) * 0.65 : 0;
-        const d = colorDist(idx) + edgePenalty;
-
-        if (d <= maxDist) {
-          data[idx + 3] = 0;
-
-          if (x > 0 && !visited[pos - 1]) { visited[pos - 1] = 1; queue[tail++] = pos - 1; }
-          if (x < w - 1 && !visited[pos + 1]) { visited[pos + 1] = 1; queue[tail++] = pos + 1; }
-          if (y > 0 && !visited[pos - w]) { visited[pos - w] = 1; queue[tail++] = pos - w; }
-          if (y < h - 1 && !visited[pos + w]) { visited[pos + w] = 1; queue[tail++] = pos + w; }
-        } else if (d <= softDist && feather > 0) {
-          const ratio = (d - maxDist) / (softDist - maxDist);
-          data[idx + 3] = Math.min(data[idx + 3], Math.round(255 * ratio * ratio));
-        }
-      }
-
-      const innerMaxDist = maxDist * 0.68;
-      for (let y = Math.floor(h * 0.18); y < Math.floor(h * 0.88); y++) {
-        for (let x = Math.floor(w * 0.15); x < Math.floor(w * 0.85); x++) {
-          const pos = y * w + x;
-          if (visited[pos]) continue;
-          const idx = pos * 4;
-          if (data[idx + 3] === 0) continue;
-          if (this.isLikelySkinPixel(data[idx], data[idx + 1], data[idx + 2])) continue;
-          if (edgeMap[pos] < 16 && colorDist(idx) <= innerMaxDist) {
-            data[idx + 3] = 0;
-          }
-        }
-      }
-
-      const copy = new Uint8ClampedArray(data);
-      for (let y = 2; y < h - 2; y++) {
-        for (let x = 2; x < w - 2; x++) {
-          const idx = (y * w + x) * 4;
-          const alpha = copy[idx + 3];
-          if (alpha > 0 && alpha < 245) {
-            let bestR = copy[idx];
-            let bestG = copy[idx + 1];
-            let bestB = copy[idx + 2];
-            let foundSolid = false;
-
-            for (let dy = -2; dy <= 2 && !foundSolid; dy++) {
-              for (let dx = -2; dx <= 2; dx++) {
-                const nIdx = ((y + dy) * w + (x + dx)) * 4;
-                if (copy[nIdx + 3] >= 250) {
-                  bestR = copy[nIdx];
-                  bestG = copy[nIdx + 1];
-                  bestB = copy[nIdx + 2];
-                  foundSolid = true;
-                  break;
-                }
-              }
-            }
-
-            if (foundSolid) {
-              data[idx] = bestR;
-              data[idx + 1] = bestG;
-              data[idx + 2] = bestB;
-            }
-          }
-        }
-      }
-    }
-
-    // ================= تحميل الصورة بأمان تام على WebView الأندرويد والمتصفحات =================
+    // ================= 6. تحميل الصورة بأمان على WebView والمتصفحات =================
     loadSafeImage(src) {
       return new Promise((resolve) => {
         if (!src) {
@@ -544,7 +389,7 @@
       });
     }
 
-    // ================= استدعاء Cloednew_7.js لتوليد صورة أو خلفية من وصف نصي =================
+    // ================= 7. استدعاء Cloednew.js لتوليد صورة أو مشهد جديد =================
     async callWorkerImageGeneration(promptText, targetW = 768, targetH = 768, fallbackPrompt = "") {
       const rawPrompt = String(promptText || "").trim();
       if (!rawPrompt) return null;
@@ -554,7 +399,7 @@
 
       for (const promptToSend of attemptPrompts) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 55000);
+        const timer = setTimeout(() => controller.abort(), 60000);
 
         try {
           const res = await fetch(workerUrl, {
@@ -597,24 +442,6 @@
       }
 
       return null;
-    }
-
-    // ================= توليد خلفية نقية عبر Cloednew_7.js بدون أي أشخاص إضافيين =================
-    async generateBackgroundImage(bgPrompt, targetW = 768, targetH = 768) {
-      const rawPrompt = String(bgPrompt || "").trim();
-      if (!rawPrompt) return null;
-
-      const sceneryPrompt = /no\s+people/i.test(rawPrompt)
-        ? rawPrompt
-        : `${rawPrompt}, empty background scenery only, no people, no humans, no faces, photorealistic, high quality`;
-
-      const res = await this.callWorkerImageGeneration(
-        sceneryPrompt,
-        targetW,
-        targetH,
-        "cinematic studio luxury background with soft bokeh lighting, empty scenery only, no people"
-      );
-      return res?.img || null;
     }
 
     drawRoundedRect(ctx, x, y, w, h, r) {
@@ -701,7 +528,46 @@
       oCtx.restore();
     }
 
-    // ================= 1) تنفيذ تعديلات الصورة المباشرة مع الحفاظ على الملامح =================
+    // ================= 8. تطبيق عزل ضبابي بورتريه ناعم دون أي تشويه للوجوه =================
+    applyPortraitBokehBlur(oCtx, sourceCanvas, blurPx = 16) {
+      const w = sourceCanvas.width;
+      const h = sourceCanvas.height;
+
+      // طبقة خلفية مموهة بالكامل
+      const blurLayer = document.createElement("canvas");
+      blurLayer.width = w;
+      blurLayer.height = h;
+      const bCtx = blurLayer.getContext("2d");
+      try {
+        bCtx.filter = `blur(${Math.max(8, Number(blurPx) || 16)}px)`;
+      } catch (_) {}
+      bCtx.drawImage(sourceCanvas, -16, -16, w + 32, h + 32);
+
+      // قناع تدرج دائري يجعل المركز حاداً والأطراف مموهة بنعومة
+      const maskCanvas = document.createElement("canvas");
+      maskCanvas.width = w;
+      maskCanvas.height = h;
+      const mCtx = maskCanvas.getContext("2d");
+      const cx = w * 0.5;
+      const cy = h * 0.48;
+      const innerR = Math.min(w, h) * 0.28;
+      const outerR = Math.max(w, h) * 0.62;
+
+      const grad = mCtx.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
+      grad.addColorStop(0, "rgba(0,0,0,0)");
+      grad.addColorStop(0.55, "rgba(0,0,0,0.45)");
+      grad.addColorStop(1, "rgba(0,0,0,1)");
+      mCtx.fillStyle = grad;
+      mCtx.fillRect(0, 0, w, h);
+
+      bCtx.globalCompositeOperation = "destination-in";
+      bCtx.filter = "none";
+      bCtx.drawImage(maskCanvas, 0, 0);
+
+      oCtx.drawImage(blurLayer, 0, 0);
+    }
+
+    // ================= 9. تنفيذ التعديلات المباشرة الآمنة على الصورة الأصلية =================
     async applyAiEdits(sourceDataUrl, edits = {}) {
       if (!sourceDataUrl) return "";
 
@@ -736,6 +602,7 @@
       const wCtx = work.getContext("2d", { willReadFrequently: true });
       wCtx.drawImage(img, 0, 0, w, h);
 
+      // 1) القص (فقط عند طلبه صراحة)
       if (
         edits.aspect &&
         /^\d+:\d+$/.test(String(edits.aspect).trim()) &&
@@ -758,6 +625,7 @@
         }
       }
 
+      // 2) التدوير
       const rot = Number(edits.rotate) || 0;
       if (rot === 90 || rot === 180 || rot === 270) {
         const temp = document.createElement("canvas");
@@ -781,6 +649,7 @@
         wCtx.drawImage(temp, 0, 0);
       }
 
+      // 3) القلب الأفقي أو العمودي
       if (edits.flipH || edits.flipV) {
         const temp = document.createElement("canvas");
         temp.width = work.width;
@@ -793,115 +662,22 @@
         wCtx.drawImage(temp, 0, 0);
       }
 
-      const hasBgReplacement = Boolean(
-        edits.removeBg || edits.bgColor || edits.bgGradient || edits.bgBlur || edits.bgPrompt
-      );
-      if (hasBgReplacement) {
-        const imgData = wCtx.getImageData(0, 0, work.width, work.height);
-        const data = imgData.data;
-        const ww = work.width;
-        const hh = work.height;
-
-        const safeBorderPoints = [
-          [2, 2],
-          [ww - 3, 2],
-          [Math.floor(ww * 0.2), 2],
-          [Math.floor(ww * 0.5), 2],
-          [Math.floor(ww * 0.8), 2],
-          [2, Math.floor(hh * 0.16)],
-          [ww - 3, Math.floor(hh * 0.16)],
-          [2, Math.floor(hh * 0.32)],
-          [ww - 3, Math.floor(hh * 0.32)],
-          [2, Math.floor(hh * 0.48)],
-          [ww - 3, Math.floor(hh * 0.48)]
-        ];
-
-        const seeds = [];
-        const targets = [];
-        for (const [bx, by] of safeBorderPoints) {
-          if (bx < 0 || by < 0 || bx >= ww || by >= hh) continue;
-          const idx = (by * ww + bx) * 4;
-          if (data[idx + 3] > 20) {
-            const col = [data[idx], data[idx + 1], data[idx + 2]];
-            seeds.push([bx, by]);
-            if (!targets.some((u) => Math.hypot(u[0] - col[0], u[1] - col[1], u[2] - col[2]) < 24)) {
-              targets.push(col);
-            }
-          }
-        }
-
-        const primaryTargets = targets.slice(0, 3);
-        if (primaryTargets.length > 0) {
-          this.floodRemoveColors(imgData, seeds, primaryTargets, Number(edits.tolerance) || 28, 13);
-          wCtx.putImageData(imgData, 0, 0);
-        }
-      }
-
+      // 4) تحسين الجودة والحدة والإضاءة
       if (edits.enhance) {
         this.enhanceImagePixels(work, 0.85);
       }
 
+      // 5) تطبيق الفلاتر اللونية
       const out = document.createElement("canvas");
       out.width = work.width;
       out.height = work.height;
       const oCtx = out.getContext("2d");
 
-      let generatedBgImg = null;
-      if (edits.bgPrompt) {
-        const aspectScale = 768 / Math.max(out.width, out.height);
-        const bgReqW = Math.round(out.width * aspectScale);
-        const bgReqH = Math.round(out.height * aspectScale);
-        generatedBgImg = await this.generateBackgroundImage(edits.bgPrompt, bgReqW, bgReqH);
-      }
-
-      if (generatedBgImg) {
-        const bw = generatedBgImg.naturalWidth || generatedBgImg.width;
-        const bh = generatedBgImg.naturalHeight || generatedBgImg.height;
-        const scale = Math.max(out.width / bw, out.height / bh);
-        const dw = bw * scale;
-        const dh = bh * scale;
-        oCtx.drawImage(generatedBgImg, (out.width - dw) / 2, (out.height - dh) / 2, dw, dh);
-      } else if (edits.bgBlur) {
-        oCtx.save();
-        try {
-          oCtx.filter = `blur(${Number(edits.bgBlur) || 18}px) brightness(0.9)`;
-        } catch (_) {}
-        oCtx.drawImage(img, -20, -20, out.width + 40, out.height + 40);
-        oCtx.restore();
-      } else if (edits.bgGradient && GRADIENT_PRESETS[edits.bgGradient]) {
-        const colors = GRADIENT_PRESETS[edits.bgGradient];
-        const grad = oCtx.createLinearGradient(0, 0, out.width, out.height);
-        grad.addColorStop(0, colors[0]);
-        grad.addColorStop(1, colors[1]);
-        oCtx.fillStyle = grad;
-        oCtx.fillRect(0, 0, out.width, out.height);
-      } else if (edits.bgColor) {
-        oCtx.fillStyle = String(edits.bgColor);
-        oCtx.fillRect(0, 0, out.width, out.height);
-      } else if (edits.bgPrompt && !generatedBgImg) {
-        const grad = oCtx.createLinearGradient(0, 0, out.width, out.height);
-        grad.addColorStop(0, "#090d16");
-        grad.addColorStop(1, "#1e293b");
-        oCtx.fillStyle = grad;
-        oCtx.fillRect(0, 0, out.width, out.height);
-      }
-
-      const bgTextLower = String(edits.bgPrompt || "").toLowerCase();
-      const isNightBg = /(?:moon|night|star|galaxy|space|dark|neon|evening|قمر|ليل|نجوم|فضاء)/.test(bgTextLower);
-      const isSunsetBg = /(?:sunset|sunrise|golden|desert|warm|غروب|شروق|صحراء)/.test(bgTextLower);
-
       const preset = FILTER_PRESETS[edits.filter] || FILTER_PRESETS.none;
-      let b = Number(edits.brightness) || (edits.enhance ? 104 : preset.b);
-      let c = Number(edits.contrast) || (edits.enhance ? 108 : preset.c);
-      let s = Number(edits.saturation) || (edits.enhance ? 110 : preset.s);
-      let extraFilter = preset.extra;
-
-      if (!edits.brightness && isNightBg) {
-        b = Math.min(b, 93);
-        c = Math.max(c, 108);
-      } else if (!edits.filter && isSunsetBg) {
-        extraFilter = `${extraFilter} sepia(0.14)`.trim();
-      }
+      const b = Number(edits.brightness) || (edits.enhance ? 104 : preset.b);
+      const c = Number(edits.contrast) || (edits.enhance ? 108 : preset.c);
+      const s = Number(edits.saturation) || (edits.enhance ? 110 : preset.s);
+      const extraFilter = preset.extra;
 
       oCtx.save();
       try {
@@ -910,6 +686,12 @@
       oCtx.drawImage(work, 0, 0);
       oCtx.restore();
 
+      // 6) عزل ضبابي بورتريه آمن
+      if (edits.bgBlur) {
+        this.applyPortraitBokehBlur(oCtx, out, Number(edits.bgBlur) || 16);
+      }
+
+      // 7) كتابة النص العربي أو الإنجليزي
       if (edits.overlayText) {
         this.renderCaptionOnCanvas(
           oCtx,
@@ -922,25 +704,22 @@
         );
       }
 
-      const isTransparentPng = Boolean(
-        edits.removeBg && !edits.bgColor && !edits.bgGradient && !edits.bgBlur && !generatedBgImg && !edits.bgPrompt
-      );
-      return isTransparentPng ? out.toDataURL("image/png") : out.toDataURL("image/jpeg", 0.93);
+      return out.toDataURL("image/jpeg", 0.94);
     }
 
-    // ================= 2) إعادة تصميم الصورة بالذكاء الاصطناعي عبر تمرير الوصف النصي إلى Cloednew_7.js =================
+    // ================= 10. إعادة تصميم الصورة / تغيير الخلفية أو الأسلوب عبر رؤية Gemini + Cloednew.js =================
     async executeReimagineTool(params = {}, aiInstance = null) {
       const ai = aiInstance || window.KaramAI;
-      const promptDesc = String(params.prompt || params.stylePrompt || "").trim();
+      const promptDesc = String(params.prompt || params.stylePrompt || this.lastUserPrompt || "").trim();
 
       if (!promptDesc) {
         return {
           status: "error",
-          message: "يرجى توضيح الشكل أو الأسلوب المطلوب تصميم الصورة به."
+          message: "يرجى توضيح الخلفية أو الأسلوب المطلوب تصميم الصورة به."
         };
       }
 
-      const cleanGenPrompt = `${promptDesc}, high detail, professional studio quality, no text, no watermark`;
+      const cleanGenPrompt = `${promptDesc}, photorealistic, high detail, professional studio lighting, no text, no watermark`;
       const workerRes = await this.callWorkerImageGeneration(cleanGenPrompt, 768, 768);
 
       if (!workerRes?.dataUrl) {
@@ -979,11 +758,11 @@
       };
     }
 
-    // ================= 3) تحويل الصورة المرفقة إلى فيديو متحرك عبر تمرير الوصف النصي إلى Cloednew_7.js =================
+    // ================= 11. تحويل الصورة المرفقة إلى فيديو متحرك عبر Cloednew.js =================
     async executeImageToVideoTool(params = {}, aiInstance = null) {
       const ai = aiInstance || window.KaramAI;
       const sourceUrl = this.resolveTargetImageDataUrl(ai);
-      const scenePrompt = String(params.prompt || "").trim();
+      const scenePrompt = String(params.prompt || params.motionPrompt || this.lastUserPrompt || "").trim();
       const title = String(params.title || "فيديو بالذكاء الاصطناعي").trim();
 
       if (!scenePrompt && !sourceUrl) {
@@ -1021,14 +800,16 @@
         ? workerData.scenes.filter((s) => Boolean(s?.imageDataUrl))
         : [];
 
+      const customNarrations = [params.narration1, params.narration2, params.narration3];
       const finalScenes = [];
 
+      // المشهد الأول: الصورة الأصلية المرفقة بعد تحسين جودتها
       if (sourceUrl && params.includeOriginal !== false) {
         const enhancedOpeningUrl = await this.applyAiEdits(sourceUrl, { enhance: true });
         if (enhancedOpeningUrl) {
           finalScenes.push({
             sceneNumber: 1,
-            narration: title,
+            narration: String(customNarrations[0] || title).trim(),
             cameraMotion: "zoom-in",
             durationSec: 3.5,
             imageDataUrl: enhancedOpeningUrl
@@ -1036,15 +817,51 @@
         }
       }
 
+      // المشاهد التالية: مشاهد مولدة متناسقة من Cloednew.js
       generatedScenes.forEach((sc, idx) => {
         finalScenes.push({
           sceneNumber: finalScenes.length + 1,
-          narration: sc.narration || (idx === 0 ? "تفاصيل مميزة وجودة عالية" : "رؤية إبداعية متكاملة"),
+          narration: String(
+            customNarrations[idx + 1] || sc.narration || (idx === 0 ? "تفاصيل مميزة وجودة عالية" : "رؤية إبداعية متكاملة")
+          ).trim(),
           cameraMotion: sc.cameraMotion || (idx % 2 === 0 ? "pan-right" : "zoom-out"),
           durationSec: sc.durationSec || 3.5,
           imageDataUrl: sc.imageDataUrl
         });
       });
+
+      // بديل احتياطي سريع من نفس الصورة في حال تعذر السيرفر
+      if (finalScenes.length <= 1 && sourceUrl) {
+        const f2 = await this.applyAiEdits(sourceUrl, { enhance: true, filter: "vivid" });
+        const f3 = await this.applyAiEdits(sourceUrl, { enhance: true, filter: "cinematic" });
+        if (finalScenes.length === 0) {
+          finalScenes.push({
+            sceneNumber: 1,
+            narration: String(customNarrations[0] || title).trim(),
+            cameraMotion: "zoom-in",
+            durationSec: 3.5,
+            imageDataUrl: sourceUrl
+          });
+        }
+        if (f2) {
+          finalScenes.push({
+            sceneNumber: finalScenes.length + 1,
+            narration: String(customNarrations[1] || "تفاصيل واضحة وإضاءة احترافية").trim(),
+            cameraMotion: "pan-right",
+            durationSec: 3.5,
+            imageDataUrl: f2
+          });
+        }
+        if (f3) {
+          finalScenes.push({
+            sceneNumber: finalScenes.length + 1,
+            narration: String(customNarrations[2] || "إخراج سينمائي متكامل").trim(),
+            cameraMotion: "zoom-out",
+            durationSec: 3.5,
+            imageDataUrl: f3
+          });
+        }
+      }
 
       if (finalScenes.length === 0) {
         return {
@@ -1064,7 +881,7 @@
       };
     }
 
-    // ================= تنفيذ أداة التعديل المباشر لصالح ai-engine.js =================
+    // ================= 12. تنفيذ أداة التعديل المباشر لصالح ai-engine.js =================
     async executeEditTool(params = {}, aiInstance = null) {
       const ai = aiInstance || window.KaramAI;
       const sourceUrl = this.resolveTargetImageDataUrl(ai);
@@ -1098,7 +915,7 @@
       };
     }
 
-    // ================= استخراج وتنفيذ وسوم الأدوات الصادرة من النموذج اللغوي =================
+    // ================= 13. استخراج وسوم الأدوات الصادرة من النموذج اللغوي =================
     extractDirectiveFromReply(rawReply, ai) {
       const marker = "[[WORKSPACE_ACTION:";
       let startIdx = rawReply.indexOf(marker);
@@ -1165,6 +982,7 @@
       let cleanText =
         startIdx !== -1
           ? (rawReply.slice(0, startIdx) + rawReply.slice(endIdx))
+              .replace(/\[\[WORKSPACE_ACTION:[\s\S]*$/g, "")
               .replace(/```(?:json)?\s*```/gi, "")
               .replace(/!\[[^\]]*\]\([^)]+\)/g, "")
               .replace(/\[video\]\([^)]+\)/gi, "")
@@ -1193,22 +1011,22 @@
 
         const strKeys = [
           "prompt",
+          "motionPrompt",
           "title",
-          "bgColor",
-          "bgGradient",
-          "bgPrompt",
           "filter",
           "aspect",
           "overlayText",
           "textColor",
-          "textPos"
+          "textPos",
+          "narration1",
+          "narration2",
+          "narration3"
         ];
         for (const k of strKeys) {
           const m = snippet.match(new RegExp(`"${k}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`));
           if (m) params[k] = m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\");
         }
         if (/"enhance"\s*:\s*true/i.test(snippet)) params.enhance = true;
-        if (/"removeBg"\s*:\s*true/i.test(snippet)) params.removeBg = true;
         if (/"flipH"\s*:\s*true/i.test(snippet)) params.flipH = true;
         if (/"flipV"\s*:\s*true/i.test(snippet)) params.flipV = true;
         if (/"includeOriginal"\s*:\s*false/i.test(snippet)) params.includeOriginal = false;
@@ -1221,7 +1039,7 @@
       return { cleanText, toolName, params };
     }
 
-    // ================= الربط التلقائي مع ai-engine.js دون تعديل أي ملف خارجي =================
+    // ================= 14. الربط التلقائي الشامل مع ai-engine.js دون تعديله =================
     attachToAssistant() {
       const self = this;
 
@@ -1229,7 +1047,7 @@
         if (!ai || ai._kisPatched) return;
         ai._kisPatched = true;
 
-        // 1) تمرير تعليمات الأوامر التنفيذية للنموذج اللغوي عند وجود صورة نشطة
+        // 1) حقن تعليمات استوديو الصور والفيديو في برومبت النظام عند وجود صورة نشطة
         if (typeof ai.getWorkspaceSystemPrompt === "function") {
           const origGetSystemPrompt = ai.getWorkspaceSystemPrompt.bind(ai);
           ai.getWorkspaceSystemPrompt = function () {
@@ -1239,23 +1057,22 @@
             }
 
             const imageStudioRules =
-              '6) [استوديو الصور والفيديو الذكي - صورة نشطة]: توجد صورة مرفقة/نشطة في هذه المحادثة يمكنك رؤيتها وتحليلها. إذا كان المستخدم يسأل فقط عن محتوى الصورة أو يطلب شرحها أو قراءة نصها، فأجب نصياً بوضوح دون إخراج أي وسم WORKSPACE_ACTION. أما إذا طلب تعديلها أو تغيير تصميمها أو تحويلها لفيديو، فاختر الأداة المناسبة فوراً بوضع الوسم في نهاية ردك:\n' +
-              'أ) لتعديل الصورة الأصلية مع الحفاظ على نفس الشخص أو المنتج (تغيير أو إزالة الخلفية، عزل ضبابي، تحسين الجودة والإضاءة، فلتر، تدوير، قلب، أو كتابة نص عربي/إنجليزي):\n' +
-              '[[WORKSPACE_ACTION:{"tool":"editAttachedImage","params":{"bgPrompt":"","bgColor":"","bgGradient":"","bgBlur":0,"removeBg":false,"enhance":false,"filter":"none","rotate":0,"flipH":false,"flipV":false,"overlayText":"","textColor":"#ffffff","textPos":"bottom"}}]]\n' +
-              '   - اكتب bgPrompt بالإنجليزية لوصف مشهد خلفية فارغ فقط بدون أي أشخاص نهائياً مثل "glowing full moon in starry night sky, empty background scenery only, no people".\n' +
-              '   - قيم filter المتاحة: "none" | "studio" | "vivid" | "golden" | "cinematic" | "noir" | "warm" | "cool" | "hdr".\n' +
-              '   - قيم bgGradient المتاحة: "royal" | "sunset" | "clean" | "emerald" | "purple" | "gold".\n' +
-              '   - قيم textPos المتاحة: "top" | "center" | "bottom". لا تضف aspect إلا إذا طلب المستخدم قص الصورة صراحةً.\n' +
-              'ب) لإعادة تصميم الصورة بالكامل بأسلوب فني جديد (أنمي، كرتون 3D، رسم زيتي، بوستر إعلاني كامل، أو تغيير الملابس/المشهد بالكامل) بتمرير وصف الصورة والتعديل نصياً لمولّد الصور:\n' +
-              '[[WORKSPACE_ACTION:{"tool":"reimagineAttachedImage","params":{"prompt":"Detailed English description of the person/product in the attached image transformed into the requested style/scene","overlayText":"","textPos":"bottom"}}]]\n' +
-              'ج) لتحويل الصورة المرفقة إلى فيديو متحرك بالذكاء الاصطناعي (بدمج الصورة الأصلية مع مشاهد مولدة بالوصف النصي):\n' +
-              '[[WORKSPACE_ACTION:{"tool":"imageToVideo","params":{"title":"عنوان عربي قصير","prompt":"Detailed English visual description of the attached image and desired cinematic video motion","includeOriginal":true}}]]';
+              '6) [استوديو الصور والفيديو الذكي - صورة نشطة في الجلسة]: أنت ترى الصورة المرفقة/النشطة في هذه المحادثة بوضوح. حدد نية المستخدم بدقة:\n' +
+              '- أولاً: إذا كان المستخدم يسأل سؤالاً عن الصورة أو يطلب وصفها أو تحليلها أو قراءة النص المكتوب بها، أجب نصياً بوضوح دون إخراج أي وسم WORKSPACE_ACTION.\n' +
+              '- ثانياً: إذا طلب تعديلاً مباشراً يحافظ على نفس الصورة الأصلية (تحسين الجودة والإضاءة، فلتر لوني، أبيض وأسود، عزل ضبابي للخلفية، تدوير، قلب، قص، أو كتابة نص/اسم عربي أو إنجليزي عليها)، اكتب رداً قصيراً وضع في نهايته:\n' +
+              '[[WORKSPACE_ACTION:{"tool":"editAttachedImage","params":{"enhance":false,"filter":"none","bgBlur":0,"rotate":0,"flipH":false,"flipV":false,"overlayText":"","textColor":"#ffffff","textPos":"bottom"}}]]\n' +
+              '  * قيم filter المتاحة: "none" | "studio" | "vivid" | "golden" | "cinematic" | "noir" | "warm" | "cool" | "hdr".\n' +
+              '  * قيم textPos المتاحة: "top" | "center" | "bottom". لا تضف aspect إلا إذا طلب قص الصورة صراحةً.\n' +
+              '- ثالثاً: إذا طلب تغيير الخلفية لمكان أو مشهد جديد (مثل "خلفية قمر" أو "على شاطئ" أو "في مكتب")، أو تغيير الملابس، أو تحويل الصورة لأسلوب فني جديد (أنمي، كرتون 3D، رسم زيتي، بوستر إعلاني)، فأنت ترى الأشخاص/العناصر في الصورة: اكتب في "prompt" وصفاً إنجليزياً غنياً ودقيقاً يحافظ على نفس الأشخاص/العناصر وملامحهم وملابسهم من الصورة المرفقة داخل المشهد أو الخلفية الجديدة المطلوبة، وضع في نهاية ردك:\n' +
+              '[[WORKSPACE_ACTION:{"tool":"reimagineAttachedImage","params":{"prompt":"Detailed English description of the exact person(s)/subject from the attached image placed seamlessly in the requested new background/scene/style","overlayText":"","textPos":"bottom"}}]]\n' +
+              '- رابعاً: إذا طلب تحويل الصورة إلى فيديو متحرك، اكتب وصفاً إنجليزياً للصورة والحركة المطلوبة في "prompt" وضع في نهاية ردك:\n' +
+              '[[WORKSPACE_ACTION:{"tool":"imageToVideo","params":{"title":"عنوان عربي قصير","prompt":"Detailed English visual description of the subject in the attached image and desired cinematic video motion","narration1":"تعليق المشهد الأول","narration2":"تعليق المشهد الثاني","narration3":"تعليق المشهد الثالث","includeOriginal":true}}]]';
 
             return `${base}\n${imageStudioRules}`;
           };
         }
 
-        // 2) توجيه طلبات التعديل أو تحويل الصورة لفيديو إلى النموذج اللغوي لتحليل الصورة أولاً
+        // 2) منع اعتراض طلبات التعديل أو تحويل الصورة لفيديو كأنها توليد نصي أعمى
         if (typeof ai.detectAiMediaGenerationRequest === "function") {
           const origDetectAiMedia = ai.detectAiMediaGenerationRequest.bind(ai);
           ai.detectAiMediaGenerationRequest = function (text) {
@@ -1270,7 +1087,7 @@
         if (typeof ai.detectDirectMediaRequest === "function") {
           const origDetectDirectMedia = ai.detectDirectMediaRequest.bind(ai);
           ai.detectDirectMediaRequest = function (text) {
-            if (self.hasActiveSessionImage(ai) && self.isImageEditIntent(text) && !/يوتيوب|youtube/i.test(String(text || ""))) {
+            if (self.hasActiveSessionImage(ai) && self.isImageEditIntent(text) && !self.isExplicitYouTubeQuery(text)) {
               return null;
             }
             return origDetectDirectMedia(text);
@@ -1363,7 +1180,7 @@
             }
 
             const hasStudioTool =
-              /"tool"\s*:\s*"(?:editAttachedImage|edit_attached_image|editImage|edit_image|reimagineAttachedImage|reimagine_attached_image|imageToVideo|image_to_video)"/i.test(
+              /"tool"\s*:\s*"(?:editAttachedImage|edit_attached_image|editImage|edit_image|reimagineAttachedImage|reimagine_attached_image|imageToVideo|image_to_video|animateImage|animate_image)"/i.test(
                 rawReply
               );
 
@@ -1387,12 +1204,17 @@
               if (
                 normalizedTool === "imagetovideo" ||
                 normalizedTool === "image_to_video" ||
+                normalizedTool === "animateimage" ||
+                normalizedTool === "animate_image" ||
                 (isEditTurn && self.isImageToVideoIntent(self.lastUserPrompt))
               ) {
                 res = await self.executeImageToVideoTool(
                   {
                     title: params.title || "فيديو بالذكاء الاصطناعي",
-                    prompt: params.prompt || self.lastUserPrompt,
+                    prompt: params.prompt || params.motionPrompt || self.lastUserPrompt,
+                    narration1: params.narration1 || "",
+                    narration2: params.narration2 || "",
+                    narration3: params.narration3 || "",
                     includeOriginal: params.includeOriginal !== false
                   },
                   ai
@@ -1400,14 +1222,17 @@
               } else if (
                 normalizedTool === "reimagineattachedimage" ||
                 normalizedTool === "reimagine_attached_image" ||
-                (isEditTurn && self.isReimagineStyleIntent(self.lastUserPrompt) && params.prompt)
+                (isEditTurn && self.isSceneOrStyleReimagineIntent(self.lastUserPrompt))
               ) {
-                res = await self.executeReimagineTool(params, ai);
+                res = await self.executeReimagineTool(
+                  {
+                    ...params,
+                    prompt: params.prompt || self.lastUserPrompt
+                  },
+                  ai
+                );
               } else {
                 const editParams = { ...params };
-                if (modelCalledStandardGenOnActiveImg && editParams.prompt && !editParams.bgPrompt) {
-                  editParams.bgPrompt = editParams.prompt;
-                }
                 if (Object.keys(editParams).length === 0) {
                   Object.assign(editParams, self.inferFallbackEditsFromText(self.lastUserPrompt));
                 }
@@ -1458,7 +1283,7 @@
           };
         }
 
-        // 9) تمرير الصورة النشطة في الجلسة للنموذج اللغوي في الرسائل المتتابعة ليراها عند التعديل أو التحويل لفيديو
+        // 9) حقن الصورة النشطة في الجلسة داخل طلب النموذج (الرمز.gs) لكي يراها في كل رسالة متتابعة
         if (typeof ai.requestModelWithFallback === "function") {
           const origRequestModel = ai.requestModelWithFallback.bind(ai);
           ai.requestModelWithFallback = async function (primaryModel, systemInstruction, apiContents, signal) {
