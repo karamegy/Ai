@@ -1,6 +1,7 @@
 /**
  * karam-image-studio.js
- * الذراع التنفيذي لتعديل الصور عبر أوامر النموذج اللغوي ومولّد الخلفيات (متوافق 100% مع ai-engine.js و Cloednew.js)
+ * الذراع التنفيذي الذكي لتعديل الصور وتغيير الخلفيات وتحويل الصور إلى تصاميم وفيديوهات عبر النصوص
+ * متوافق 100% مع ai-engine.js و الرمز.gs (Google Apps Script) و Cloednew_2.js دون أي تعديل عليها
  */
 
 (function () {
@@ -12,11 +13,14 @@
 
   const FILTER_PRESETS = {
     none: { b: 100, c: 100, s: 100, extra: "" },
-    studio: { b: 107, c: 110, s: 105, extra: "" },
-    vivid: { b: 103, c: 114, s: 132, extra: "" },
-    golden: { b: 104, c: 107, s: 120, extra: "sepia(0.2)" },
-    cinematic: { b: 97, c: 116, s: 110, extra: "" },
-    noir: { b: 102, c: 126, s: 0, extra: "grayscale(1)" }
+    studio: { b: 106, c: 111, s: 106, extra: "" },
+    vivid: { b: 103, c: 115, s: 134, extra: "" },
+    golden: { b: 104, c: 108, s: 120, extra: "sepia(0.2)" },
+    cinematic: { b: 97, c: 118, s: 110, extra: "contrast(1.04)" },
+    noir: { b: 102, c: 128, s: 0, extra: "grayscale(1)" },
+    warm: { b: 104, c: 106, s: 115, extra: "sepia(0.14)" },
+    cool: { b: 101, c: 108, s: 105, extra: "hue-rotate(-8deg)" },
+    hdr: { b: 105, c: 122, s: 124, extra: "" }
   };
 
   const GRADIENT_PRESETS = {
@@ -24,7 +28,8 @@
     sunset: ["#f59e0b", "#b91c1c"],
     clean: ["#ffffff", "#e2e8f0"],
     emerald: ["#064e3b", "#10b981"],
-    purple: ["#311042", "#7c3aed"]
+    purple: ["#311042", "#7c3aed"],
+    gold: ["#1c1917", "#b45309"]
   };
 
   class KaramAiImageEngine {
@@ -146,26 +151,79 @@
       return Boolean(this.resolveTargetImageDataUrl(aiInstance));
     }
 
+    // ================= تصنيف نوايا المستخدم مع الصور النشطة =================
+    isExplicitBrandNewMediaRequest(text) {
+      const clean = String(text || "").trim();
+      return /(?:صورة\s+جديدة|صوره\s+جديده|فيديو\s+جديد|ارسم\s+لي\s+صورة\s+جديدة|تخيل\s+صورة\s+جديدة|ابحث\s+في\s+يوتيوب|يوتيوب|youtube)/i.test(
+        clean
+      );
+    }
+
+    isQuestionOnlyAboutImage(text) {
+      const clean = String(text || "").trim();
+      if (!clean) return false;
+
+      const hasQuestionOrAnalysis =
+        /(?:^|\s)(?:ما|ماذا|من|أين|اين|متى|كيف|لماذا|ليه|هل|كم|اشرح|وضح\s+لي|صف|اوصف|اقرأ|اقرا|استخرج|لخص|ترجم|حلل|ما\s*رأيك|ما\s*رايك|ايه\s+اللي|إيه\s+اللي|what|who|where|when|how|why|explain|describe|read|extract|analyze|translate)\b/i.test(
+          clean
+        );
+
+      const hasExplicitEditAction =
+        /(?:عدل|عدّل|تعديل|غير|غيّر|بدل|بدّل|شيل|احذف|امسح|فرغ|تفريغ|عزل|بلور|حسن|حسّن|نقي|فلتر|قص|اقطع|دور|دوّر|اقلب|اكتب|أضف|اضف|حط|حول|حوّل|صمم|انمي|أنمي|كرتون|فيديو|حرك|حرّك|edit|remove|change|replace|blur|enhance|filter|crop|rotate|flip|write|add|convert|animate|video)/i.test(
+          clean
+        );
+
+      return hasQuestionOrAnalysis && !hasExplicitEditAction;
+    }
+
+    referencesExistingImage(text) {
+      const clean = String(text || "").trim();
+      return /(?:الصورة|الصوره|عليها|فوقها|فيها|لها|منها|خلفيتها|الخلفية|الخلفيه|خلفية|خلفيه|جودتها|الجودة|الجوده|إضاءتها|اضاءتها|ألوانها|الوانها|قصها|تدويرها|قلبها|عدلها|عدلي|حولها|حوّلها|اعملها|اجعلها|خليها|this\s+image|this\s+photo|attached|it\b)/i.test(
+        clean
+      );
+    }
+
     isExplicitCropRequest(text) {
       return /(?:قص|اقطع|مقاس|أبعاد|ابعاد|مربع|ستوري|عرضي|طولي|1:1|4:5|16:9|9:16|3:4|4:3|crop|aspect|ratio)/i.test(
         String(text || "")
       );
     }
 
+    isImageToVideoIntent(text) {
+      const clean = String(text || "").trim();
+      if (!clean) return false;
+      return /(?:فيديو|مقطع|حرك|حرّك|تحريك|انيميشن|أنيميشن|ستوري\s*بورد|اعملها\s+فيديو|حولها\s+لفيديو|صمم\s+فيديو|video|animate|motion)/i.test(
+        clean
+      );
+    }
+
+    isReimagineStyleIntent(text) {
+      const clean = String(text || "").trim();
+      if (!clean) return false;
+      return /(?:انمي|أنمي|كرتون|كاريكاتير|رسم\s*زيتي|ثلاثي\s*الابعاد|ثلاثي\s*الأبعاد|3d|بوستر|إعلان|اعلان|غلاف|لوجو|شعار|سايبربانك|خيال|غير\s+ملابس|بدلة|زي\s+فرعوني|حولها\s+(?:إلى|الى|لـ|ل)|anime|cartoon|oil\s*painting|poster|reimagine|redesign)/i.test(
+        clean
+      );
+    }
+
     isImageEditIntent(text) {
       const clean = String(text || "").trim();
       if (!clean) return false;
+      if (this.isExplicitBrandNewMediaRequest(clean)) return false;
+      if (this.isQuestionOnlyAboutImage(clean)) return false;
 
-      const explicitNewGen =
-        /(?:صورة\s+جديدة|صوره\s+جديده|ارسم\s+لي|ارسملي|تخيل\s+لي|ولد\s+صورة|أنشئ\s+صورة|انشئ\s+صورة)/i.test(clean);
-      if (explicitNewGen) return false;
+      const hasCurrentTurnImage = Boolean(this.activeTurnImageUrl || this.pendingUploadDataUrl);
+      const targetsSessionImage = hasCurrentTurnImage || this.referencesExistingImage(clean);
+
+      if ((this.isImageToVideoIntent(clean) || this.isReimagineStyleIntent(clean)) && targetsSessionImage) {
+        return true;
+      }
 
       return /(?:الصورة|الصوره|عليها|فوقها|فيها|خلفيتها|الخلفية|الخلفيه|خلفية|خلفيه|جودتها|الجودة|الجوده|إضاءتها|اضاءتها|الإضاءة|الاضاءة|ألوانها|الوانها|الألوان|الالوان|قصها|تدويرها|قلبها|تعديل|عدلها|عدلي|فلتر|عزل|شيل|احذف|امسح|نقي|وضح|حسن|حسّن|اقلب|دور|دوّر|ابيض\s*واسود|أبيض\s*وأسود|اكتب\s+(?:عليها|فوقها|على|فوق|اسم|كلمة|عبارة|نص))/i.test(
         clean
       );
     }
 
-    // ================= محلل احتياطي في حال نسي النموذج كتابة وسم التنفيذ =================
+    // ================= محلل احتياطي ذكي في حال نسي النموذج كتابة وسم التنفيذ =================
     inferFallbackEditsFromText(userText) {
       const t = String(userText || "").trim();
       const edits = {};
@@ -191,6 +249,8 @@
         else if (/سوداء|اسود|أسود/i.test(bgDesc)) edits.bgColor = "#090d16";
         else if (/زرقاء|ازرق|أزرق/i.test(bgDesc)) edits.bgColor = "#1e3a8a";
         else if (/خضراء|اخضر|أخضر/i.test(bgDesc)) edits.bgColor = "#065f46";
+        else if (/ذهبي[ةه]/i.test(bgDesc)) edits.bgGradient = "gold";
+        else if (/ملكي[ةه]/i.test(bgDesc)) edits.bgGradient = "royal";
         else edits.bgPrompt = bgDesc;
       }
 
@@ -198,6 +258,8 @@
       else if (/ذهبي|دافئ|golden/i.test(t)) edits.filter = "golden";
       else if (/سينمائي|cinematic/i.test(t)) edits.filter = "cinematic";
       else if (/استوديو|studio/i.test(t)) edits.filter = "studio";
+      else if (/vivid|زاهي|مشبع/i.test(t)) edits.filter = "vivid";
+      else if (/hdr|اتش\s*دي/i.test(t)) edits.filter = "hdr";
 
       const rotMatch = t.match(/(?:دور|دوّر|لف|تدوير)\S*\s*(90|180|270)/);
       if (rotMatch) edits.rotate = Number(rotMatch[1]);
@@ -304,7 +366,17 @@
       ctx.putImageData(imgData, 0, 0);
     }
 
-    // ================= خوارزمية عزل الخلفية الذكية + تنظيف الحواف من الهالة =================
+    // ================= كشف درجات البشرة (YCbCr) لحماية الوجه واليدين أثناء عزل الخلفية =================
+    isLikelySkinPixel(r, g, b) {
+      if (r < 60 || g < 40 || b < 20) return false;
+      if (r <= g || r <= b) return false;
+      if (Math.abs(r - g) < 12) return false;
+      const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+      const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+      return cr >= 133 && cr <= 176 && cb >= 77 && cb <= 127;
+    }
+
+    // ================= خوارزمية عزل الخلفية الذكية بحاجز الحواف + تنظيف الهالة =================
     floodRemoveColors(imgData, seeds, targetColors, tolerance, feather) {
       const w = imgData.width;
       const h = imgData.height;
@@ -314,8 +386,28 @@
       let head = 0;
       let tail = 0;
 
-      const maxDist = tolerance * 1.48;
-      const softDist = maxDist + feather * 1.35;
+      const edgeMap = new Float32Array(w * h);
+      for (let y = 1; y < h - 1; y++) {
+        for (let x = 1; x < w - 1; x++) {
+          const idx = (y * w + x) * 4;
+          const lIdx = idx - 4;
+          const rIdx = idx + 4;
+          const tIdx = idx - w * 4;
+          const bIdx = idx + w * 4;
+          const gx =
+            Math.abs(data[rIdx] - data[lIdx]) +
+            Math.abs(data[rIdx + 1] - data[lIdx + 1]) +
+            Math.abs(data[rIdx + 2] - data[lIdx + 2]);
+          const gy =
+            Math.abs(data[bIdx] - data[tIdx]) +
+            Math.abs(data[bIdx + 1] - data[tIdx + 1]) +
+            Math.abs(data[bIdx + 2] - data[tIdx + 2]);
+          edgeMap[y * w + x] = (gx + gy) / 6;
+        }
+      }
+
+      const maxDist = tolerance * 1.55;
+      const softDist = maxDist + feather * 1.4;
 
       const colorDist = (idx) => {
         const r = data[idx];
@@ -346,11 +438,22 @@
         const idx = pos * 4;
         if (data[idx + 3] === 0) continue;
 
-        const d = colorDist(idx);
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+
+        const x = pos % w;
+        const y = (pos - x) / w;
+        const inCenterZone = x > w * 0.22 && x < w * 0.78 && y > h * 0.1 && y < h * 0.85;
+        if (inCenterZone && this.isLikelySkinPixel(r, g, b)) {
+          continue;
+        }
+
+        const edgePenalty = edgeMap[pos] > 28 ? (edgeMap[pos] - 28) * 0.65 : 0;
+        const d = colorDist(idx) + edgePenalty;
+
         if (d <= maxDist) {
           data[idx + 3] = 0;
-          const x = pos % w;
-          const y = (pos - x) / w;
 
           if (x > 0 && !visited[pos - 1]) { visited[pos - 1] = 1; queue[tail++] = pos - 1; }
           if (x < w - 1 && !visited[pos + 1]) { visited[pos + 1] = 1; queue[tail++] = pos + 1; }
@@ -362,7 +465,20 @@
         }
       }
 
-      // تنظيف الحواف من الهالة البيضاء/الرمادية (Color Decontamination)
+      const innerMaxDist = maxDist * 0.68;
+      for (let y = Math.floor(h * 0.18); y < Math.floor(h * 0.88); y++) {
+        for (let x = Math.floor(w * 0.15); x < Math.floor(w * 0.85); x++) {
+          const pos = y * w + x;
+          if (visited[pos]) continue;
+          const idx = pos * 4;
+          if (data[idx + 3] === 0) continue;
+          if (this.isLikelySkinPixel(data[idx], data[idx + 1], data[idx + 2])) continue;
+          if (edgeMap[pos] < 16 && colorDist(idx) <= innerMaxDist) {
+            data[idx + 3] = 0;
+          }
+        }
+      }
+
       const copy = new Uint8ClampedArray(data);
       for (let y = 2; y < h - 2; y++) {
         for (let x = 2; x < w - 2; x++) {
@@ -414,24 +530,17 @@
       });
     }
 
-    // ================= توليد خلفية نقية عبر Cloednew.js بدون أي أشخاص إضافيين =================
-    async generateBackgroundImage(bgPrompt, targetW = 768, targetH = 768) {
-      const rawPrompt = String(bgPrompt || "").trim();
+    // ================= استدعاء Cloednew_2.js لتوليد صورة أو خلفية من وصف نصي =================
+    async callWorkerImageGeneration(promptText, targetW = 768, targetH = 768, fallbackPrompt = "") {
+      const rawPrompt = String(promptText || "").trim();
       if (!rawPrompt) return null;
 
-      const sceneryPrompt = /no\s+people/i.test(rawPrompt)
-        ? rawPrompt
-        : `${rawPrompt}, empty background scenery only, no people, no humans, no faces, photorealistic`;
-
       const workerUrl = this.getWorkerUrl();
-      const attemptPrompts = [
-        sceneryPrompt,
-        "glowing full moon in a starry night sky, empty background scenery only, no people, realistic"
-      ];
+      const attemptPrompts = fallbackPrompt ? [rawPrompt, fallbackPrompt] : [rawPrompt];
 
       for (const promptToSend of attemptPrompts) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 32000);
+        const timer = setTimeout(() => controller.abort(), 36000);
 
         try {
           const res = await fetch(workerUrl, {
@@ -462,13 +571,33 @@
           if (!dataUrl) continue;
 
           const loadedImg = await this.loadSafeImage(dataUrl);
-          if (loadedImg) return loadedImg;
+          if (loadedImg) {
+            return { img: loadedImg, dataUrl };
+          }
         } catch (_) {
           clearTimeout(timer);
         }
       }
 
       return null;
+    }
+
+    // ================= توليد خلفية نقية عبر Cloednew_2.js بدون أي أشخاص إضافيين =================
+    async generateBackgroundImage(bgPrompt, targetW = 768, targetH = 768) {
+      const rawPrompt = String(bgPrompt || "").trim();
+      if (!rawPrompt) return null;
+
+      const sceneryPrompt = /no\s+people/i.test(rawPrompt)
+        ? rawPrompt
+        : `${rawPrompt}, empty background scenery only, no people, no humans, no faces, photorealistic, high quality`;
+
+      const res = await this.callWorkerImageGeneration(
+        sceneryPrompt,
+        targetW,
+        targetH,
+        "cinematic studio luxury background with soft bokeh lighting, empty scenery only, no people"
+      );
+      return res?.img || null;
     }
 
     drawRoundedRect(ctx, x, y, w, h, r) {
@@ -502,7 +631,60 @@
       return lines.slice(0, 3);
     }
 
-    // ================= تنفيذ جميع أوامر التعديل الواردة من النموذج بدقة =================
+    renderCaptionOnCanvas(oCtx, width, height, caption, textPos = "bottom", textColor = "#ffffff", textBg = true) {
+      const cleanCaption = String(caption || "").trim();
+      if (!cleanCaption) return;
+
+      const isAr = /[\u0600-\u06FF]/.test(cleanCaption);
+      const fontSize = Math.max(26, Math.round(width * 0.052));
+      oCtx.save();
+      oCtx.direction = isAr ? "rtl" : "ltr";
+      oCtx.textAlign = "center";
+      oCtx.textBaseline = "middle";
+      oCtx.font = isAr
+        ? `800 ${fontSize}px "Cairo", "Tajawal", "Noto Sans Arabic", Tahoma, sans-serif`
+        : `800 ${fontSize}px "Poppins", "Segoe UI", Arial, sans-serif`;
+
+      const lines = this.wrapOverlayLines(oCtx, cleanCaption, width * 0.84);
+      const lineHeight = Math.round(fontSize * 1.38);
+      const totalTextH = lines.length * lineHeight;
+      const tx = width * 0.5;
+      const baseCenterY =
+        textPos === "top"
+          ? totalTextH * 0.5 + fontSize * 0.9
+          : textPos === "center"
+            ? height * 0.5
+            : height - totalTextH * 0.5 - fontSize * 0.9;
+
+      if (textBg !== false) {
+        let maxLineW = 0;
+        for (const ln of lines) {
+          maxLineW = Math.max(maxLineW, oCtx.measureText(ln).width);
+        }
+        const boxW = Math.min(width * 0.92, maxLineW + fontSize * 0.95);
+        const boxH = totalTextH + fontSize * 0.55;
+        oCtx.fillStyle = "rgba(6, 10, 19, 0.74)";
+        oCtx.beginPath();
+        this.drawRoundedRect(oCtx, tx - boxW / 2, baseCenterY - boxH / 2, boxW, boxH, 14);
+        oCtx.fill();
+      }
+
+      oCtx.lineJoin = "round";
+      oCtx.lineWidth = Math.max(3, Math.round(fontSize * 0.1));
+      oCtx.strokeStyle = "rgba(0, 0, 0, 0.92)";
+      oCtx.fillStyle = textColor || "#ffffff";
+
+      const firstLineY = baseCenterY - ((lines.length - 1) * lineHeight) / 2;
+      lines.forEach((ln, idx) => {
+        const ly = firstLineY + idx * lineHeight;
+        oCtx.strokeText(ln, tx, ly, width * 0.88);
+        oCtx.fillText(ln, tx, ly, width * 0.88);
+      });
+
+      oCtx.restore();
+    }
+
+    // ================= 1) تنفيذ تعديلات الصورة المباشرة مع الحفاظ على الملامح =================
     async applyAiEdits(sourceDataUrl, edits = {}) {
       if (!sourceDataUrl) return "";
 
@@ -537,7 +719,6 @@
       const wCtx = work.getContext("2d", { willReadFrequently: true });
       wCtx.drawImage(img, 0, 0, w, h);
 
-      // 1) القص فقط إذا طُلِب صراحةً في رسالة المستخدم لمنع بتر الجسم أو الرأس
       if (
         edits.aspect &&
         /^\d+:\d+$/.test(String(edits.aspect).trim()) &&
@@ -560,7 +741,6 @@
         }
       }
 
-      // 2) التدوير (90 / 180 / 270)
       const rot = Number(edits.rotate) || 0;
       if (rot === 90 || rot === 180 || rot === 270) {
         const temp = document.createElement("canvas");
@@ -584,7 +764,6 @@
         wCtx.drawImage(temp, 0, 0);
       }
 
-      // 3) القلب الأفقي والعمودي
       if (edits.flipH || edits.flipV) {
         const temp = document.createElement("canvas");
         temp.width = work.width;
@@ -597,7 +776,6 @@
         wCtx.drawImage(temp, 0, 0);
       }
 
-      // 4) عزل الخلفية بعينات آمنة من الأعلى والجانبين العلويين بعيداً عن الشعر والملابس
       const hasBgReplacement = Boolean(
         edits.removeBg || edits.bgColor || edits.bgGradient || edits.bgBlur || edits.bgPrompt
       );
@@ -610,12 +788,15 @@
         const safeBorderPoints = [
           [2, 2],
           [ww - 3, 2],
-          [Math.floor(ww * 0.25), 2],
-          [Math.floor(ww * 0.75), 2],
-          [2, Math.floor(hh * 0.18)],
-          [ww - 3, Math.floor(hh * 0.18)],
-          [2, Math.floor(hh * 0.35)],
-          [ww - 3, Math.floor(hh * 0.35)]
+          [Math.floor(ww * 0.2), 2],
+          [Math.floor(ww * 0.5), 2],
+          [Math.floor(ww * 0.8), 2],
+          [2, Math.floor(hh * 0.16)],
+          [ww - 3, Math.floor(hh * 0.16)],
+          [2, Math.floor(hh * 0.32)],
+          [ww - 3, Math.floor(hh * 0.32)],
+          [2, Math.floor(hh * 0.48)],
+          [ww - 3, Math.floor(hh * 0.48)]
         ];
 
         const seeds = [];
@@ -626,25 +807,23 @@
           if (data[idx + 3] > 20) {
             const col = [data[idx], data[idx + 1], data[idx + 2]];
             seeds.push([bx, by]);
-            if (!targets.some((u) => Math.hypot(u[0] - col[0], u[1] - col[1], u[2] - col[2]) < 22)) {
+            if (!targets.some((u) => Math.hypot(u[0] - col[0], u[1] - col[1], u[2] - col[2]) < 24)) {
               targets.push(col);
             }
           }
         }
 
-        const primaryTargets = targets.slice(0, 2);
+        const primaryTargets = targets.slice(0, 3);
         if (primaryTargets.length > 0) {
-          this.floodRemoveColors(imgData, seeds, primaryTargets, Number(edits.tolerance) || 26, 12);
+          this.floodRemoveColors(imgData, seeds, primaryTargets, Number(edits.tolerance) || 28, 13);
           wCtx.putImageData(imgData, 0, 0);
         }
       }
 
-      // 5) تحسين الجودة والحدة والإضاءة
       if (edits.enhance) {
         this.enhanceImagePixels(work, 0.85);
       }
 
-      // 6) تجميع الصورة النهائية ومواءمة إضاءة الشخص مع الخلفية المولّدة
       const out = document.createElement("canvas");
       out.width = work.width;
       out.height = work.height;
@@ -652,7 +831,10 @@
 
       let generatedBgImg = null;
       if (edits.bgPrompt) {
-        generatedBgImg = await this.generateBackgroundImage(edits.bgPrompt, out.width, out.height);
+        const aspectScale = 768 / Math.max(out.width, out.height);
+        const bgReqW = Math.round(out.width * aspectScale);
+        const bgReqH = Math.round(out.height * aspectScale);
+        generatedBgImg = await this.generateBackgroundImage(edits.bgPrompt, bgReqW, bgReqH);
       }
 
       if (generatedBgImg) {
@@ -687,7 +869,6 @@
         oCtx.fillRect(0, 0, out.width, out.height);
       }
 
-      // مواءمة ذكية لإضاءة الشخص حسب طبيعة الخلفية (ليلية / دافئة / عادية)
       const bgTextLower = String(edits.bgPrompt || "").toLowerCase();
       const isNightBg = /(?:moon|night|star|galaxy|space|dark|neon|evening|قمر|ليل|نجوم|فضاء)/.test(bgTextLower);
       const isSunsetBg = /(?:sunset|sunrise|golden|desert|warm|غروب|شروق|صحراء)/.test(bgTextLower);
@@ -712,64 +893,161 @@
       oCtx.drawImage(work, 0, 0);
       oCtx.restore();
 
-      const caption = String(edits.overlayText || "").trim();
-      if (caption) {
-        const isAr = /[\u0600-\u06FF]/.test(caption);
-        const fontSize = Math.max(26, Math.round(out.width * 0.05));
-        oCtx.save();
-        oCtx.direction = isAr ? "rtl" : "ltr";
-        oCtx.textAlign = "center";
-        oCtx.textBaseline = "middle";
-        oCtx.font = isAr
-          ? `800 ${fontSize}px "Cairo", "Tajawal", "Noto Sans Arabic", Tahoma, sans-serif`
-          : `800 ${fontSize}px "Poppins", "Segoe UI", Arial, sans-serif`;
-
-        const lines = this.wrapOverlayLines(oCtx, caption, out.width * 0.84);
-        const lineHeight = Math.round(fontSize * 1.38);
-        const totalTextH = lines.length * lineHeight;
-        const tx = out.width * 0.5;
-        const baseCenterY =
-          edits.textPos === "top"
-            ? totalTextH * 0.5 + fontSize * 0.9
-            : edits.textPos === "center"
-              ? out.height * 0.5
-              : out.height - totalTextH * 0.5 - fontSize * 0.9;
-
-        if (edits.textBg !== false) {
-          let maxLineW = 0;
-          for (const ln of lines) {
-            maxLineW = Math.max(maxLineW, oCtx.measureText(ln).width);
-          }
-          const boxW = Math.min(out.width * 0.92, maxLineW + fontSize * 0.95);
-          const boxH = totalTextH + fontSize * 0.55;
-          oCtx.fillStyle = "rgba(6, 10, 19, 0.74)";
-          oCtx.beginPath();
-          this.drawRoundedRect(oCtx, tx - boxW / 2, baseCenterY - boxH / 2, boxW, boxH, 14);
-          oCtx.fill();
-        }
-
-        oCtx.lineJoin = "round";
-        oCtx.lineWidth = Math.max(3, Math.round(fontSize * 0.1));
-        oCtx.strokeStyle = "rgba(0, 0, 0, 0.92)";
-        oCtx.fillStyle = edits.textColor || "#ffffff";
-
-        const firstLineY = baseCenterY - ((lines.length - 1) * lineHeight) / 2;
-        lines.forEach((ln, idx) => {
-          const ly = firstLineY + idx * lineHeight;
-          oCtx.strokeText(ln, tx, ly, out.width * 0.88);
-          oCtx.fillText(ln, tx, ly, out.width * 0.88);
-        });
-
-        oCtx.restore();
+      if (edits.overlayText) {
+        this.renderCaptionOnCanvas(
+          oCtx,
+          out.width,
+          out.height,
+          edits.overlayText,
+          edits.textPos || "bottom",
+          edits.textColor || "#ffffff",
+          edits.textBg !== false
+        );
       }
 
       const isTransparentPng = Boolean(
         edits.removeBg && !edits.bgColor && !edits.bgGradient && !edits.bgBlur && !generatedBgImg && !edits.bgPrompt
       );
-      return isTransparentPng ? out.toDataURL("image/png") : out.toDataURL("image/jpeg", 0.95);
+      return isTransparentPng ? out.toDataURL("image/png") : out.toDataURL("image/jpeg", 0.93);
     }
 
-    // ================= تنفيذ الأداة لصالح ai-engine.js =================
+    // ================= 2) إعادة تصميم الصورة بالذكاء الاصطناعي عبر تمرير الوصف النصي إلى Cloednew_2.js =================
+    async executeReimagineTool(params = {}, aiInstance = null) {
+      const ai = aiInstance || window.KaramAI;
+      const promptDesc = String(params.prompt || params.stylePrompt || "").trim();
+
+      if (!promptDesc) {
+        return {
+          status: "error",
+          message: "يرجى توضيح الشكل أو الأسلوب المطلوب تصميم الصورة به."
+        };
+      }
+
+      const cleanGenPrompt = `${promptDesc}, high detail, professional studio quality, no text, no watermark`;
+      const workerRes = await this.callWorkerImageGeneration(cleanGenPrompt, 768, 768);
+
+      if (!workerRes?.dataUrl) {
+        return {
+          status: "error",
+          message: "تعذر توليد التصميم الجديد حالياً، يرجى المحاولة مرة أخرى."
+        };
+      }
+
+      let finalUrl = workerRes.dataUrl;
+      const overlayText = String(params.overlayText || "").trim();
+
+      if (overlayText) {
+        if (typeof ai?.overlayTextOnImage === "function") {
+          finalUrl = await ai.overlayTextOnImage(finalUrl, overlayText);
+        } else {
+          finalUrl = await this.applyAiEdits(finalUrl, {
+            overlayText,
+            textPos: params.textPos || "bottom",
+            textColor: params.textColor || "#ffffff"
+          });
+        }
+      }
+
+      this.activeTurnImageUrl = finalUrl;
+      const sid = ai?.activeSessionId;
+      if (sid) {
+        this.sessionImageCache.set(sid, finalUrl);
+      }
+
+      return {
+        mediaWorkerResult: true,
+        mediaType: "image",
+        prompt: overlayText || "تصميم بالذكاء الاصطناعي",
+        data: { dataUrl: finalUrl }
+      };
+    }
+
+    // ================= 3) تحويل الصورة المرفقة إلى فيديو متحرك عبر تمرير الوصف النصي إلى Cloednew_2.js =================
+    async executeImageToVideoTool(params = {}, aiInstance = null) {
+      const ai = aiInstance || window.KaramAI;
+      const sourceUrl = this.resolveTargetImageDataUrl(ai);
+      const scenePrompt = String(params.prompt || "").trim();
+      const title = String(params.title || "فيديو بالذكاء الاصطناعي").trim();
+
+      if (!scenePrompt && !sourceUrl) {
+        return {
+          status: "error",
+          message: "يرجى إرفاق صورة أو كتابة وصف الفيديو المطلوب."
+        };
+      }
+
+      const workerUrl = this.getWorkerUrl();
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 70000);
+
+      let workerData = null;
+      try {
+        const res = await fetch(workerUrl, {
+          method: "POST",
+          signal: controller.signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "video",
+            prompt: scenePrompt || "Cinematic dynamic camera movement, high quality, photorealistic",
+            title
+          })
+        });
+        clearTimeout(timeoutId);
+        if (res.ok) {
+          workerData = await res.json();
+        }
+      } catch (_) {
+        clearTimeout(timeoutId);
+      }
+
+      const generatedScenes = Array.isArray(workerData?.scenes)
+        ? workerData.scenes.filter((s) => Boolean(s?.imageDataUrl))
+        : [];
+
+      const finalScenes = [];
+
+      if (sourceUrl && params.includeOriginal !== false) {
+        const enhancedOpeningUrl = await this.applyAiEdits(sourceUrl, { enhance: true });
+        if (enhancedOpeningUrl) {
+          finalScenes.push({
+            sceneNumber: 1,
+            narration: title,
+            cameraMotion: "zoom-in",
+            durationSec: 3.5,
+            imageDataUrl: enhancedOpeningUrl
+          });
+        }
+      }
+
+      generatedScenes.forEach((sc, idx) => {
+        finalScenes.push({
+          sceneNumber: finalScenes.length + 1,
+          narration: sc.narration || (idx === 0 ? "تفاصيل مميزة وجودة عالية" : "رؤية إبداعية متكاملة"),
+          cameraMotion: sc.cameraMotion || (idx % 2 === 0 ? "pan-right" : "zoom-out"),
+          durationSec: sc.durationSec || 3.5,
+          imageDataUrl: sc.imageDataUrl
+        });
+      });
+
+      if (finalScenes.length === 0) {
+        return {
+          status: "error",
+          message: workerData?.error?.message || "تعذر إنشاء مشاهد الفيديو حالياً، يرجى المحاولة مرة أخرى."
+        };
+      }
+
+      return {
+        mediaWorkerResult: true,
+        mediaType: "video",
+        prompt: title,
+        data: {
+          title,
+          scenes: finalScenes
+        }
+      };
+    }
+
+    // ================= تنفيذ أداة التعديل المباشر لصالح ai-engine.js =================
     async executeEditTool(params = {}, aiInstance = null) {
       const ai = aiInstance || window.KaramAI;
       const sourceUrl = this.resolveTargetImageDataUrl(ai);
@@ -803,7 +1081,125 @@
       };
     }
 
-    // ================= تمرير أوامر التنفيذ للنموذج اللغوي واستلامها منه =================
+    // ================= استخراج وتنفيذ وسوم الأدوات الصادرة من النموذج اللغوي =================
+    extractDirectiveFromReply(rawReply, ai) {
+      const marker = "[[WORKSPACE_ACTION:";
+      let startIdx = rawReply.indexOf(marker);
+      let searchFrom = startIdx !== -1 ? startIdx + marker.length : 0;
+
+      if (startIdx === -1) {
+        const fencedMatch = rawReply.match(/```(?:json)?\s*\{[\s\S]*?"tool"\s*:\s*"[^"]+"[\s\S]*?(?:```|$)/i);
+        if (fencedMatch) {
+          startIdx = fencedMatch.index;
+          searchFrom = startIdx;
+        } else {
+          const rawJsonMatch = rawReply.match(/\{[\s\S]*?"tool"\s*:\s*"[^"]+"/);
+          if (rawJsonMatch) {
+            startIdx = rawJsonMatch.index;
+            searchFrom = startIdx;
+          }
+        }
+      }
+
+      const jsonStart = startIdx !== -1 ? rawReply.indexOf("{", searchFrom) : -1;
+      let jsonEnd = -1;
+      let depth = 0;
+      let inString = false;
+      let escapeNext = false;
+
+      if (jsonStart !== -1) {
+        for (let i = jsonStart; i < rawReply.length; i++) {
+          const ch = rawReply[i];
+          if (escapeNext) {
+            escapeNext = false;
+            continue;
+          }
+          if (ch === "\\") {
+            escapeNext = true;
+            continue;
+          }
+          if (ch === '"') {
+            inString = !inString;
+            continue;
+          }
+          if (!inString) {
+            if (ch === "{") depth++;
+            else if (ch === "}") {
+              depth--;
+              if (depth === 0) {
+                jsonEnd = i;
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      let endIdx = rawReply.length;
+      if (jsonEnd !== -1) {
+        const afterJson = rawReply.slice(jsonEnd + 1);
+        const closeBrackets = afterJson.match(/^\s*\]\]/);
+        const closeFence = afterJson.match(/^\s*```/);
+        if (closeBrackets) endIdx = jsonEnd + 1 + closeBrackets[0].length;
+        else if (closeFence) endIdx = jsonEnd + 1 + closeFence[0].length;
+        else endIdx = jsonEnd + 1;
+      }
+
+      let cleanText =
+        startIdx !== -1
+          ? (rawReply.slice(0, startIdx) + rawReply.slice(endIdx))
+              .replace(/```(?:json)?\s*```/gi, "")
+              .replace(/!\[[^\]]*\]\([^)]+\)/g, "")
+              .replace(/\[video\]\([^)]+\)/gi, "")
+              .trim()
+          : rawReply.trim();
+
+      if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(cleanText)) {
+        cleanText = "";
+      }
+
+      let toolName = "";
+      let params = {};
+
+      if (jsonStart !== -1 && jsonEnd !== -1) {
+        try {
+          const rawJson = rawReply.slice(jsonStart, jsonEnd + 1);
+          const sanitized = typeof ai.sanitizeJsonString === "function" ? ai.sanitizeJsonString(rawJson) : rawJson;
+          const parsed = JSON.parse(sanitized);
+          toolName = String(parsed?.tool || "").trim();
+          params = parsed?.params || {};
+        } catch (_) {}
+      } else if (jsonStart !== -1) {
+        const snippet = rawReply.slice(jsonStart);
+        const tMatch = snippet.match(/"tool"\s*:\s*"([^"]+)"/);
+        if (tMatch) toolName = tMatch[1];
+
+        const strKeys = [
+          "prompt",
+          "title",
+          "bgColor",
+          "bgGradient",
+          "bgPrompt",
+          "filter",
+          "aspect",
+          "overlayText",
+          "textColor",
+          "textPos"
+        ];
+        for (const k of strKeys) {
+          const m = snippet.match(new RegExp(`"${k}"\\s*:\\s*"([^"]+)"`));
+          if (m) params[k] = m[1];
+        }
+        if (/"enhance"\s*:\s*true/i.test(snippet)) params.enhance = true;
+        if (/"removeBg"\s*:\s*true/i.test(snippet)) params.removeBg = true;
+        const rotM = snippet.match(/"rotate"\s*:\s*(\d+)/);
+        if (rotM) params.rotate = Number(rotM[1]);
+      }
+
+      return { cleanText, toolName, params };
+    }
+
+    // ================= الربط التلقائي مع ai-engine.js دون تعديل أي ملف خارجي =================
     attachToAssistant() {
       const self = this;
 
@@ -811,39 +1207,44 @@
         if (!ai || ai._kisPatched) return;
         ai._kisPatched = true;
 
-        // 1) تمرير تعليمات الأوامر التنفيذية كاملة للنموذج اللغوي عند وجود صورة نشطة
+        // 1) تمرير تعليمات الأوامر التنفيذية للنموذج اللغوي عند وجود صورة نشطة
         const origGetSystemPrompt = ai.getWorkspaceSystemPrompt.bind(ai);
         ai.getWorkspaceSystemPrompt = function () {
           const base = origGetSystemPrompt();
           if (!self.hasActiveSessionImage(ai)) {
             return base;
           }
-          const imageEditRule =
-            '6) [أمر تنفيذي للصور المرفقة]: توجد صورة نشطة في هذه المحادثة. عندما يطلب المستخدم أي تعديل عليها (تغيير أو إزالة الخلفية، عزل ضبابي، تحسين الجودة والإضاءة، فلتر، تدوير، قلب، أو كتابة نص عربي/إنجليزي)، يُمنع تماماً استخدام generateAiImage أو الاعتذار، ويجب تنفيذ التعديل فوراً بإخراج الوسم التالي بدقة:\n' +
+
+          const imageStudioRules =
+            '6) [استوديو الصور والفيديو الذكي - صورة نشطة]: توجد صورة مرفقة/نشطة في هذه المحادثة يمكنك رؤيتها وتحليلها. إذا كان المستخدم يسأل فقط عن محتوى الصورة أو يطلب شرحها أو قراءة نصها، فأجب نصياً بوضوح دون إخراج أي وسم WORKSPACE_ACTION. أما إذا طلب تعديلها أو تغيير تصميمها أو تحويلها لفيديو، فاختر الأداة المناسبة فوراً بوضع الوسم في نهاية ردك:\n' +
+            'أ) لتعديل الصورة الأصلية مع الحفاظ على نفس الشخص أو المنتج (تغيير أو إزالة الخلفية، عزل ضبابي، تحسين الجودة والإضاءة، فلتر، تدوير، قلب، أو كتابة نص عربي/إنجليزي):\n' +
             '[[WORKSPACE_ACTION:{"tool":"editAttachedImage","params":{"bgPrompt":"","bgColor":"","bgGradient":"","bgBlur":0,"removeBg":false,"enhance":false,"filter":"none","rotate":0,"flipH":false,"flipV":false,"overlayText":"","textColor":"#ffffff","textPos":"bottom"}}]]\n' +
-            'قواعد ملء المفاتيح: ' +
-            '(أ) اكتب bgPrompt بالإنجليزية لوصف مشهد خلفية فارغ فقط بدون أي أشخاص أو وجوه نهائياً مثل "glowing full moon in starry night sky, empty background scenery only, no people" ليقوم مولّد الخلفيات برسمه خلف الشخص الأصلي. ' +
-            '(ب) القيم المتاحة لـ filter هي: "none" | "studio" | "vivid" | "golden" | "cinematic" | "noir". ' +
-            '(ج) القيم المتاحة لـ bgGradient هي: "royal" | "sunset" | "clean" | "emerald" | "purple". ' +
-            '(د) القيم المتاحة لـ textPos هي: "top" | "center" | "bottom". ' +
-            '(هـ) لا تضف مفتاح aspect إلا إذا طلب المستخدم قص الصورة أو تغيير مقاسها صراحةً.';
-          return `${base}\n${imageEditRule}`;
+            '   - اكتب bgPrompt بالإنجليزية لوصف مشهد خلفية فارغ فقط بدون أي أشخاص نهائياً مثل "glowing full moon in starry night sky, empty background scenery only, no people".\n' +
+            '   - قيم filter المتاحة: "none" | "studio" | "vivid" | "golden" | "cinematic" | "noir" | "warm" | "cool" | "hdr".\n' +
+            '   - قيم bgGradient المتاحة: "royal" | "sunset" | "clean" | "emerald" | "purple" | "gold".\n' +
+            '   - قيم textPos المتاحة: "top" | "center" | "bottom". لا تضف aspect إلا إذا طلب المستخدم قص الصورة صراحةً.\n' +
+            'ب) لإعادة تصميم الصورة بالكامل بأسلوب فني جديد (أنمي، كرتون 3D، رسم زيتي، بوستر إعلاني كامل، أو تغيير الملابس/المشهد بالكامل) بتمرير وصف الصورة والتعديل نصياً لمولّد الصور:\n' +
+            '[[WORKSPACE_ACTION:{"tool":"reimagineAttachedImage","params":{"prompt":"Detailed English description of the person/product in the attached image transformed into the requested style/scene","overlayText":"","textPos":"bottom"}}]]\n' +
+            'ج) لتحويل الصورة المرفقة إلى فيديو متحرك بالذكاء الاصطناعي (بدمج الصورة الأصلية مع مشاهد مولدة بالوصف النصي):\n' +
+            '[[WORKSPACE_ACTION:{"tool":"imageToVideo","params":{"title":"عنوان عربي قصير","prompt":"Detailed English visual description of the attached image and desired cinematic video motion","includeOriginal":true}}]]';
+
+          return `${base}\n${imageStudioRules}`;
         };
 
-        // 2) منع اعتراض طلبات التعديل كأنها توليد صورة جديدة
+        // 2) توجيه طلبات التعديل أو تحويل الصورة لفيديو إلى النموذج اللغوي لتحليل الصورة أولاً
         const origDetectAiMedia = ai.detectAiMediaGenerationRequest.bind(ai);
         ai.detectAiMediaGenerationRequest = function (text) {
-          if (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) {
+          if (self.hasActiveSessionImage(ai) && self.isImageEditIntent(text)) {
             return null;
           }
           return origDetectAiMedia(text);
         };
 
-        // 3) منع اعتراض طلبات التعديل كأنها بحث يوتيوب
+        // 3) منع اعتراض طلبات تعديل الصور كأنها بحث يوتيوب
         if (typeof ai.detectDirectMediaRequest === "function") {
           const origDetectDirectMedia = ai.detectDirectMediaRequest.bind(ai);
           ai.detectDirectMediaRequest = function (text) {
-            if (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) {
+            if (self.hasActiveSessionImage(ai) && self.isImageEditIntent(text) && !/يوتيوب|youtube/i.test(String(text || ""))) {
               return null;
             }
             return origDetectDirectMedia(text);
@@ -853,7 +1254,7 @@
         // 4) منع البحث الحي عند طلب تعديل صورة موجودة
         const origIsRealTimeQuery = ai.isRealTimeQuery.bind(ai);
         ai.isRealTimeQuery = function (text, session) {
-          if (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) {
+          if (self.hasActiveSessionImage(ai) && self.isImageEditIntent(text)) {
             return false;
           }
           return origIsRealTimeQuery(text, session);
@@ -921,131 +1322,65 @@
           return res;
         };
 
-        // 7) التقاط وتنفيذ أمر editAttachedImage الصادر من النموذج اللغوي
+        // 7) التقاط وتنفيذ أوامر استوديو الصور والفيديو الصادرة من النموذج اللغوي
         const origProcessDirectives = ai.processWorkspaceDirectives.bind(ai);
         ai.processWorkspaceDirectives = async function (rawReply) {
-          const hasEditTool =
-            typeof rawReply === "string" &&
-            /"tool"\s*:\s*"(?:editAttachedImage|edit_attached_image|editImage|edit_image)"/i.test(rawReply);
+          if (typeof rawReply !== "string") {
+            return await origProcessDirectives(rawReply);
+          }
 
-          const modelMistakenlyCalledGen =
-            typeof rawReply === "string" &&
-            /"tool"\s*:\s*"(?:generateAiImage|generate_ai_image|generateImage)"/i.test(rawReply) &&
-            self.hasActiveSessionImage(ai) &&
-            self.isImageEditIntent(self.lastUserPrompt);
+          const hasStudioTool =
+            /"tool"\s*:\s*"(?:editAttachedImage|edit_attached_image|editImage|edit_image|reimagineAttachedImage|reimagine_attached_image|imageToVideo|image_to_video)"/i.test(
+              rawReply
+            );
+
+          const hasActiveImg = self.hasActiveSessionImage(ai);
+          const isEditTurn = hasActiveImg && self.isImageEditIntent(self.lastUserPrompt);
+
+          const modelCalledStandardGenOnActiveImg =
+            isEditTurn &&
+            /"tool"\s*:\s*"(?:generateAiImage|generate_ai_image|generateImage|generateAiVideo|generate_ai_video)"/i.test(
+              rawReply
+            );
 
           const modelForgotDirectiveOnEdit =
-            typeof rawReply === "string" &&
-            !rawReply.includes("WORKSPACE_ACTION") &&
-            self.hasActiveSessionImage(ai) &&
-            self.isImageEditIntent(self.lastUserPrompt);
+            isEditTurn && !rawReply.includes("WORKSPACE_ACTION") && !/"tool"\s*:/.test(rawReply);
 
-          if (hasEditTool || modelMistakenlyCalledGen || modelForgotDirectiveOnEdit) {
-            const marker = "[[WORKSPACE_ACTION:";
-            let startIdx = rawReply.indexOf(marker);
-            let searchFrom = startIdx !== -1 ? startIdx + marker.length : 0;
+          if (hasStudioTool || modelCalledStandardGenOnActiveImg || modelForgotDirectiveOnEdit) {
+            const { cleanText, toolName, params } = self.extractDirectiveFromReply(rawReply, ai);
+            const normalizedTool = toolName.toLowerCase();
+            let res = null;
 
-            if (startIdx === -1) {
-              const fencedMatch = rawReply.match(/```(?:json)?\s*\{[\s\S]*?"tool"\s*:\s*"[^"]+"[\s\S]*?(?:```|$)/i);
-              if (fencedMatch) {
-                startIdx = fencedMatch.index;
-                searchFrom = startIdx;
-              } else {
-                const rawJsonMatch = rawReply.match(/\{[\s\S]*?"tool"\s*:\s*"[^"]+"/);
-                if (rawJsonMatch) {
-                  startIdx = rawJsonMatch.index;
-                  searchFrom = startIdx;
-                }
+            if (
+              normalizedTool === "imagetovideo" ||
+              normalizedTool === "image_to_video" ||
+              (isEditTurn && self.isImageToVideoIntent(self.lastUserPrompt))
+            ) {
+              res = await self.executeImageToVideoTool(
+                {
+                  title: params.title || "فيديو بالذكاء الاصطناعي",
+                  prompt: params.prompt || self.lastUserPrompt,
+                  includeOriginal: params.includeOriginal !== false
+                },
+                ai
+              );
+            } else if (
+              normalizedTool === "reimagineattachedimage" ||
+              normalizedTool === "reimagine_attached_image" ||
+              (isEditTurn && self.isReimagineStyleIntent(self.lastUserPrompt) && params.prompt)
+            ) {
+              res = await self.executeReimagineTool(params, ai);
+            } else {
+              const editParams = { ...params };
+              if (modelCalledStandardGenOnActiveImg && editParams.prompt && !editParams.bgPrompt) {
+                editParams.bgPrompt = editParams.prompt;
               }
-            }
-
-            const jsonStart = startIdx !== -1 ? rawReply.indexOf("{", searchFrom) : -1;
-            let jsonEnd = -1;
-            let depth = 0;
-            let inString = false;
-            let escapeNext = false;
-
-            if (jsonStart !== -1) {
-              for (let i = jsonStart; i < rawReply.length; i++) {
-                const ch = rawReply[i];
-                if (escapeNext) {
-                  escapeNext = false;
-                  continue;
-                }
-                if (ch === "\\") {
-                  escapeNext = true;
-                  continue;
-                }
-                if (ch === '"') {
-                  inString = !inString;
-                  continue;
-                }
-                if (!inString) {
-                  if (ch === "{") depth++;
-                  else if (ch === "}") {
-                    depth--;
-                    if (depth === 0) {
-                      jsonEnd = i;
-                      break;
-                    }
-                  }
-                }
+              if (Object.keys(editParams).length === 0) {
+                Object.assign(editParams, self.inferFallbackEditsFromText(self.lastUserPrompt));
               }
+              res = await self.executeEditTool(editParams, ai);
             }
 
-            let endIdx = rawReply.length;
-            if (jsonEnd !== -1) {
-              const afterJson = rawReply.slice(jsonEnd + 1);
-              const closeBrackets = afterJson.match(/^\s*\]\]/);
-              const closeFence = afterJson.match(/^\s*```/);
-              if (closeBrackets) endIdx = jsonEnd + 1 + closeBrackets[0].length;
-              else if (closeFence) endIdx = jsonEnd + 1 + closeFence[0].length;
-              else endIdx = jsonEnd + 1;
-            }
-
-            let cleanText =
-              startIdx !== -1
-                ? (rawReply.slice(0, startIdx) + rawReply.slice(endIdx))
-                    .replace(/```(?:json)?\s*```/gi, "")
-                    .replace(/!\[[^\]]*\]\([^)]+\)/g, "")
-                    .trim()
-                : rawReply.trim();
-
-            if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(cleanText)) {
-              cleanText = "";
-            }
-
-            let params = {};
-            if (jsonStart !== -1 && jsonEnd !== -1) {
-              try {
-                const rawJson = rawReply.slice(jsonStart, jsonEnd + 1);
-                const sanitized =
-                  typeof ai.sanitizeJsonString === "function" ? ai.sanitizeJsonString(rawJson) : rawJson;
-                const parsed = JSON.parse(sanitized);
-                params = parsed?.params || {};
-              } catch (_) {}
-            } else if (jsonStart !== -1) {
-              const snippet = rawReply.slice(jsonStart);
-              const strKeys = ["bgColor", "bgGradient", "bgPrompt", "filter", "aspect", "overlayText", "textColor", "textPos"];
-              for (const k of strKeys) {
-                const m = snippet.match(new RegExp(`"${k}"\\s*:\\s*"([^"]+)"`));
-                if (m) params[k] = m[1];
-              }
-              if (/"enhance"\s*:\s*true/i.test(snippet)) params.enhance = true;
-              if (/"removeBg"\s*:\s*true/i.test(snippet)) params.removeBg = true;
-              const rotM = snippet.match(/"rotate"\s*:\s*(\d+)/);
-              if (rotM) params.rotate = Number(rotM[1]);
-            }
-
-            if (modelMistakenlyCalledGen && params.prompt && !params.bgPrompt) {
-              params.bgPrompt = params.prompt;
-            }
-
-            if (Object.keys(params).length === 0) {
-              params = self.inferFallbackEditsFromText(self.lastUserPrompt);
-            }
-
-            const res = await self.executeEditTool(params, ai);
             const formatted = ai.formatWorkspaceResult(res);
             return (cleanText ? `${cleanText}\n\n${formatted}` : formatted).trim();
           }
@@ -1053,7 +1388,7 @@
           return await origProcessDirectives(rawReply);
         };
 
-        // 8) تنظيف الذاكرة عند بدء محادثة جديدة أو التبديل أو الحذف
+        // 8) مزامنة الذاكرة عند بدء محادثة جديدة أو فتح محادثة سابقة أو حذفها
         const origStartNewChat = ai.startNewChat.bind(ai);
         ai.startNewChat = function () {
           self.pendingUploadDataUrl = "";
@@ -1066,7 +1401,9 @@
         ai.openChatSession = function (sessionId) {
           self.pendingUploadDataUrl = "";
           self.activeTurnImageUrl = "";
-          return origOpenChatSession(sessionId);
+          const out = origOpenChatSession(sessionId);
+          self.resolveTargetImageDataUrl(ai);
+          return out;
         };
 
         const origDeleteChatSession = ai.deleteChatSession.bind(ai);
@@ -1076,21 +1413,38 @@
         };
       };
 
+      // اعتراض فوري لحظة تعريف window.KaramAI دون أي تأخير
       if (window.KaramAI) {
         patchInstance(window.KaramAI);
       } else {
+        let currentAi = window.KaramAI;
+        try {
+          Object.defineProperty(window, "KaramAI", {
+            configurable: true,
+            enumerable: true,
+            get() {
+              return currentAi;
+            },
+            set(val) {
+              currentAi = val;
+              if (val) patchInstance(val);
+            }
+          });
+        } catch (_) {}
+
         document.addEventListener("DOMContentLoaded", () => {
           setTimeout(() => {
             if (window.KaramAI) patchInstance(window.KaramAI);
           }, 0);
         });
+
         const pollTimer = setInterval(() => {
           if (window.KaramAI) {
             patchInstance(window.KaramAI);
             clearInterval(pollTimer);
           }
-        }, 120);
-        setTimeout(() => clearInterval(pollTimer), 12000);
+        }, 80);
+        setTimeout(() => clearInterval(pollTimer), 15000);
       }
     }
   }
