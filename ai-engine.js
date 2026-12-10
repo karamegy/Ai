@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (يدعم الصور + الكتابة العربية المتصلة والإنجليزية + الفيديو الحقيقي + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي + Cloudflare Media Worker + تعديل الصور بالذكاء الاصطناعي)
+ * محرك Karam AI الكامل (يدعم الصور + الكتابة العربية المتصلة والإنجليزية + الفيديو الحقيقي + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي + Cloudflare Media Worker)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -72,7 +72,6 @@ class KaramAiAssistant {
     this.activeSessionId = null;
     this.pendingAttachment = null;
     this.lastImageBase64 = "";
-    this._currentTurnImageDataUrl = "";
     this.isBusy = false;
 
     // الصوت العربي (TTS & STT)
@@ -183,11 +182,6 @@ class KaramAiAssistant {
     }
 
     if (/(?:يوتيوب|اليوتيوب|youtube|أغنية|اغنية|أغاني|اغاني|شغل\s+لي|اسمع|كليب)/i.test(clean)) {
-      return null;
-    }
-
-    // حماية منع التضارب: إذا كان المستخدم يشير إلى صورة سابقة مرفوعة لتعديلها، لا ترسلها لمولد الصور من الصفر
-    if (this.lastImageBase64 && /(?:الصور[ةه]\s*(?:دي|هذه|السابقة|المرفقة|اللي)|عليها|فوقها|خلفيتها|جودتها)/i.test(clean)) {
       return null;
     }
 
@@ -601,7 +595,7 @@ class KaramAiAssistant {
     }
   }
 
-  // ================= ربط أدوات Google Workspace الشخصي + بحث جوجل ويوتيوب + توليد وتعديل الوسائط =================
+  // ================= ربط أدوات Google Workspace الشخصي + بحث جوجل ويوتيوب + توليد الوسائط =================
   getWorkspaceSystemPrompt() {
     const now = new Date();
     const tzOffset = this.getLocalTimezoneOffset();
@@ -616,9 +610,8 @@ class KaramAiAssistant {
       '1) للبحث النصي في الإنترنت: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث","type":"web"}}]]',
       '2) لعرض صور حقيقية موجودة على الإنترنت (اكتب query بالإنجليزية دائماً لأدق النتائج): [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"english keywords","type":"image"}}]]',
       '3) لعرض فيديوهات أو أغاني من يوتيوب: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"اسم الفيديو أو الأغنية","type":"video"}}]]',
-      '4) لتوليد أو رسم صورة جديدة من الصفر فقط (عندما لا توجد صورة مرفقة من المستخدم): [[WORKSPACE_ACTION:{"tool":"generateAiImage","params":{"prompt":"وصف الصورة والنص المطلوب كتابته"}}]]',
-      '5) لإنشاء فيديو متحرك بالذكاء الاصطناعي (اكتب title بالعربية القصيرة و prompt بالإنجليزية لوصف المشهد): [[WORKSPACE_ACTION:{"tool":"generateAiVideo","params":{"title":"عنوان عربي قصير","prompt":"Detailed English visual scene description"}}]]',
-      '6) لتعديل صورة أرفقها المستخدم في هذه الرسالة أو أرسلها سابقاً (تحسين الجودة والإضاءة، إزالة أو تغيير الخلفية، عزل الخلفية، تطبيق فلتر، قص المقاس، أو كتابة نص عليها) — ممنوع استخدام generateAiImage هنا نهائياً للحفاظ على ملامح الأشخاص كما هي: [[WORKSPACE_ACTION:{"tool":"editAttachedImage","params":{"enhance":true,"removeBg":false,"bgColor":"","bgBlur":0,"filter":"none","brightness":105,"contrast":110,"saturation":112,"aspect":"","rotate":0,"overlayText":""}}]]'
+      '4) لتوليد أو رسم أو تصميم صورة جديدة أو كتابة نص/اسم على صورة: [[WORKSPACE_ACTION:{"tool":"generateAiImage","params":{"prompt":"وصف الصورة والنص المطلوب كتابته"}}]]',
+      '5) لإنشاء فيديو متحرك بالذكاء الاصطناعي (اكتب title بالعربية القصيرة و prompt بالإنجليزية لوصف المشهد): [[WORKSPACE_ACTION:{"tool":"generateAiVideo","params":{"title":"عنوان عربي قصير","prompt":"Detailed English visual scene description"}}]]'
     ];
 
     if (hasWorkspace) {
@@ -857,8 +850,6 @@ class KaramAiAssistant {
       google_search: "googleSearch",
       web_search: "googleSearch",
       search_google: "googleSearch",
-      edit_attached_image: "editAttachedImage",
-      edit_image: "editAttachedImage",
       generate_ai_image: "generateAiImage",
       generate_image: "generateAiImage",
       generate_ai_video: "generateAiVideo",
@@ -976,23 +967,13 @@ class KaramAiAssistant {
         const promptMatch = partialSnippet.match(/"prompt"\s*:\s*"([^"]+)"/);
         const titleMatch = partialSnippet.match(/"title"\s*:\s*"([^"]+)"/);
         const typeMatch = partialSnippet.match(/"type"\s*:\s*"([^"]+)"/);
-        const overlayMatch = partialSnippet.match(/"overlayText"\s*:\s*"([^"]+)"/);
-        const bgColorMatch = partialSnippet.match(/"bgColor"\s*:\s*"([^"]+)"/);
-        const filterMatch = partialSnippet.match(/"filter"\s*:\s*"([^"]+)"/);
-        const enhanceMatch = partialSnippet.match(/"enhance"\s*:\s*(true|false)/i);
-        const removeBgMatch = partialSnippet.match(/"removeBg"\s*:\s*(true|false)/i);
         directive = {
           tool: toolMatch[1],
           params: {
             ...(queryMatch ? { query: queryMatch[1] } : {}),
             ...(promptMatch ? { prompt: promptMatch[1] } : {}),
             ...(titleMatch ? { title: titleMatch[1] } : {}),
-            ...(typeMatch ? { type: typeMatch[1] } : {}),
-            ...(overlayMatch ? { overlayText: overlayMatch[1] } : {}),
-            ...(bgColorMatch ? { bgColor: bgColorMatch[1] } : {}),
-            ...(filterMatch ? { filter: filterMatch[1] } : {}),
-            ...(enhanceMatch ? { enhance: enhanceMatch[1].toLowerCase() === "true" } : {}),
-            ...(removeBgMatch ? { removeBg: removeBgMatch[1].toLowerCase() === "true" } : {})
+            ...(typeMatch ? { type: typeMatch[1] } : {})
           }
         };
       }
@@ -1007,26 +988,7 @@ class KaramAiAssistant {
       const toolName = legacyMap[directive.tool] || directive.tool;
       let res = null;
 
-      if (toolName === "editAttachedImage") {
-        const sourceImg =
-          this._currentTurnImageDataUrl ||
-          (this.lastImageBase64 ? `data:image/jpeg;base64,${this.lastImageBase64}` : "");
-
-        if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(cleanText)) {
-          cleanText = "";
-        }
-
-        if (!sourceImg) {
-          cleanText = "⚠️ يرجى إرفاق الصورة أولاً لأقوم بتعديلها لك.";
-        } else if (window.KaramImageStudio?.applyAiEdits) {
-          const editedDataUrl = await window.KaramImageStudio.applyAiEdits(sourceImg, params);
-          this.lastImageBase64 = editedDataUrl.split(",")[1] || this.lastImageBase64;
-          const imgBlock = `![صورة معدلة](${editedDataUrl})\n[[AI_IMAGE_DOWNLOAD]] [[OPEN_IN_IMAGE_STUDIO]]`;
-          cleanText = cleanText ? `${cleanText}\n\n${imgBlock}` : imgBlock;
-        } else {
-          cleanText = "⚠️ محرك تعديل الصور (karam-image-studio.js) غير محمّل في الصفحة.";
-        }
-      } else if (toolName === "generateAiImage") {
+      if (toolName === "generateAiImage") {
         res = await this.generateCloudflareMedia("image", params.prompt || params.query || "", {
           width: params.width,
           height: params.height
@@ -1186,8 +1148,7 @@ class KaramAiAssistant {
                 updated.text = updated.text
                   .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "🎬 *[تم إنشاء فيديو بالذكاء الاصطناعي سابقاً]*")
                   .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "🖼️ *[تم توليد صورة: $1]*")
-                  .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "")
-                  .replace(/\[\[OPEN_IN_IMAGE_STUDIO\]\]/g, "");
+                  .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "");
               }
             }
           }
@@ -1221,8 +1182,6 @@ class KaramAiAssistant {
   startNewChat() {
     this.stopSpeaking();
     this.activeSessionId = null;
-    this.lastImageBase64 = "";
-    this._currentTurnImageDataUrl = "";
     this.clearAttachment();
     const chatBox = document.getElementById("chat-messages");
     const welcome = document.getElementById("welcome-screen");
@@ -1357,25 +1316,10 @@ class KaramAiAssistant {
       }
 
       const currentAttachment = liveFrameAttachment || this.pendingAttachment;
-      if (currentAttachment?.type === "image" && currentAttachment.data) {
-        this.lastImageBase64 = currentAttachment.data;
-        this._currentTurnImageDataUrl = `data:${currentAttachment.mimeType || "image/jpeg"};base64,${currentAttachment.data}`;
-      } else {
-        this._currentTurnImageDataUrl = "";
-      }
+      this.lastImageBase64 = currentAttachment?.type === "image" ? currentAttachment.data : "";
 
       if (!liveFrameAttachment) {
         this.clearAttachment();
-      }
-
-      // فتح استوديو الصور اليدوي فقط عند طلبه بالاسم
-      if (text && window.KaramImageStudio && /(?:افتح\s+استوديو\s+الصور|استوديو\s+الصور)/i.test(text)) {
-        window.KaramImageStudio.open({
-          imageDataUrl:
-            this._currentTurnImageDataUrl ||
-            (this.lastImageBase64 ? `data:image/jpeg;base64,${this.lastImageBase64}` : "")
-        });
-        return;
       }
 
       const displayUserText =
@@ -1427,7 +1371,7 @@ class KaramAiAssistant {
         }
       }
 
-      // 2) التنفيذ الفوري لطلبات توليد الصور والفيديو بالذكاء الاصطناعي عبر Cloudflare Worker (فقط عند عدم وجود صورة مرفقة)
+      // 2) التنفيذ الفوري لطلبات توليد الصور والفيديو بالذكاء الاصطناعي عبر Cloudflare Worker
       if (!currentAttachment && text) {
         const aiGenReq = this.detectAiMediaGenerationRequest(text);
         if (aiGenReq) {
@@ -1558,7 +1502,6 @@ class KaramAiAssistant {
           .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "[تم إنشاء فيديو بالذكاء الاصطناعي]")
           .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "[تم توليد صورة: $1]")
           .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "")
-          .replace(/\[\[OPEN_IN_IMAGE_STUDIO\]\]/g, "")
           .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, "[صورة]")
           .trim();
         return {
@@ -2292,10 +2235,6 @@ class KaramAiAssistant {
         /\[\[AI_IMAGE_DOWNLOAD(?::data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)?\]\]/g,
         '<div style="margin-top:6px;"><button type="button" class="msg-mini-btn ai-dl-btn" onclick="window.KaramAI?.downloadBubbleImage(this)"><i class="fa-solid fa-download"></i> تحميل الصورة بجودة كاملة</button></div>'
       )
-      .replace(
-        /\[\[OPEN_IN_IMAGE_STUDIO\]\]/g,
-        '<button type="button" class="msg-mini-btn" style="margin-top:6px;margin-right:6px;" onclick="const img=this.closest(\'.model-content-body\')?.querySelector(\'img.chat-media-img\');if(img)window.KaramImageStudio?.open({imageDataUrl:img.src});"><i class="fa-solid fa-sliders"></i> تعديل يدوي في الاستوديو</button>'
-      )
       .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>')
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(
@@ -2673,7 +2612,6 @@ class KaramAiAssistant {
       .replace(/```[\s\S]*?```/g, " كود برمجي ")
       .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم إنشاء الفيديو المطلوب. ")
       .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, " ")
-      .replace(/\[\[OPEN_IN_IMAGE_STUDIO\]\]/g, " ")
       .replace(/!\[([^\]]*)\]\((?:https?:\/\/[^\s)]+|data:image\/[^)]+)\)/g, " ")
       .replace(/\[video\]\(https?:\/\/[^\s)]+\)/gi, " ")
       .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1")
