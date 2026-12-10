@@ -1,6 +1,6 @@
 /**
  * karam-image-studio.js
- * محرك تعديل الصور الذكي التلقائي عبر النموذج (متوافق 100% مع ai-engine.js و Cloednew.js بدون تعديل أي ملف آخر)
+ * الذراع التنفيذي لتعديل الصور عبر أوامر النموذج اللغوي ومولّد الخلفيات (متوافق 100% مع ai-engine.js و Cloednew.js)
  */
 
 (function () {
@@ -84,7 +84,7 @@
       }
     }
 
-    // ================= استخراج أحدث صورة في الجلسة الحالية بدقة =================
+    // ================= استخراج أحدث صورة نشطة في الجلسة =================
     resolveTargetImageDataUrl(aiInstance) {
       const ai = aiInstance || window.KaramAI;
       if (!ai) return this.activeTurnImageUrl || this.pendingUploadDataUrl || "";
@@ -92,25 +92,21 @@
       const session = ai.getActiveSession?.();
       const sid = session?.id || ai.activeSessionId || "";
 
-      // 1) الصورة المرفقة أو الملتقطة في الرسالة الحالية
       if (this.activeTurnImageUrl) {
         if (sid) this.sessionImageCache.set(sid, this.activeTurnImageUrl);
         return this.activeTurnImageUrl;
       }
 
-      // 2) صورة تم اختيارها للتو في حقل الإدخال قبل الإرسال
       if (this.pendingUploadDataUrl) {
         if (sid) this.sessionImageCache.set(sid, this.pendingUploadDataUrl);
         return this.pendingUploadDataUrl;
       }
 
-      // 3) النسخة الكاملة المحفوظة في ذاكرة الجلسة الحالية
       if (sid && this.sessionImageCache.has(sid)) {
         const cached = this.sessionImageCache.get(sid);
         if (cached) return cached;
       }
 
-      // 4) احتياطي من pendingAttachment أو lastImageBase64 في ai-engine.js
       if (ai.pendingAttachment?.type === "image" && ai.pendingAttachment.data) {
         const mime = ai.pendingAttachment.mimeType || "image/jpeg";
         const url = ai.pendingAttachment.data.startsWith("data:")
@@ -128,7 +124,6 @@
         return url;
       }
 
-      // 5) البحث في رسائل الجلسة من الأحدث إلى الأقدم
       const msgs = Array.isArray(session?.messages) ? [...session.messages].reverse() : [];
       for (const m of msgs) {
         if (m.imageUrl && m.imageUrl.startsWith("data:image/")) {
@@ -161,7 +156,6 @@
       const clean = String(text || "").trim();
       if (!clean) return false;
 
-      // استثناء طلبات التوليد الجديدة الصريحة لشخص أو مشهد جديد بالكامل
       const explicitNewGen =
         /(?:صورة\s+جديدة|صوره\s+جديده|ارسم\s+لي|ارسملي|تخيل\s+لي|ولد\s+صورة|أنشئ\s+صورة|انشئ\s+صورة)/i.test(clean);
       if (explicitNewGen) return false;
@@ -171,7 +165,7 @@
       );
     }
 
-    // ================= محلل احتياطي في حال نسي النموذج إرسال وسم الأداة =================
+    // ================= محلل احتياطي في حال نسي النموذج كتابة وسم التنفيذ =================
     inferFallbackEditsFromText(userText) {
       const t = String(userText || "").trim();
       const edits = {};
@@ -188,7 +182,9 @@
         edits.bgBlur = 18;
       }
 
-      const bgMatch = t.match(/(?:اضاف[ةه]|اضف|أضف|حط|غير|غيّر|بدل|بدّل|خلي|اجعل)?\s*(?:لها\s+|ال)?خلفي[ةه]\s*(?:لـ|ل|من|في|على|بـ|ب)?\s*([^\n،.؟!]+)/i);
+      const bgMatch = t.match(
+        /(?:اضاف[ةه]|اضف|أضف|حط|غير|غيّر|بدل|بدّل|خلي|اجعل)?\s*(?:لها\s+|ال)?خلفي[ةه]\s*(?:لـ|ل|من|في|على|بـ|ب)?\s*([^\n،.؟!]+)/i
+      );
       if (bgMatch && bgMatch[1] && !edits.bgBlur && !edits.removeBg) {
         const bgDesc = bgMatch[1].trim();
         if (/بيضاء|ابيض|أبيض/i.test(bgDesc)) edits.bgColor = "#ffffff";
@@ -281,7 +277,6 @@
         }
       }
 
-      // Unsharp Mask 3x3 خفيف لإبراز تفاصيل الوجه بدون تشويه
       const src = new Uint8ClampedArray(data);
       const sharpAmt = Math.min(0.45, 0.28 * strength);
       const centerWeight = 1 + 4 * sharpAmt;
@@ -309,7 +304,7 @@
       ctx.putImageData(imgData, 0, 0);
     }
 
-    // ================= خوارزمية عزل الخلفية الذكية + تنظيف الحواف من الهالة (De-fringing) =================
+    // ================= خوارزمية عزل الخلفية الذكية + تنظيف الحواف من الهالة =================
     floodRemoveColors(imgData, seeds, targetColors, tolerance, feather) {
       const w = imgData.width;
       const h = imgData.height;
@@ -329,7 +324,6 @@
         let minD = 9999;
         for (let i = 0; i < targetColors.length; i++) {
           const tc = targetColors[i];
-          // مسافة لونية موزونة بصرياً لحماية الشعر الداكن والملامح
           const dr = r - tc[0];
           const dg = g - tc[1];
           const db = b - tc[2];
@@ -368,7 +362,7 @@
         }
       }
 
-      // إزالة الهالة البيضاء/الرمادية من حواف الشعر والملابس (Color Decontamination)
+      // تنظيف الحواف من الهالة البيضاء/الرمادية (Color Decontamination)
       const copy = new Uint8ClampedArray(data);
       for (let y = 2; y < h - 2; y++) {
         for (let x = 2; x < w - 2; x++) {
@@ -411,7 +405,6 @@
           return;
         }
         const im = new Image();
-        // ممنوع وضع crossOrigin على روابط data:image لأن WebView الأندرويد يرفضها ويطلق onerror!
         if (!src.startsWith("data:")) {
           im.crossOrigin = "anonymous";
         }
@@ -421,15 +414,19 @@
       });
     }
 
-    // ================= توليد خلفية حقيقية عبر Cloednew.js المتوافق تماماً =================
+    // ================= توليد خلفية نقية عبر Cloednew.js بدون أي أشخاص إضافيين =================
     async generateBackgroundImage(bgPrompt, targetW = 768, targetH = 768) {
-      const cleanPrompt = String(bgPrompt || "").trim();
-      if (!cleanPrompt) return null;
+      const rawPrompt = String(bgPrompt || "").trim();
+      if (!rawPrompt) return null;
+
+      const sceneryPrompt = /no\s+people/i.test(rawPrompt)
+        ? rawPrompt
+        : `${rawPrompt}, empty background scenery only, no people, no humans, no faces, photorealistic`;
 
       const workerUrl = this.getWorkerUrl();
       const attemptPrompts = [
-        cleanPrompt,
-        "glowing full moon in a starry night sky, cinematic realistic background"
+        sceneryPrompt,
+        "glowing full moon in a starry night sky, empty background scenery only, no people, realistic"
       ];
 
       for (const promptToSend of attemptPrompts) {
@@ -505,7 +502,7 @@
       return lines.slice(0, 3);
     }
 
-    // ================= تنفيذ جميع تعديلات الصورة المطلوبة بدقة =================
+    // ================= تنفيذ جميع أوامر التعديل الواردة من النموذج بدقة =================
     async applyAiEdits(sourceDataUrl, edits = {}) {
       if (!sourceDataUrl) return "";
 
@@ -600,7 +597,7 @@
         wCtx.drawImage(temp, 0, 0);
       }
 
-      // 4) عزل الخلفية بأخذ عينات آمنة من الأعلى والجانبين العلويين فقط (بعيداً عن الملابس في الأسفل)
+      // 4) عزل الخلفية بعينات آمنة من الأعلى والجانبين العلويين بعيداً عن الشعر والملابس
       const hasBgReplacement = Boolean(
         edits.removeBg || edits.bgColor || edits.bgGradient || edits.bgBlur || edits.bgPrompt
       );
@@ -635,7 +632,6 @@
           }
         }
 
-        // الاحتفاظ بأقرب لونين مهيمنين للخلفية فقط لتجنب ابتلاع الشعر أو الملابس
         const primaryTargets = targets.slice(0, 2);
         if (primaryTargets.length > 0) {
           this.floodRemoveColors(imgData, seeds, primaryTargets, Number(edits.tolerance) || 26, 12);
@@ -648,7 +644,7 @@
         this.enhanceImagePixels(work, 0.85);
       }
 
-      // 6) تجميع الصورة النهائية (الخلفية الجديدة + الشخص المعزول + النص العربي المتصل / الإنجليزي)
+      // 6) تجميع الصورة النهائية ومواءمة إضاءة الشخص مع الخلفية المولّدة
       const out = document.createElement("canvas");
       out.width = work.width;
       out.height = work.height;
@@ -691,14 +687,27 @@
         oCtx.fillRect(0, 0, out.width, out.height);
       }
 
+      // مواءمة ذكية لإضاءة الشخص حسب طبيعة الخلفية (ليلية / دافئة / عادية)
+      const bgTextLower = String(edits.bgPrompt || "").toLowerCase();
+      const isNightBg = /(?:moon|night|star|galaxy|space|dark|neon|evening|قمر|ليل|نجوم|فضاء)/.test(bgTextLower);
+      const isSunsetBg = /(?:sunset|sunrise|golden|desert|warm|غروب|شروق|صحراء)/.test(bgTextLower);
+
       const preset = FILTER_PRESETS[edits.filter] || FILTER_PRESETS.none;
-      const b = Number(edits.brightness) || (edits.enhance ? 104 : preset.b);
-      const c = Number(edits.contrast) || (edits.enhance ? 108 : preset.c);
-      const s = Number(edits.saturation) || (edits.enhance ? 110 : preset.s);
+      let b = Number(edits.brightness) || (edits.enhance ? 104 : preset.b);
+      let c = Number(edits.contrast) || (edits.enhance ? 108 : preset.c);
+      let s = Number(edits.saturation) || (edits.enhance ? 110 : preset.s);
+      let extraFilter = preset.extra;
+
+      if (!edits.brightness && isNightBg) {
+        b = Math.min(b, 93);
+        c = Math.max(c, 108);
+      } else if (!edits.filter && isSunsetBg) {
+        extraFilter = `${extraFilter} sepia(0.14)`.trim();
+      }
 
       oCtx.save();
       try {
-        oCtx.filter = `brightness(${b}%) contrast(${c}%) saturate(${s}%) ${preset.extra}`.trim();
+        oCtx.filter = `brightness(${b}%) contrast(${c}%) saturate(${s}%) ${extraFilter}`.trim();
       } catch (_) {}
       oCtx.drawImage(work, 0, 0);
       oCtx.restore();
@@ -794,7 +803,7 @@
       };
     }
 
-    // ================= الربط التلقائي المحكم مع ai-engine.js دون تعديله =================
+    // ================= تمرير أوامر التنفيذ للنموذج اللغوي واستلامها منه =================
     attachToAssistant() {
       const self = this;
 
@@ -802,7 +811,7 @@
         if (!ai || ai._kisPatched) return;
         ai._kisPatched = true;
 
-        // 1) تعليم النموذج أداة تعديل الصور المرفقة فقط عند وجود صورة نشطة في الجلسة
+        // 1) تمرير تعليمات الأوامر التنفيذية كاملة للنموذج اللغوي عند وجود صورة نشطة
         const origGetSystemPrompt = ai.getWorkspaceSystemPrompt.bind(ai);
         ai.getWorkspaceSystemPrompt = function () {
           const base = origGetSystemPrompt();
@@ -810,13 +819,18 @@
             return base;
           }
           const imageEditRule =
-            '6) توجد صورة نشطة في هذه المحادثة. لتعديلها (تحسين الجودة، إزالة أو تغيير الخلفية، عزل ضبابي، فلتر، تدوير، قلب، أو كتابة نص عربي/إنجليزي عليها) مع الحفاظ على الشخص والملامح والأبعاد الأصلية 100%، استخدم الوسم: ' +
-            '[[WORKSPACE_ACTION:{"tool":"editAttachedImage","params":{"bgPrompt":"","bgColor":"","bgGradient":"","bgBlur":0,"removeBg":false,"enhance":false,"filter":"none","rotate":0,"flipH":false,"flipV":false,"overlayText":"","textColor":"#ffffff","textPos":"bottom"}}]] ' +
-            '(مرّر فقط المفاتيح التي طلبها المستخدم فعلاً؛ اكتب bgPrompt بالإنجليزية لوصف الخلفية الجديدة مثل "glowing full moon in starry night sky"، ولا تضف aspect إلا إذا طلب المستخدم قص الصورة صراحةً).';
+            '6) [أمر تنفيذي للصور المرفقة]: توجد صورة نشطة في هذه المحادثة. عندما يطلب المستخدم أي تعديل عليها (تغيير أو إزالة الخلفية، عزل ضبابي، تحسين الجودة والإضاءة، فلتر، تدوير، قلب، أو كتابة نص عربي/إنجليزي)، يُمنع تماماً استخدام generateAiImage أو الاعتذار، ويجب تنفيذ التعديل فوراً بإخراج الوسم التالي بدقة:\n' +
+            '[[WORKSPACE_ACTION:{"tool":"editAttachedImage","params":{"bgPrompt":"","bgColor":"","bgGradient":"","bgBlur":0,"removeBg":false,"enhance":false,"filter":"none","rotate":0,"flipH":false,"flipV":false,"overlayText":"","textColor":"#ffffff","textPos":"bottom"}}]]\n' +
+            'قواعد ملء المفاتيح: ' +
+            '(أ) اكتب bgPrompt بالإنجليزية لوصف مشهد خلفية فارغ فقط بدون أي أشخاص أو وجوه نهائياً مثل "glowing full moon in starry night sky, empty background scenery only, no people" ليقوم مولّد الخلفيات برسمه خلف الشخص الأصلي. ' +
+            '(ب) القيم المتاحة لـ filter هي: "none" | "studio" | "vivid" | "golden" | "cinematic" | "noir". ' +
+            '(ج) القيم المتاحة لـ bgGradient هي: "royal" | "sunset" | "clean" | "emerald" | "purple". ' +
+            '(د) القيم المتاحة لـ textPos هي: "top" | "center" | "bottom". ' +
+            '(هـ) لا تضف مفتاح aspect إلا إذا طلب المستخدم قص الصورة أو تغيير مقاسها صراحةً.';
           return `${base}\n${imageEditRule}`;
         };
 
-        // 2) منع اعتراض طلبات تعديل الصورة كأنها توليد صورة جديدة
+        // 2) منع اعتراض طلبات التعديل كأنها توليد صورة جديدة
         const origDetectAiMedia = ai.detectAiMediaGenerationRequest.bind(ai);
         ai.detectAiMediaGenerationRequest = function (text) {
           if (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) {
@@ -845,7 +859,7 @@
           return origIsRealTimeQuery(text, session);
         };
 
-        // 5) التقاط النسخة عالية الدقة (1280px) قبل مسح pendingAttachment داخل ai-engine.js
+        // 5) التقاط النسخة عالية الدقة قبل مسح pendingAttachment داخل ai-engine.js
         const origSendMessage = ai.sendMessage.bind(ai);
         ai.sendMessage = async function (rawText, options = {}) {
           self.lastUserPrompt = String(rawText || "").trim();
@@ -885,7 +899,7 @@
           }
         };
 
-        // 6) تحديث ذاكرة الجلسة تلقائياً عند توليد أي صورة جديدة بالذكاء الاصطناعي
+        // 6) تحديث ذاكرة الجلسة تلقائياً عند توليد أي صورة جديدة
         const origGenerateMedia = ai.generateCloudflareMedia.bind(ai);
         ai.generateCloudflareMedia = async function (type, prompt, options = {}) {
           const res = await origGenerateMedia(type, prompt, options);
@@ -907,7 +921,7 @@
           return res;
         };
 
-        // 7) التقاط وتنفيذ أمر editAttachedImage (مع حماية احتياطية إذا أخطأ النموذج)
+        // 7) التقاط وتنفيذ أمر editAttachedImage الصادر من النموذج اللغوي
         const origProcessDirectives = ai.processWorkspaceDirectives.bind(ai);
         ai.processWorkspaceDirectives = async function (rawReply) {
           const hasEditTool =
