@@ -1,6 +1,6 @@
 /**
  * karam-image-studio.js
- * محرك تعديل الصور الذكي التلقائي عبر النموذج (بدون أزرار في الواجهة وبدون استوديو فيديو - متكامل 100% مع ai-engine.js)
+ * محرك تعديل الصور الذكي التلقائي عبر النموذج (متكامل 100% مع ai-engine.js وبدون أي تعارض)
  */
 
 (function () {
@@ -30,8 +30,8 @@
   class KaramAiImageEngine {
     constructor() {
       this.sessionImageCache = new Map();
-      this.latestUploadedDataUrl = "";
-      this.hooked = false;
+      this.pendingUploadDataUrl = "";
+      this.activeTurnImageUrl = "";
 
       this.bindFileCapture();
       this.attachToAssistant();
@@ -41,19 +41,18 @@
       return window.KaramAI?.mediaWorkerUrl || FALLBACK_WORKER_URL;
     }
 
-    // ================= التقاط الصورة المرفوعة بأعلى جودة متاحة =================
+    // ================= التقاط الصورة المرفوعة بأعلى جودة وتنظيفها عند الإلغاء =================
     bindFileCapture() {
       const captureFromInput = (e) => {
         const file = e.target?.files?.[0];
-        if (!file || !file.type?.startsWith("image/")) return;
+        if (!file || !file.type?.startsWith("image/")) {
+          this.pendingUploadDataUrl = "";
+          return;
+        }
         const reader = new FileReader();
         reader.onload = () => {
           if (typeof reader.result === "string" && reader.result.startsWith("data:image/")) {
-            this.latestUploadedDataUrl = reader.result;
-            const sid = window.KaramAI?.activeSessionId;
-            if (sid) {
-              this.sessionImageCache.set(sid, reader.result);
-            }
+            this.pendingUploadDataUrl = reader.result;
           }
         };
         reader.readAsDataURL(file);
@@ -67,6 +66,14 @@
             el.addEventListener("change", captureFromInput);
           }
         });
+
+        const removeBtn = document.getElementById("remove-attachment-btn");
+        if (removeBtn && !removeBtn.dataset.kisRemoveBound) {
+          removeBtn.dataset.kisRemoveBound = "1";
+          removeBtn.addEventListener("click", () => {
+            this.pendingUploadDataUrl = "";
+          });
+        }
       };
 
       if (document.readyState === "loading") {
@@ -76,21 +83,33 @@
       }
     }
 
-    // ================= استخراج آخر صورة في الجلسة الحالية =================
+    // ================= استخراج أحدث صورة في الجلسة الحالية بدقة =================
     resolveTargetImageDataUrl(aiInstance) {
       const ai = aiInstance || window.KaramAI;
-      if (!ai) return this.latestUploadedDataUrl || "";
+      if (!ai) return this.activeTurnImageUrl || this.pendingUploadDataUrl || "";
 
       const session = ai.getActiveSession?.();
       const sid = session?.id || ai.activeSessionId || "";
 
-      // 1) إذا كانت هناك صورة مرفوعة للتو في هذه الرسالة
-      if (this.latestUploadedDataUrl) {
-        if (sid) this.sessionImageCache.set(sid, this.latestUploadedDataUrl);
-        return this.latestUploadedDataUrl;
+      // 1) الصورة المرفقة أو الملتقطة من الكاميرا الحية في الرسالة الحالية
+      if (this.activeTurnImageUrl) {
+        if (sid) this.sessionImageCache.set(sid, this.activeTurnImageUrl);
+        return this.activeTurnImageUrl;
       }
 
-      // 2) من lastImageBase64 في المحرك الأساسي
+      // 2) صورة تم اختيارها للتو في حقل الإدخال قبل الإرسال
+      if (this.pendingUploadDataUrl) {
+        if (sid) this.sessionImageCache.set(sid, this.pendingUploadDataUrl);
+        return this.pendingUploadDataUrl;
+      }
+
+      // 3) أحدث صورة محفوظة في ذاكرة الجلسة الحالية (مرفوعة، حية، مولّدة بالذكاء الاصطناعي، أو معدّلة)
+      if (sid && this.sessionImageCache.has(sid)) {
+        const cached = this.sessionImageCache.get(sid);
+        if (cached) return cached;
+      }
+
+      // 4) احتياطي من lastImageBase64 في المحرك الأساسي
       if (ai.lastImageBase64) {
         const mime = ai.pendingAttachment?.mimeType || "image/jpeg";
         const url = ai.lastImageBase64.startsWith("data:")
@@ -100,12 +119,7 @@
         return url;
       }
 
-      // 3) من ذاكرة الجلسة الحالية (تشمل آخر صورة معدلة أو مرفوعة)
-      if (sid && this.sessionImageCache.has(sid)) {
-        return this.sessionImageCache.get(sid) || "";
-      }
-
-      // 4) البحث في رسائل الجلسة من الأحدث إلى الأقدم
+      // 5) البحث في رسائل الجلسة من الأحدث إلى الأقدم
       const msgs = Array.isArray(session?.messages) ? [...session.messages].reverse() : [];
       for (const m of msgs) {
         if (m.imageUrl && m.imageUrl.startsWith("data:image/")) {
@@ -126,6 +140,20 @@
 
     hasActiveSessionImage(aiInstance) {
       return Boolean(this.resolveTargetImageDataUrl(aiInstance));
+    }
+
+    isImageEditIntent(text) {
+      const clean = String(text || "").trim();
+      if (!clean) return false;
+
+      // استثناء طلبات التوليد الجديدة الصريحة
+      const explicitNewGen =
+        /(?:صورة\s+جديدة|صوره\s+جديده|ارسم\s+لي|ارسملي|تخيل\s+لي|ولد\s+صورة|أنشئ\s+صورة|انشئ\s+صورة)/i.test(clean);
+      if (explicitNewGen) return false;
+
+      return /(?:الصورة|الصوره|عليها|فوقها|فيها|خلفيتها|الخلفية|الخلفيه|جودتها|الجودة|الجوده|إضاءتها|اضاءتها|الإضاءة|الاضاءة|ألوانها|الوانها|الألوان|الالوان|قصها|تدويرها|قلبها|تعديل|عدلها|عدلي|فلتر|عزل|شيل|احذف|امسح|نقي|وضح|حسن|حسّن|اقلب|دور|دوّر|اكتب\s+(?:عليها|فوقها|على|فوق|اسم|كلمة|عبارة|نص))/i.test(
+        clean
+      );
     }
 
     // ================= تحسين الجودة والحدة والإضاءة الذكية مع الحفاظ على الملامح =================
@@ -299,6 +327,37 @@
       }
     }
 
+    drawRoundedRect(ctx, x, y, w, h, r) {
+      if (typeof ctx.roundRect === "function") {
+        ctx.roundRect(x, y, w, h, r);
+        return;
+      }
+      const radius = Math.min(r, w / 2, h / 2);
+      ctx.moveTo(x + radius, y);
+      ctx.arcTo(x + w, y, x + w, y + h, radius);
+      ctx.arcTo(x + w, y + h, x, y + h, radius);
+      ctx.arcTo(x, y + h, x, y, radius);
+      ctx.arcTo(x, y, x + w, y, radius);
+      ctx.closePath();
+    }
+
+    wrapOverlayLines(ctx, text, maxWidth) {
+      const words = String(text || "").split(/\s+/).filter(Boolean);
+      const lines = [];
+      let current = "";
+      for (const word of words) {
+        const test = current ? `${current} ${word}` : word;
+        if (ctx.measureText(test).width > maxWidth && current) {
+          lines.push(current);
+          current = word;
+        } else {
+          current = test;
+        }
+      }
+      if (current) lines.push(current);
+      return lines.slice(0, 3);
+    }
+
     // ================= تنفيذ جميع تعديلات الصورة المطلوبة من النموذج =================
     async applyAiEdits(sourceDataUrl, edits = {}) {
       if (!sourceDataUrl) return "";
@@ -470,6 +529,13 @@
       } else if (edits.bgColor) {
         oCtx.fillStyle = String(edits.bgColor);
         oCtx.fillRect(0, 0, out.width, out.height);
+      } else if (edits.bgPrompt && !generatedBgImg) {
+        // خلفية احتياطية أنيقة في حال تعذر توليد الخلفية من الخادم لمنع الخلفية السوداء
+        const grad = oCtx.createLinearGradient(0, 0, out.width, out.height);
+        grad.addColorStop(0, "#0f172a");
+        grad.addColorStop(1, "#1e3a8a");
+        oCtx.fillStyle = grad;
+        oCtx.fillRect(0, 0, out.width, out.height);
       }
 
       const preset = FILTER_PRESETS[edits.filter] || FILTER_PRESETS.none;
@@ -487,7 +553,7 @@
       const caption = String(edits.overlayText || "").trim();
       if (caption) {
         const isAr = /[\u0600-\u06FF]/.test(caption);
-        const fontSize = Math.max(26, Math.round(out.width * 0.052));
+        const fontSize = Math.max(26, Math.round(out.width * 0.05));
         oCtx.save();
         oCtx.direction = isAr ? "rtl" : "ltr";
         oCtx.textAlign = "center";
@@ -496,33 +562,47 @@
           ? `800 ${fontSize}px "Cairo", "Tajawal", "Noto Sans Arabic", Tahoma, sans-serif`
           : `800 ${fontSize}px "Poppins", "Segoe UI", Arial, sans-serif`;
 
+        const lines = this.wrapOverlayLines(oCtx, caption, out.width * 0.84);
+        const lineHeight = Math.round(fontSize * 1.38);
+        const totalTextH = lines.length * lineHeight;
         const tx = out.width * 0.5;
-        const ty =
+        const baseCenterY =
           edits.textPos === "top"
-            ? fontSize * 1.8
+            ? totalTextH * 0.5 + fontSize * 0.9
             : edits.textPos === "center"
               ? out.height * 0.5
-              : out.height - fontSize * 1.8;
+              : out.height - totalTextH * 0.5 - fontSize * 0.9;
 
         if (edits.textBg !== false) {
-          const textW = Math.min(out.width * 0.9, oCtx.measureText(caption).width + fontSize * 0.9);
-          const boxH = fontSize * 1.65;
-          oCtx.fillStyle = "rgba(6, 10, 19, 0.72)";
+          let maxLineW = 0;
+          for (const ln of lines) {
+            maxLineW = Math.max(maxLineW, oCtx.measureText(ln).width);
+          }
+          const boxW = Math.min(out.width * 0.92, maxLineW + fontSize * 0.95);
+          const boxH = totalTextH + fontSize * 0.55;
+          oCtx.fillStyle = "rgba(6, 10, 19, 0.74)";
           oCtx.beginPath();
-          oCtx.roundRect(tx - textW / 2, ty - boxH / 2, textW, boxH, 12);
+          this.drawRoundedRect(oCtx, tx - boxW / 2, baseCenterY - boxH / 2, boxW, boxH, 14);
           oCtx.fill();
         }
 
+        oCtx.lineJoin = "round";
         oCtx.lineWidth = Math.max(3, Math.round(fontSize * 0.1));
         oCtx.strokeStyle = "rgba(0, 0, 0, 0.92)";
-        oCtx.strokeText(caption, tx, ty, out.width * 0.88);
         oCtx.fillStyle = edits.textColor || "#ffffff";
-        oCtx.fillText(caption, tx, ty, out.width * 0.88);
+
+        const firstLineY = baseCenterY - ((lines.length - 1) * lineHeight) / 2;
+        lines.forEach((ln, idx) => {
+          const ly = firstLineY + idx * lineHeight;
+          oCtx.strokeText(ln, tx, ly, out.width * 0.88);
+          oCtx.fillText(ln, tx, ly, out.width * 0.88);
+        });
+
         oCtx.restore();
       }
 
       const isTransparentPng = Boolean(
-        edits.removeBg && !edits.bgColor && !edits.bgGradient && !edits.bgBlur && !generatedBgImg
+        edits.removeBg && !edits.bgColor && !edits.bgGradient && !edits.bgBlur && !generatedBgImg && !edits.bgPrompt
       );
       return isTransparentPng ? out.toDataURL("image/png") : out.toDataURL("image/jpeg", 0.95);
     }
@@ -547,8 +627,8 @@
         };
       }
 
-      // حفظ النسخة المعدلة كمرجع للتعديلات المتتالية في نفس المحادثة
-      this.latestUploadedDataUrl = editedDataUrl;
+      // حفظ النسخة المعدلة كأحدث مرجع للتعديلات المتتالية في نفس المحادثة
+      this.activeTurnImageUrl = editedDataUrl;
       const sid = ai?.activeSessionId;
       if (sid) {
         this.sessionImageCache.set(sid, editedDataUrl);
@@ -562,7 +642,7 @@
       };
     }
 
-    // ================= الربط التلقائي مع ai-engine.js دون تعديله =================
+    // ================= الربط التلقائي المحكم مع ai-engine.js دون تعديله =================
     attachToAssistant() {
       const self = this;
 
@@ -581,18 +661,84 @@
           return `${base}\n${imageEditRule}`;
         };
 
-        // 2) منع اعتراض طلبات تعديل الصورة الموجودة في المحادثة كأنها توليد صورة جديدة
+        // 2) منع اعتراض طلبات تعديل الصورة الموجودة كأنها توليد صورة جديدة
         const origDetectAiMedia = ai.detectAiMediaGenerationRequest.bind(ai);
         ai.detectAiMediaGenerationRequest = function (text) {
-          const clean = String(text || "").trim();
-          const refersToExistingPhoto = /(?:الصورة|الصوره|عليها|فيها|خلفيتها|جودتها|إضاءتها|اضاءتها|ألوانها|الوانها|قصها|تدويرها|تعديل)/i.test(clean);
-          if (refersToExistingPhoto && self.hasActiveSessionImage(ai)) {
+          if (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) {
             return null;
           }
           return origDetectAiMedia(text);
         };
 
-        // 3) التقاط وتنفيذ أمر editAttachedImage الصادر من النموذج
+        // 3) منع البحث الحي عند طلب تدوير أو تعديل صورة موجودة (مثل "دورها 90 درجة")
+        const origIsRealTimeQuery = ai.isRealTimeQuery.bind(ai);
+        ai.isRealTimeQuery = function (text, session) {
+          if (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) {
+            return false;
+          }
+          return origIsRealTimeQuery(text, session);
+        };
+
+        // 4) مزامنة الصورة المرفقة أو لقطة الكاميرا الحية في بداية ونهاية كل رسالة
+        const origSendMessage = ai.sendMessage.bind(ai);
+        ai.sendMessage = async function (rawText, options = {}) {
+          const liveAtt = options?.liveAttachment || null;
+          const pendingAtt = ai.pendingAttachment || null;
+          let capturedTurnUrl = "";
+
+          if (liveAtt?.type === "image" && liveAtt.data) {
+            capturedTurnUrl = liveAtt.data.startsWith("data:")
+              ? liveAtt.data
+              : `data:${liveAtt.mimeType || "image/jpeg"};base64,${liveAtt.data}`;
+            self.pendingUploadDataUrl = "";
+          } else if (pendingAtt?.type === "image") {
+            if (self.pendingUploadDataUrl) {
+              capturedTurnUrl = self.pendingUploadDataUrl;
+            } else if (pendingAtt.data) {
+              capturedTurnUrl = pendingAtt.data.startsWith("data:")
+                ? pendingAtt.data
+                : `data:${pendingAtt.mimeType || "image/jpeg"};base64,${pendingAtt.data}`;
+            }
+            self.pendingUploadDataUrl = "";
+          }
+
+          self.activeTurnImageUrl = capturedTurnUrl;
+          if (capturedTurnUrl && ai.activeSessionId) {
+            self.sessionImageCache.set(ai.activeSessionId, capturedTurnUrl);
+          }
+
+          try {
+            return await origSendMessage(rawText, options);
+          } finally {
+            const finalImg = self.activeTurnImageUrl || capturedTurnUrl;
+            if (finalImg && ai.activeSessionId) {
+              self.sessionImageCache.set(ai.activeSessionId, finalImg);
+            }
+            self.activeTurnImageUrl = "";
+          }
+        };
+
+        // 5) تحديث ذاكرة الجلسة تلقائياً عند توليد أي صورة جديدة بالذكاء الاصطناعي
+        const origGenerateMedia = ai.generateCloudflareMedia.bind(ai);
+        ai.generateCloudflareMedia = async function (type, prompt, options = {}) {
+          const res = await origGenerateMedia(type, prompt, options);
+          if (type !== "video" && res?.mediaWorkerResult && res?.data) {
+            const first = Array.isArray(res.data.images) && res.data.images[0] ? res.data.images[0] : res.data;
+            const imgUrl =
+              typeof first === "string"
+                ? first
+                : first.dataUrl || (first.imageBase64 ? `data:${first.mimeType || "image/jpeg"};base64,${first.imageBase64}` : "");
+            if (imgUrl && imgUrl.startsWith("data:image/")) {
+              self.pendingUploadDataUrl = "";
+              if (ai.activeSessionId) {
+                self.sessionImageCache.set(ai.activeSessionId, imgUrl);
+              }
+            }
+          }
+          return res;
+        };
+
+        // 6) التقاط وتنفيذ أمر editAttachedImage الصادر من النموذج
         const origProcessDirectives = ai.processWorkspaceDirectives.bind(ai);
         ai.processWorkspaceDirectives = async function (rawReply) {
           if (typeof rawReply === "string" && /"tool"\s*:\s*"(?:editAttachedImage|edit_attached_image|editImage|edit_image)"/i.test(rawReply)) {
@@ -679,6 +825,18 @@
                 const parsed = JSON.parse(sanitized);
                 params = parsed?.params || {};
               } catch (_) {}
+            } else if (jsonStart !== -1) {
+              // استخراج احتياطي للمعاملات في حال انقطاع رد JSON الجزئي
+              const snippet = rawReply.slice(jsonStart);
+              const strKeys = ["bgColor", "bgGradient", "bgPrompt", "filter", "aspect", "overlayText", "textColor", "textPos"];
+              for (const k of strKeys) {
+                const m = snippet.match(new RegExp(`"${k}"\\s*:\\s*"([^"]+)"`));
+                if (m) params[k] = m[1];
+              }
+              if (/"enhance"\s*:\s*true/i.test(snippet)) params.enhance = true;
+              if (/"removeBg"\s*:\s*true/i.test(snippet)) params.removeBg = true;
+              const rotM = snippet.match(/"rotate"\s*:\s*(\d+)/);
+              if (rotM) params.rotate = Number(rotM[1]);
             }
 
             const res = await self.executeEditTool(params, ai);
@@ -689,17 +847,25 @@
           return await origProcessDirectives(rawReply);
         };
 
-        // 4) مسح ذاكرة الصورة المؤقتة عند بدء محادثة جديدة
+        // 7) تنظيف الذاكرة عند بدء محادثة جديدة أو التبديل أو الحذف
         const origStartNewChat = ai.startNewChat.bind(ai);
         ai.startNewChat = function () {
-          self.latestUploadedDataUrl = "";
+          self.pendingUploadDataUrl = "";
+          self.activeTurnImageUrl = "";
           return origStartNewChat();
         };
 
         const origOpenChatSession = ai.openChatSession.bind(ai);
         ai.openChatSession = function (sessionId) {
-          self.latestUploadedDataUrl = "";
+          self.pendingUploadDataUrl = "";
+          self.activeTurnImageUrl = "";
           return origOpenChatSession(sessionId);
+        };
+
+        const origDeleteChatSession = ai.deleteChatSession.bind(ai);
+        ai.deleteChatSession = async function (sessionId) {
+          self.sessionImageCache.delete(sessionId);
+          return await origDeleteChatSession(sessionId);
         };
       };
 
