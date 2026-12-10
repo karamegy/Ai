@@ -72,7 +72,6 @@ class KaramAiAssistant {
     this.activeSessionId = null;
     this.pendingAttachment = null;
     this.lastImageBase64 = "";
-    this.currentTurnImageBase64 = "";
     this.isBusy = false;
 
     // الصوت العربي (TTS & STT)
@@ -173,23 +172,12 @@ class KaramAiAssistant {
     return Number.isNaN(parsed.getTime()) ? "" : s;
   }
 
-  // ================= الكشف الفوري عن طلبات توليد أو تعديل الصور والفيديو (عربي + إنجليزي) =================
-  detectAiMediaGenerationRequest(text, hasImageAttachment = false) {
+  // ================= الكشف الفوري عن طلبات توليد الصور والفيديو (عربي + إنجليزي) =================
+  detectAiMediaGenerationRequest(text) {
     const clean = String(text || "").trim();
     if (!clean) return null;
 
     if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|\bapi\b|\bgs\b|\bjs\b|\bhtml\b|github|worker|وركر)/i.test(clean)) {
-      return null;
-    }
-
-    // عند إرفاق صورة: التقط فقط أوامر تحسين الجودة أو التعديل والتصميم المشابه
-    if (hasImageAttachment) {
-      const isImageEditOrEnhance =
-        /(?:ظبط|تظبيط|جودة|جوده|حسن|حسّن|تحسين|تصفية|تصفيه|وضح|توضيح|دقة|دقه|نقاء|رمم|ترميم|عدل|عدّل|تعديل|صمم|صمملي|شبه|مشابه|مشابهه|مشاله|غير|غيّر|تغيير|خلفية|خلفيه|سينمائي|سينمائيه|فلتر|اضاءة|إضاءة|enhance|upscale|restore|retouch|edit|quality|fix|similar|background|cinematic)/i.test(clean);
-
-      if (isImageEditOrEnhance) {
-        return { type: "edit_image", prompt: clean };
-      }
       return null;
     }
 
@@ -324,9 +312,7 @@ class KaramAiAssistant {
 
   async generateCloudflareMedia(type, prompt, options = {}) {
     const cleanPrompt = String(prompt || "").trim();
-    const attachedImage = String(options.imageBase64 || "").trim();
-
-    if (!cleanPrompt && !attachedImage) {
+    if (!cleanPrompt) {
       return { status: "error", message: "يرجى إدخال وصف الصورة أو الفيديو." };
     }
 
@@ -334,29 +320,19 @@ class KaramAiAssistant {
     const timeoutId = setTimeout(() => controller.abort(), 75000);
 
     try {
-      let payload;
-      if (type === "video") {
-        payload = {
-          action: "video",
-          prompt: cleanPrompt,
-          title: String(options.title || "").trim()
-        };
-      } else if (type === "edit_image" || attachedImage) {
-        payload = {
-          action: "edit_image",
-          prompt: cleanPrompt || "تحسين جودة الصورة",
-          imageBase64: attachedImage,
-          width: options.width || 768,
-          height: options.height || 768
-        };
-      } else {
-        payload = {
-          action: "image",
-          prompt: cleanPrompt,
-          width: options.width || 1024,
-          height: options.height || 1024
-        };
-      }
+      const payload =
+        type === "video"
+          ? {
+              action: "video",
+              prompt: cleanPrompt,
+              title: String(options.title || "").trim()
+            }
+          : {
+              action: "image",
+              prompt: cleanPrompt,
+              width: options.width || 1024,
+              height: options.height || 1024
+            };
 
       const res = await fetch(this.mediaWorkerUrl, {
         method: "POST",
@@ -391,7 +367,7 @@ class KaramAiAssistant {
       return {
         mediaWorkerResult: true,
         mediaType: type === "video" ? "video" : "image",
-        prompt: data.title || cleanPrompt || "صورة معدلة",
+        prompt: data.title || cleanPrompt,
         data
       };
     } catch (err) {
@@ -1013,15 +989,10 @@ class KaramAiAssistant {
       let res = null;
 
       if (toolName === "generateAiImage") {
-        res = await this.generateCloudflareMedia(
-          this.currentTurnImageBase64 ? "edit_image" : "image",
-          params.prompt || params.query || "",
-          {
-            width: params.width,
-            height: params.height,
-            imageBase64: this.currentTurnImageBase64 || ""
-          }
-        );
+        res = await this.generateCloudflareMedia("image", params.prompt || params.query || "", {
+          width: params.width,
+          height: params.height
+        });
         if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(cleanText)) {
           cleanText = "";
         }
@@ -1345,10 +1316,7 @@ class KaramAiAssistant {
       }
 
       const currentAttachment = liveFrameAttachment || this.pendingAttachment;
-      this.currentTurnImageBase64 = currentAttachment?.type === "image" ? currentAttachment.data : "";
-      if (this.currentTurnImageBase64) {
-        this.lastImageBase64 = this.currentTurnImageBase64;
-      }
+      this.lastImageBase64 = currentAttachment?.type === "image" ? currentAttachment.data : "";
 
       if (!liveFrameAttachment) {
         this.clearAttachment();
@@ -1403,18 +1371,15 @@ class KaramAiAssistant {
         }
       }
 
-      // 2) التنفيذ الفوري لطلبات توليد أو تعديل الصور والفيديو بالذكاء الاصطناعي عبر Cloudflare Worker
-      if (text && (!currentAttachment || currentAttachment.type === "image")) {
-        const hasImg = currentAttachment?.type === "image";
-        const aiGenReq = this.detectAiMediaGenerationRequest(text, hasImg);
+      // 2) التنفيذ الفوري لطلبات توليد الصور والفيديو بالذكاء الاصطناعي عبر Cloudflare Worker
+      if (!currentAttachment && text) {
+        const aiGenReq = this.detectAiMediaGenerationRequest(text);
         if (aiGenReq) {
           typingNode = this.renderTypingIndicator();
           const mediaRes = await this.generateCloudflareMedia(
             aiGenReq.type,
             aiGenReq.prompt,
-            aiGenReq.type === "video"
-              ? { title: aiGenReq.prompt }
-              : { imageBase64: hasImg ? currentAttachment.data : "" }
+            aiGenReq.type === "video" ? { title: aiGenReq.prompt } : {}
           );
           typingNode?.remove();
           typingNode = null;
@@ -1426,16 +1391,10 @@ class KaramAiAssistant {
           this.saveLocalChats();
           this.renderMessageBubble("model", replyText);
 
-          if (window.KaramFirebase?.isLoggedIn?.()) {
-            window.KaramFirebase.saveChatSession(session).catch(() => {});
-          }
-
           if (isFromLive && this.isLiveActive) {
             const speakMsg =
               aiGenReq.type === "video"
                 ? "تم تجهيز الفيديو المطلوب بنجاح."
-                : aiGenReq.type === "edit_image"
-                ? "تم تعديل الصورة المطلوبة بنجاح."
                 : "تم تصميم الصورة المطلوبة بنجاح.";
             const modelCap = document.getElementById("live-model-transcript");
             if (modelCap) modelCap.textContent = speakMsg;
@@ -1632,7 +1591,6 @@ class KaramAiAssistant {
         }, 1200);
       }
     } finally {
-      this.currentTurnImageBase64 = "";
       this.isBusy = false;
       this.setBusyState(false);
     }
