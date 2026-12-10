@@ -1,9 +1,10 @@
 /**
  * ai-core.js
  * نواة الربط المباشر لـ Karam AI (متوافق 100% مع ai-engine.js و Google Apps Script و Android Capacitor)
- * 1) الأساس أولاً: المحادثة المباشرة مع Gemini عبر GAS doPost دون تدخل قسري من البحث أو الخرائط
- * 2) بحث جوجل للويب: يعمل عبر GAS doGet (karamGoogleSearch) عند الطلب الصريح أو الروابط أو الأسعار/الأخبار اللحظية فقط
- * 3) خرائط جوجل: معزولة بالطلب الصريح ("خرائط" أو "جوجل ماب") مع خريطة لمس حرة 360°
+ * 1) الأساس أولاً: المحادثة المباشرة مع Gemini عبر GAS doPost دون تدخل قسري من البحث أو الخرائط أو يوتيوب
+ * 2) يوتيوب: مخصص لطلبات يوتيوب والأغاني والفيديوهات والأفلام والمسلسلات فقط
+ * 3) بحث جوجل للويب: يعمل عند الطلب الصريح أو الروابط أو الأسعار/الأخبار اللحظية فقط
+ * 4) خرائط جوجل: معزولة بالطلب الصريح ("خرائط" أو "جوجل ماب") مع خريطة لمس حرة 360°
  */
 (function () {
   "use strict";
@@ -106,31 +107,33 @@
     return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(cleanDomain)}&sz=128`;
   }
 
-  function hasExplicitYouTubeIntent(text) {
-    const q = String(text || "").trim();
-    return /(?:يوتيوب|يتيوب|youtube|youtu\.be|أغنية|اغنية|أغاني|اغاني|كليب|شغل\s+لي|اسمع|قناة\s+يوتيوب)/i.test(q);
-  }
-
   function hasExplicitAiArtIntent(text) {
     const q = String(text || "").trim();
     return /(?:صورة|صوره|صور|لوجو|شعار|بوستر|رسمة|ارسم|تخيل|فيديو\s+بالذكاء|ستوري\s+بورد)/i.test(q);
   }
 
-  // تفعيل وضع الخرائط المباشر فقط عند الطلب الصريح بكلمة خرائط أو جوجل ماب
+  // قسم يوتيوب: يوتيوب، أغاني، كليبات، فيديوهات، أفلام، مسلسلات، حلقات، مسرحيات، برومو
+  function hasExplicitYouTubeIntent(text) {
+    const q = String(text || "").trim();
+    if (!q || hasExplicitAiArtIntent(q)) return false;
+    return /(?:يوتيوب|يتيوب|youtube|youtu\.be|قناة\s+يوتيوب|أغنية|اغنية|أغاني|اغاني|كليب|مهرجان|شغل\s+لي|اسمع|فيديو|فيديوهات|مقطع|مقاطع|شاهد|مشاهدة|فيلم|أفلام|افلام|مسلسل|مسلسلات|حلقة|حلقات|مسرحية|برومو|تريلر|إعلان\s+فيلم|اعلان\s+فيلم|كرتون|أنمي|انمي)/i.test(q);
+  }
+
+  // قسم الخرائط: يتفعل فقط عند الطلب الصريح بكلمة خرائط أو جوجل ماب
   function hasMapsIntent(text) {
     const q = String(text || "").trim();
     if (q.length < 3 || hasExplicitYouTubeIntent(q)) return false;
     return /(?:^|[\s،؟!.:"'()\-])(?:ال)?(?:خرائط|خرايط|خريطة|خريطه)(?:\s*(?:جوجل|قوقل))?(?=$|[\s،؟!.:"'()\-])|(?:جوجل\s*ماب|قوقل\s*ماب|google\s*maps?|maps\.google|maps\.app\.goo\.gl)/i.test(q);
   }
 
-  // تفعيل بحث جوجل للويب فقط عند الطلب الصريح أو رابط URL أو بيانات لحظية متغيرة (وليس الأسئلة العامة)
+  // قسم بحث جوجل للويب: يتفعل فقط عند الطلب الصريح أو رابط URL أو بيانات لحظية متغيرة
   function isStrictWebSearchIntent(text) {
     const q = String(text || "").trim();
     if (q.length < 3 || hasMapsIntent(q) || hasExplicitYouTubeIntent(q) || hasExplicitAiArtIntent(q)) {
       return false;
     }
 
-    // استثناء طلبات البرمجة والأكواد دائماً لتذهب إلى Gemini مباشرة
+    // استثناء طلبات البرمجة والأكواد دائماً لتذهب إلى Gemini الأساسي مباشرة
     if (/(?:كود|اكواد|أكواد|برمجة|سكريبت|سكربت|دالة|خطأ\s+برمجي|\bapi\b|\bjs\b|\bhtml\b|\bcss\b|github)/i.test(q)) {
       return false;
     }
@@ -1145,6 +1148,7 @@
       this.apiKey = resolveValidGoogleApiKey();
       this._lastSearchCache = { key: "", time: 0, result: null };
       this._turnSearchExecutedAt = 0;
+      this._lastTurnWasYouTube = false;
       this._lastTurnWasMaps = false;
       this._lastMapsPlaceQuery = "";
       this._pendingCardsItems = null;
@@ -1155,6 +1159,7 @@
     }
 
     resetTurnState() {
+      this._lastTurnWasYouTube = false;
       this._lastTurnWasMaps = false;
       this._lastMapsPlaceQuery = "";
       this._pendingCardsItems = null;
@@ -2006,6 +2011,7 @@
       const cleanQ = String(rawQuery || "").trim();
       const placeQ = extractCleanPlaceQuery(cleanQ) || "شبرامنت، الجيزة";
       this._turnSearchExecutedAt = Date.now();
+      this._lastTurnWasYouTube = false;
       this._lastTurnWasMaps = true;
       this._lastMapsPlaceQuery = placeQ;
 
@@ -2135,11 +2141,15 @@
         };
       }
 
-      // 2) تصفير حالة الدور ومنع طلبات الخرائط أو بحث جوجل من التحول لتوليد صور
+      // 2) تصفير حالة الدور وتحديد المسار الصحيح دون تحويل طلبات يوتيوب/الخرائط/البحث لتوليد صور
       if (typeof assistant.detectAiMediaGenerationRequest === "function") {
         const origDetectAiGen = assistant.detectAiMediaGenerationRequest.bind(assistant);
         assistant.detectAiMediaGenerationRequest = function (text) {
           core.resetTurnState();
+          if (hasExplicitYouTubeIntent(text)) {
+            core._lastTurnWasYouTube = true;
+            return null;
+          }
           if ((hasMapsIntent(text) || isStrictWebSearchIntent(text)) && !hasExplicitAiArtIntent(text)) {
             return null;
           }
@@ -2147,25 +2157,35 @@
         };
       }
 
-      // 3) الإصلاح الجوهري: منع يوتيوب تماماً ما لم يطلب المستخدم يوتيوب صراحةً
+      // 3) قسم يوتيوب: يشتغل لطلبات يوتيوب والأغاني والفيديوهات والأفلام والمسلسلات فقط
       if (typeof assistant.detectDirectMediaRequest === "function") {
         const origDetectMedia = assistant.detectDirectMediaRequest.bind(assistant);
         assistant.detectDirectMediaRequest = function (text) {
           if (!hasExplicitYouTubeIntent(text)) {
+            core._lastTurnWasYouTube = false;
             return null;
           }
-          return origDetectMedia(text);
+          core._lastTurnWasYouTube = true;
+          return origDetectMedia(text) || origDetectMedia(`يوتيوب ${text}`);
         };
       }
 
-      // 4) التوجيه الصارم للبحث الحقيقي (خرائط أو بحث جوجل)
+      // 4) التوجيه الصارم للأقسام: يوتيوب -> مسار يوتيوب، خرائط -> خرائط، بحث -> ويب، والباقي Gemini الأساسي
       if (typeof assistant.isRealTimeQuery === "function") {
         assistant.isRealTimeQuery = function (text) {
+          if (hasExplicitYouTubeIntent(text)) {
+            core._lastTurnWasYouTube = true;
+            core._lastTurnWasMaps = false;
+            core._lastMapsPlaceQuery = "";
+            return false;
+          }
           if (hasMapsIntent(text)) {
+            core._lastTurnWasYouTube = false;
             core._lastTurnWasMaps = true;
             core._lastMapsPlaceQuery = extractCleanPlaceQuery(text);
             return true;
           }
+          core._lastTurnWasYouTube = false;
           core._lastTurnWasMaps = false;
           core._lastMapsPlaceQuery = "";
           return isStrictWebSearchIntent(text);
@@ -2188,33 +2208,44 @@
         };
       }
 
-      // 6) تنفيذ البحث: الخرائط على الخرائط، وبحث جوجل عبر GAS أو Gemini Grounding
+      // 6) تنفيذ البحث حسب القسم: يوتيوب لليوتيوب، خرائط للخرائط، وبحث جوجل للويب
       if (origSearchGoogleWeb) {
         assistant.searchGoogleWeb = async function (query, type = "web") {
           const cleanQ = String(query || "").trim();
+
+          // أ) قسم يوتيوب
+          const isYouTubeRequest =
+            type === "youtube" ||
+            core._lastTurnWasYouTube ||
+            hasExplicitYouTubeIntent(cleanQ);
+
+          if (isYouTubeRequest) {
+            core._lastTurnWasYouTube = true;
+            core._lastTurnWasMaps = false;
+            core._lastMapsPlaceQuery = "";
+            return await origSearchGoogleWeb(cleanQ, "youtube");
+          }
+
+          // ب) قسم خرائط جوجل
           const isMapsRequest =
             type === "maps" ||
             core._lastTurnWasMaps ||
             hasMapsIntent(cleanQ);
 
-          if (isMapsRequest && !hasExplicitYouTubeIntent(cleanQ)) {
+          if (isMapsRequest) {
             return await core._runMapsSearch(cleanQ, origSearchGoogleWeb);
           }
 
           core._lastTurnWasMaps = false;
           core._lastMapsPlaceQuery = "";
 
-          if (type === "youtube" && !hasExplicitYouTubeIntent(cleanQ)) {
-            type = "web";
-          }
-
           if (type !== "web") {
             return await origSearchGoogleWeb(query, type);
           }
 
+          // ج) قسم بحث جوجل للويب
           core._turnSearchExecutedAt = Date.now();
 
-          // البحث عبر GAS doGet (karamGoogleSearch) أولاً
           const gasRes = await origSearchGoogleWeb(cleanQ, "web");
           const gasItems = Array.isArray(gasRes?.items)
             ? gasRes.items
@@ -2244,7 +2275,6 @@
             };
           }
 
-          // احتياطي: البحث عبر Gemini Grounding
           if (core.hasApiKey()) {
             const apiRes = await core.searchWithGoogleApiKey(cleanQ);
             if (Array.isArray(apiRes?.items) && apiRes.items.length > 0) {
@@ -2257,7 +2287,7 @@
         };
       }
 
-      // 7) إضافة أداة googleMaps ومنع أداة youtube التلقائية بدون طلب صريح
+      // 7) ضبط قواعد التوجيه لـ Gemini الأساسي حتى يلتزم بكل قسم
       if (typeof assistant.getWorkspaceSystemPrompt === "function") {
         const origGetWsPrompt = assistant.getWorkspaceSystemPrompt.bind(assistant);
         assistant.getWorkspaceSystemPrompt = function () {
@@ -2265,7 +2295,7 @@
           return (
             base +
             '\n6) للبحث في خرائط جوجل وتحديد موقع جغرافي بدقة: [[WORKSPACE_ACTION:{"tool":"googleMaps","params":{"query":"اسم المكان والمدينة"}}]]' +
-            '\nتنبيه صارم: لا تستخدم أداة يوتيوب (youtube) إطلاقاً إلا إذا ذكر المستخدم كلمة "يوتيوب" أو "أغنية" أو "فيديو" صراحةً.'
+            '\nتنبيه صارم لتوجيه الأقسام: (أ) المحادثة العامة والأسئلة والبرمجة تُجاب مباشرة من Gemini دون أي أداة. (ب) أداة يوتيوب (youtube) تُستخدم فقط عند طلب يوتيوب أو أغنية أو فيديو أو فيلم أو مسلسل. (ج) بحث جوجل للويب يُستخدم فقط عند طلب البحث أو الأخبار/الأسعار اللحظية. (د) خرائط جوجل تُستخدم فقط عند طلب الخرائط أو المواقع.'
           );
         };
       }
@@ -2290,7 +2320,7 @@
         };
       }
 
-      // 9) اعتراض أوامر WORKSPACE_ACTION وتحويل أي استدعاء يوتيوب خاطئ إلى بحث جوجل للويب
+      // 9) اعتراض أوامر WORKSPACE_ACTION ومنع أي استدعاء يوتيوب إلا إذا كان الطلب يوتيوب فعلاً
       if (typeof assistant.processWorkspaceDirectives === "function") {
         const origProcessDirectives = assistant.processWorkspaceDirectives.bind(assistant);
         assistant.processWorkspaceDirectives = async function (rawReply) {
@@ -2298,7 +2328,7 @@
             const ytToolMatch = rawReply.match(
               /\[\[WORKSPACE_ACTION:\s*\{\s*"tool"\s*:\s*"(?:youtube|youtubeSearch|youtube_search)"[\s\S]*?\}\s*\]\]/i
             );
-            if (ytToolMatch && !hasExplicitYouTubeIntent(rawReply)) {
+            if (ytToolMatch && !core._lastTurnWasYouTube) {
               const qMatch = ytToolMatch[0].match(/"query"\s*:\s*"([^"]+)"/);
               const searchQ = qMatch ? qMatch[1] : "";
               const cleanReply = rawReply.replace(/\[\[WORKSPACE_ACTION:[\s\S]*$/g, "").trim();
@@ -2352,7 +2382,7 @@
 
           const alreadySearchedThisTurn = Date.now() - core._turnSearchExecutedAt < 8000;
 
-          if (!alreadySearchedThisTurn && core.hasApiKey()) {
+          if (!alreadySearchedThisTurn && !core._lastTurnWasYouTube && core.hasApiKey()) {
             const lastUserMsg = Array.isArray(apiContents)
               ? [...apiContents].reverse().find((m) => m && m.role === "user")
               : null;
@@ -2466,6 +2496,7 @@
                 }
               }
             }
+            core._lastTurnWasYouTube = false;
             core._lastTurnWasMaps = false;
             core._lastMapsPlaceQuery = "";
           }
