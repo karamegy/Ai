@@ -320,6 +320,7 @@ class KaramAiAssistant {
     const timeoutId = setTimeout(() => controller.abort(), 75000);
 
     try {
+      const hasSourceImage = Boolean(options.imageBase64);
       const payload =
         type === "video"
           ? {
@@ -328,8 +329,9 @@ class KaramAiAssistant {
               title: String(options.title || "").trim()
             }
           : {
-              action: "image",
+              action: hasSourceImage ? "edit_image" : "image",
               prompt: cleanPrompt,
+              ...(hasSourceImage ? { imageBase64: options.imageBase64 } : {}),
               width: options.width || 1024,
               height: options.height || 1024
             };
@@ -610,8 +612,9 @@ class KaramAiAssistant {
       '1) للبحث النصي في الإنترنت: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث","type":"web"}}]]',
       '2) لعرض صور حقيقية موجودة على الإنترنت (اكتب query بالإنجليزية دائماً لأدق النتائج): [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"english keywords","type":"image"}}]]',
       '3) لعرض فيديوهات أو أغاني من يوتيوب: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"اسم الفيديو أو الأغنية","type":"video"}}]]',
-      '4) لتوليد أو رسم أو تصميم صورة جديدة أو كتابة نص/اسم على صورة: [[WORKSPACE_ACTION:{"tool":"generateAiImage","params":{"prompt":"وصف الصورة والنص المطلوب كتابته"}}]]',
-      '5) لإنشاء فيديو متحرك بالذكاء الاصطناعي (اكتب title بالعربية القصيرة و prompt بالإنجليزية لوصف المشهد): [[WORKSPACE_ACTION:{"tool":"generateAiVideo","params":{"title":"عنوان عربي قصير","prompt":"Detailed English visual scene description"}}]]'
+      '4) لتوليد أو رسم أو تصميم صورة جديدة من الصفر أو كتابة نص/اسم على صورة: [[WORKSPACE_ACTION:{"tool":"generateAiImage","params":{"prompt":"وصف الصورة والنص المطلوب كتابته"}}]]',
+      '5) لتعديل أو تحسين جودة صورة أرفقها المستخدم (مع الحفاظ التام على ملامح الوجه والحجاب والملابس والهوية): [[WORKSPACE_ACTION:{"tool":"editAiImage","params":{"prompt":"Enhance photo quality, sharp natural details, balanced lighting, strictly preserve the exact faces, identity, expression, hijab, and clothing of the people in the original image"}}]]',
+      '6) لإنشاء فيديو متحرك بالذكاء الاصطناعي (اكتب title بالعربية القصيرة و prompt بالإنجليزية لوصف المشهد): [[WORKSPACE_ACTION:{"tool":"generateAiVideo","params":{"title":"عنوان عربي قصير","prompt":"Detailed English visual scene description"}}]]'
     ];
 
     if (hasWorkspace) {
@@ -857,6 +860,8 @@ class KaramAiAssistant {
       search_google: "googleSearch",
       generate_ai_image: "generateAiImage",
       generate_image: "generateAiImage",
+      edit_ai_image: "editAiImage",
+      edit_image: "editAiImage",
       generate_ai_video: "generateAiVideo",
       generate_video: "generateAiVideo",
       create_calendar_event: "createCalendarEvent",
@@ -993,10 +998,18 @@ class KaramAiAssistant {
       const toolName = legacyMap[directive.tool] || directive.tool;
       let res = null;
 
-      if (toolName === "generateAiImage") {
+      if (toolName === "generateAiImage" || toolName === "editAiImage") {
+        const shouldAttachOriginal =
+          Boolean(this.lastImageBase64) &&
+          (toolName === "editAiImage" ||
+            /(?:صورتي|الصورة|حافظ|حسن|تحسين|عدل|تعديل|ظبط|تظبيط|جودة|خلفية|ملامح|edit|enhance|preserve|fix)/i.test(
+              params.prompt || ""
+            ));
+
         res = await this.generateCloudflareMedia("image", params.prompt || params.query || "", {
           width: params.width,
-          height: params.height
+          height: params.height,
+          imageBase64: shouldAttachOriginal ? this.lastImageBase64 : ""
         });
         if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(cleanText)) {
           cleanText = "";
@@ -1187,6 +1200,7 @@ class KaramAiAssistant {
   startNewChat() {
     this.stopSpeaking();
     this.activeSessionId = null;
+    this.lastImageBase64 = "";
     this.clearAttachment();
     const chatBox = document.getElementById("chat-messages");
     const welcome = document.getElementById("welcome-screen");
@@ -1321,7 +1335,9 @@ class KaramAiAssistant {
       }
 
       const currentAttachment = liveFrameAttachment || this.pendingAttachment;
-      this.lastImageBase64 = currentAttachment?.type === "image" ? currentAttachment.data : "";
+      if (currentAttachment?.type === "image" && currentAttachment.data) {
+        this.lastImageBase64 = currentAttachment.data;
+      }
 
       if (!liveFrameAttachment) {
         this.clearAttachment();
@@ -1383,10 +1399,22 @@ class KaramAiAssistant {
         const aiGenReq = this.detectAiMediaGenerationRequest(text);
         if (aiGenReq) {
           typingNode = this.renderTypingIndicator();
+          const hasEditRef =
+            aiGenReq.type === "image" &&
+            Boolean(this.lastImageBase64) &&
+            /(?:صورتي|الصورة|حافظ|حسن|تحسين|عدل|تعديل|ظبط|تظبيط|جودة|خلفية|ملامح|edit|enhance|preserve|fix)/i.test(text);
+
+          const mediaOptions =
+            aiGenReq.type === "video"
+              ? { title: aiGenReq.prompt }
+              : hasEditRef
+                ? { imageBase64: this.lastImageBase64 }
+                : {};
+
           const mediaRes = await this.generateCloudflareMedia(
             aiGenReq.type,
             aiGenReq.prompt,
-            aiGenReq.type === "video" ? { title: aiGenReq.prompt } : {}
+            mediaOptions
           );
           typingNode?.remove();
           typingNode = null;
