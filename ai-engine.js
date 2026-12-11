@@ -1545,6 +1545,7 @@ class KaramAiAssistant {
       const apiContents = session.messages.slice(-7, -1).map((m) => {
         const cleanHistoryText = String(m.text || "")
           .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "[تم إنشاء فيديو بالذكاء الاصطناعي]")
+          .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, "[تم تعديل الفيديو بالذكاء الاصطناعي]")
           .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "[تم توليد صورة: $1]")
           .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "")
           .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, "[صورة]")
@@ -1739,7 +1740,16 @@ class KaramAiAssistant {
     }
 
     container.appendChild(row);
-    this.scrollToBottom();
+    if (role === "model") {
+      requestAnimationFrame(() => {
+        const lastModelMsg = document.querySelector(".msg-row.model:last-child");
+        if (lastModelMsg) {
+          lastModelMsg.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    } else {
+      this.scrollToBottom();
+    }
   }
 
   openLightbox(src) {
@@ -2111,7 +2121,12 @@ class KaramAiAssistant {
       hostEl.querySelector(".vid-speak-btn")?.addEventListener("click", () => {
         this.speakArabic(fullNarration, true);
       });
-      this.scrollToBottom();
+      const lastModelMsg = document.querySelector(".msg-row.model:last-child");
+      if (lastModelMsg) {
+        lastModelMsg.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else {
+        this.scrollToBottom();
+      }
     };
 
     const renderSceneFrame = (elapsed) => {
@@ -2274,7 +2289,12 @@ class KaramAiAssistant {
       if (playing) showScene(idx + 1);
     }, 3200);
 
-    this.scrollToBottom();
+    const lastModelMsg = document.querySelector(".msg-row.model:last-child");
+    if (lastModelMsg) {
+      lastModelMsg.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else {
+      this.scrollToBottom();
+    }
   }
 
   formatRichText(raw) {
@@ -2306,7 +2326,7 @@ class KaramAiAssistant {
                 <strong style="color:#38bdf8;font-size:0.94rem;">🎬 ${safeTitle}</strong>
                 <span style="font-size:0.74rem;color:#94a3b8;">${this.escapeHtml(info.provider || "Cloudflare + HF")}</span>
               </div>
-              <video controls playsinline autoplay muted loop src="${safeUrl}" style="width:100%;border-radius:10px;background:#000;display:block;max-height:360px;"></video>
+              <video controls playsinline autoplay muted loop src="${safeUrl}" onerror="this.parentElement.innerHTML='🎬 <em>انتهت صلاحية الجلسة المؤقتة لهذا الفيديو المعدل.</em>'" style="width:100%;border-radius:10px;background:#000;display:block;max-height:360px;"></video>
               <div style="margin-top:8px;">
                 <button type="button" class="msg-mini-btn" onclick="window.KaramAI?.downloadBubbleVideo('${safeUrl}', this)">
                   <i class="fa-solid fa-download"></i> تحميل الفيديو المعدل
@@ -2708,6 +2728,7 @@ class KaramAiAssistant {
     const clean = text
       .replace(/```[\s\S]*?```/g, " كود برمجي ")
       .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم إنشاء الفيديو المطلوب. ")
+      .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, " تم تعديل الفيديو المطلوب بنجاح. ")
       .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, " ")
       .replace(/!\[([^\]]*)\]\((?:https?:\/\/[^\s)]+|data:image\/[^)]+)\)/g, " ")
       .replace(/\[video\]\(https?:\/\/[^\s)]+\)/gi, " ")
