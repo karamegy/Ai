@@ -1,12 +1,12 @@
 /**
- * karam-image-studio.js
- * الذراع التنفيذي لتعديل الصور عبر أوامر النموذج اللغوي ومولّد الخلفيات (متوافق 100% مع ai-engine.js و Cloednew.js)
+ * karam-video-studio.js
+ * الذراع التنفيذي الموحد لتعديل الصور والفيديوهات المرفقة عبر Cloudflare Worker + Hugging Face + الكتابة العربية المتصلة
  */
 
 (function () {
   "use strict";
 
-  if (window.KaramImageStudio) return;
+  if (window.KaramMediaStudio) return;
 
   const FALLBACK_WORKER_URL = "https://karam-media.eelkady188.workers.dev/";
 
@@ -19,48 +19,69 @@
     noir: { b: 102, c: 126, s: 0, extra: "grayscale(1)" }
   };
 
-  const GRADIENT_PRESETS = {
-    royal: ["#0f172a", "#1e3a8a"],
-    sunset: ["#f59e0b", "#b91c1c"],
-    clean: ["#ffffff", "#e2e8f0"],
-    emerald: ["#064e3b", "#10b981"],
-    purple: ["#311042", "#7c3aed"]
-  };
-
-  class KaramAiImageEngine {
+  class KaramAiMediaStudioEngine {
     constructor() {
       this.sessionImageCache = new Map();
+      this.sessionVideoCache = new Map();
+
       this.pendingUploadDataUrl = "";
       this.activeTurnImageUrl = "";
+
+      this.pendingVideoUrl = "";
+      this.activeTurnVideoUrl = "";
+
       this.lastUserPrompt = "";
 
       this.bindFileCapture();
       this.attachToAssistant();
     }
 
-    getWorkerUrl() {
-      return (window.KaramAI?.mediaWorkerUrl || FALLBACK_WORKER_URL).trim();
+    getWorkerUrl(aiInstance = null) {
+      return (
+        aiInstance?.mediaWorkerUrl ||
+        window.KaramAI?.mediaWorkerUrl ||
+        FALLBACK_WORKER_URL
+      ).trim();
     }
 
-    // ================= التقاط الصورة الأصلية بأعلى جودة قبل التصغير =================
+    // ================= التقاط الصورة أو الفيديو المرفق بأعلى جودة =================
     bindFileCapture() {
       const captureFromInput = (e) => {
         const file = e.target?.files?.[0];
-        if (!file || !file.type?.startsWith("image/")) {
+        if (!file) {
           this.pendingUploadDataUrl = "";
+          this.pendingVideoUrl = "";
           return;
         }
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === "string" && reader.result.startsWith("data:image/")) {
-            this.pendingUploadDataUrl = reader.result;
+
+        if (file.type?.startsWith("video/")) {
+          this.pendingUploadDataUrl = "";
+          try {
+            this.pendingVideoUrl = URL.createObjectURL(file);
+          } catch (_) {
+            this.pendingVideoUrl = "";
           }
-        };
-        reader.readAsDataURL(file);
+          return;
+        }
+
+        if (file.type?.startsWith("image/")) {
+          this.pendingVideoUrl = "";
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === "string" && reader.result.startsWith("data:image/")) {
+              this.pendingUploadDataUrl = reader.result;
+            }
+          };
+          reader.readAsDataURL(file);
+          return;
+        }
+
+        this.pendingUploadDataUrl = "";
+        this.pendingVideoUrl = "";
       };
 
       const attachListeners = () => {
-        ["camera-input", "image-input", "file-input"].forEach((id) => {
+        ["camera-input", "image-input", "video-input", "file-input"].forEach((id) => {
           const el = document.getElementById(id);
           if (el && !el.dataset.kisBound) {
             el.dataset.kisBound = "1";
@@ -73,6 +94,7 @@
           removeBtn.dataset.kisRemoveBound = "1";
           removeBtn.addEventListener("click", () => {
             this.pendingUploadDataUrl = "";
+            this.pendingVideoUrl = "";
           });
         }
       };
@@ -142,8 +164,49 @@
       return "";
     }
 
+    // ================= استخراج أحدث فيديو نشط في الجلسة =================
+    resolveTargetVideoUrl(aiInstance) {
+      const ai = aiInstance || window.KaramAI;
+      const session = ai?.getActiveSession?.();
+      const sid = session?.id || ai?.activeSessionId || "";
+
+      if (this.activeTurnVideoUrl) {
+        if (sid) this.sessionVideoCache.set(sid, this.activeTurnVideoUrl);
+        return this.activeTurnVideoUrl;
+      }
+
+      if (this.pendingVideoUrl) {
+        if (sid) this.sessionVideoCache.set(sid, this.pendingVideoUrl);
+        return this.pendingVideoUrl;
+      }
+
+      if (ai?.pendingAttachment?.type === "video" && ai.pendingAttachment.previewUrl) {
+        if (sid) this.sessionVideoCache.set(sid, ai.pendingAttachment.previewUrl);
+        return ai.pendingAttachment.previewUrl;
+      }
+
+      if (sid && this.sessionVideoCache.has(sid)) {
+        const cached = this.sessionVideoCache.get(sid);
+        if (cached) return cached;
+      }
+
+      const msgs = Array.isArray(session?.messages) ? [...session.messages].reverse() : [];
+      for (const m of msgs) {
+        if (m.videoUrl) {
+          if (sid) this.sessionVideoCache.set(sid, m.videoUrl);
+          return m.videoUrl;
+        }
+      }
+
+      return "";
+    }
+
     hasActiveSessionImage(aiInstance) {
       return Boolean(this.resolveTargetImageDataUrl(aiInstance));
+    }
+
+    hasActiveSessionVideo(aiInstance) {
+      return Boolean(this.resolveTargetVideoUrl(aiInstance));
     }
 
     isExplicitCropRequest(text) {
@@ -152,6 +215,7 @@
       );
     }
 
+    // تمييز طلبات تعديل الصورة الحقيقية عن السؤال العادي
     isImageEditIntent(text) {
       const clean = String(text || "").trim();
       if (!clean) return false;
@@ -160,69 +224,524 @@
         /(?:صورة\s+جديدة|صوره\s+جديده|ارسم\s+لي|ارسملي|تخيل\s+لي|ولد\s+صورة|أنشئ\s+صورة|انشئ\s+صورة)/i.test(clean);
       if (explicitNewGen) return false;
 
-      return /(?:الصورة|الصوره|عليها|فوقها|فيها|خلفيتها|الخلفية|الخلفيه|خلفية|خلفيه|جودتها|الجودة|الجوده|إضاءتها|اضاءتها|الإضاءة|الاضاءة|ألوانها|الوانها|الألوان|الالوان|قصها|تدويرها|قلبها|تعديل|عدلها|عدلي|فلتر|عزل|شيل|احذف|امسح|نقي|وضح|حسن|حسّن|اقلب|دور|دوّر|ابيض\s*واسود|أبيض\s*وأسود|اكتب\s+(?:عليها|فوقها|على|فوق|اسم|كلمة|عبارة|نص))/i.test(
+      const isQuestionOnly =
+        /^(?:ما|ماذا|مين|من|هل|كم|كيف|أين|فين|اشرح|صف|حلل|اقرأ|استخرج|لخص|ترجم)\b/i.test(clean) &&
+        !/(?:عدل|عدّل|غير|غيّر|بدل|بدّل|حول|حوّل|شيل|احذف|امسح|اضف|أضف|حط|لبس|لبّس|اجعل|خلي|خلّي|حسن|حسّن|قص|دور|اقلب|اكتب)/i.test(clean);
+      if (isQuestionOnly) return false;
+
+      return /(?:تعديل|عدل|عدّل|عدلي|غير|غيّر|بدل|بدّل|حول|حوّل|شيل|احذف|امسح|اضف|أضف|حط|لبس|لبّس|اجعل|خلي|خلّي|خلفيتها|الخلفية|الخلفيه|جودتها|إضاءتها|اضاءتها|ألوانها|الوانها|قصها|تدويرها|قلبها|فلتر|عزل|نقي|وضح|حسن|حسّن|اقلب|دور|دوّر|ابيض\s*واسود|أبيض\s*وأسود|كرتون|انمي|أنمي|رسمة|اكتب\s+(?:عليها|فوقها|على|فوق|اسم|كلمة|عبارة|نص))/i.test(
         clean
       );
     }
 
-    // ================= محلل احتياطي في حال نسي النموذج كتابة وسم التنفيذ =================
-    inferFallbackEditsFromText(userText) {
-      const t = String(userText || "").trim();
-      const edits = {};
+    // تمييز طلبات تعديل الفيديو المرفق عن السؤال عنه
+    isVideoEditIntent(text) {
+      const clean = String(text || "").trim();
+      if (!clean) return false;
 
-      if (/(?:حسن|حسّن|جودة|جوده|وضح|نقي|اضاءة|إضاءة|enhance)/i.test(t)) {
-        edits.enhance = true;
-      }
+      const isQuestionOnly =
+        /^(?:ما|ماذا|مين|من|هل|كم|كيف|أين|فين|اشرح|صف|حلل|لخص|ترجم)\b/i.test(clean) &&
+        !/(?:عدل|عدّل|غير|غيّر|بدل|بدّل|حول|حوّل|شيل|احذف|اضف|أضف|حط|اجعل|خلي|خلّي|حسن|حسّن|قص|دور|اقلب|اكتب|منتج)/i.test(clean);
+      if (isQuestionOnly) return false;
 
-      if (/(?:شيل|احذف|امسح|فرغ|تفريغ)\s*(?:ال)?خلفي[ةه]/i.test(t)) {
-        edits.removeBg = true;
-      }
-
-      if (/(?:عزل|ضباب|بلور|blur)/i.test(t)) {
-        edits.bgBlur = 18;
-      }
-
-      const bgMatch = t.match(
-        /(?:اضاف[ةه]|اضف|أضف|حط|غير|غيّر|بدل|بدّل|خلي|اجعل)?\s*(?:لها\s+|ال)?خلفي[ةه]\s*(?:لـ|ل|من|في|على|بـ|ب)?\s*([^\n،.؟!]+)/i
+      return /(?:تعديل|عدل|عدّل|عدلي|منتج|مونتاج|غير|غيّر|بدل|بدّل|حول|حوّل|شيل|احذف|اضف|أضف|حط|اجعل|خلي|خلّي|خلفيته|الخلفية|الخلفيه|جودته|إضاءته|اضاءته|ألوانه|الوانه|قصه|تدويره|قلبه|فلتر|نقي|وضح|حسن|حسّن|اقلب|دور|دوّر|ابيض\s*واسود|أبيض\s*وأسود|كرتون|انمي|أنمي|سينمائي|ذهبي|اكتب\s+(?:عليه|فوقه|على|فوق|اسم|كلمة|عبارة|نص))/i.test(
+        clean
       );
-      if (bgMatch && bgMatch[1] && !edits.bgBlur && !edits.removeBg) {
-        const bgDesc = bgMatch[1].trim();
-        if (/بيضاء|ابيض|أبيض/i.test(bgDesc)) edits.bgColor = "#ffffff";
-        else if (/سوداء|اسود|أسود/i.test(bgDesc)) edits.bgColor = "#090d16";
-        else if (/زرقاء|ازرق|أزرق/i.test(bgDesc)) edits.bgColor = "#1e3a8a";
-        else if (/خضراء|اخضر|أخضر/i.test(bgDesc)) edits.bgColor = "#065f46";
-        else edits.bgPrompt = bgDesc;
-      }
-
-      if (/ابيض\s*واسود|أبيض\s*وأسود|noir/i.test(t)) edits.filter = "noir";
-      else if (/ذهبي|دافئ|golden/i.test(t)) edits.filter = "golden";
-      else if (/سينمائي|cinematic/i.test(t)) edits.filter = "cinematic";
-      else if (/استوديو|studio/i.test(t)) edits.filter = "studio";
-
-      const rotMatch = t.match(/(?:دور|دوّر|لف|تدوير)\S*\s*(90|180|270)/);
-      if (rotMatch) edits.rotate = Number(rotMatch[1]);
-      if (/اقلب\s*افقي|أفقي/i.test(t)) edits.flipH = true;
-      if (/اقلب\s*عمودي|رأسي/i.test(t)) edits.flipV = true;
-
-      const textMatch = t.match(/اكتب\s+(?:عليها|فوقها|على|فوق)?\s*[:«"']?\s*([^\n،.؟!«»"']+)/i);
-      if (textMatch && textMatch[1]) {
-        edits.overlayText = textMatch[1].replace(/^(?:اسم|كلمة|عبارة)\s+/i, "").trim();
-      }
-
-      if (this.isExplicitCropRequest(t)) {
-        const asp = t.match(/\b(1:1|4:5|16:9|9:16|3:4|4:3)\b/);
-        if (asp) edits.aspect = asp[1];
-        else if (/مربع/i.test(t)) edits.aspect = "1:1";
-        else if (/ستوري/i.test(t)) edits.aspect = "9:16";
-      }
-
-      if (Object.keys(edits).length === 0) {
-        edits.enhance = true;
-      }
-      return edits;
     }
 
-    // ================= تحسين الجودة والحدة والإضاءة الذكية مع الحفاظ على الملامح =================
+    isPureLocalTransform(params = {}, userText = "") {
+      const hasSemanticInstruction = Boolean(
+        (params.editPrompt && String(params.editPrompt).trim()) ||
+        (params.bgPrompt && String(params.bgPrompt).trim()) ||
+        params.removeBg ||
+        params.bgColor ||
+        params.bgGradient ||
+        Number(params.bgBlur) > 0
+      );
+      if (hasSemanticInstruction) return false;
+
+      const hasLocalOp = Boolean(
+        params.rotate ||
+        params.flipH ||
+        params.flipV ||
+        params.aspect ||
+        params.overlayText ||
+        (params.filter && params.filter !== "none") ||
+        params.enhance
+      );
+
+      if (!hasLocalOp) return false;
+
+      if (/(?:خلفية|خلفيه|ملابس|بدلة|قميص|شعر|نظارة|ابتسامة|كرتون|انمي|أنمي|شخص|مكان|بحر|قمر|ليل|سيارة|حول|حوّل|غير|غيّر|بدل|بدّل|اضف|أضف|شيل|احذف|امسح|اجعل|خلي)/i.test(userText)) {
+        return false;
+      }
+
+      return true;
+    }
+
+    loadSafeImage(src) {
+      return new Promise((resolve) => {
+        if (!src) {
+          resolve(null);
+          return;
+        }
+        const im = new Image();
+        if (!src.startsWith("data:")) {
+          im.crossOrigin = "anonymous";
+        }
+        im.onload = () => resolve(im);
+        im.onerror = () => resolve(null);
+        im.src = src;
+      });
+    }
+
+    async prepareImageForWorker(sourceDataUrl, maxDim = 1024) {
+      const img = await this.loadSafeImage(sourceDataUrl);
+      if (!img) {
+        const mime = (sourceDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/) || [])[1] || "image/jpeg";
+        const base64 = sourceDataUrl.includes(",") ? sourceDataUrl.split(",")[1] : sourceDataUrl;
+        return { mimeType: mime, data: base64 };
+      }
+
+      let w = img.naturalWidth || img.width;
+      let h = img.naturalHeight || img.height;
+      if (w > maxDim || h > maxDim) {
+        if (w > h) {
+          h = Math.round((h * maxDim) / w);
+          w = maxDim;
+        } else {
+          w = Math.round((w * maxDim) / h);
+          h = maxDim;
+        }
+      }
+
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+      const jpegUrl = canvas.toDataURL("image/jpeg", 0.9);
+      return {
+        mimeType: "image/jpeg",
+        data: jpegUrl.split(",")[1]
+      };
+    }
+
+    // ================= استخراج إطارات رئيسية عالية الدقة من الفيديو المرفق =================
+    async extractVideoKeyframes(videoUrl, frameCount = 4, maxDim = 768) {
+      return new Promise((resolve) => {
+        if (!videoUrl) {
+          resolve({ frames: [], duration: 0, width: 768, height: 432 });
+          return;
+        }
+
+        const video = document.createElement("video");
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = "auto";
+        video.crossOrigin = "anonymous";
+        video.src = videoUrl;
+
+        const cleanup = () => {
+          try {
+            video.pause();
+            video.removeAttribute("src");
+            video.load();
+          } catch (_) {}
+        };
+
+        const timeoutTimer = setTimeout(() => {
+          cleanup();
+          resolve({ frames: [], duration: 0, width: 768, height: 432 });
+        }, 18000);
+
+        video.onerror = () => {
+          clearTimeout(timeoutTimer);
+          cleanup();
+          resolve({ frames: [], duration: 0, width: 768, height: 432 });
+        };
+
+        video.onloadedmetadata = async () => {
+          const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 3;
+          let w = video.videoWidth || 768;
+          let h = video.videoHeight || 432;
+          if (w > maxDim || h > maxDim) {
+            if (w > h) {
+              h = Math.round((h * maxDim) / w);
+              w = maxDim;
+            } else {
+              w = Math.round((w * maxDim) / h);
+              h = maxDim;
+            }
+          }
+
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+
+          const frames = [];
+          const timestamps = [];
+          for (let i = 0; i < frameCount; i++) {
+            const ratio = (i + 0.5) / frameCount;
+            timestamps.push(Math.min(Math.max(0.05, duration * ratio), Math.max(0.1, duration - 0.08)));
+          }
+
+          const seekTo = (t) =>
+            new Promise((resSeek) => {
+              let done = false;
+              const finish = () => {
+                if (!done) {
+                  done = true;
+                  resSeek();
+                }
+              };
+              const st = setTimeout(finish, 2500);
+              video.onseeked = () => {
+                clearTimeout(st);
+                finish();
+              };
+              try {
+                video.currentTime = t;
+              } catch (_) {
+                clearTimeout(st);
+                finish();
+              }
+            });
+
+          for (const t of timestamps) {
+            await seekTo(t);
+            try {
+              ctx.drawImage(video, 0, 0, w, h);
+              const dataUrl = canvas.toDataURL("image/jpeg", 0.88);
+              frames.push(dataUrl);
+            } catch (_) {}
+          }
+
+          clearTimeout(timeoutTimer);
+          cleanup();
+          resolve({ frames, duration, width: w, height: h });
+        };
+      });
+    }
+
+    // ================= إرسال الصورة المرفقة إلى Cloudflare Worker + Hugging Face =================
+    async editImageWithCloudflareAI(sourceDataUrl, instructionText, aiInstance = null) {
+      const workerUrl = this.getWorkerUrl(aiInstance);
+      if (!workerUrl) {
+        return { ok: false, error: "رابط خادم Cloudflare Worker غير مضبوط." };
+      }
+
+      const prepared = await this.prepareImageForWorker(sourceDataUrl, 1024);
+      if (!prepared?.data) {
+        return { ok: false, error: "تعذر قراءة بيانات الصورة المرفقة." };
+      }
+
+      const cleanInstruction =
+        String(instructionText || "").trim() ||
+        "Enhance lighting, clarity, and overall quality naturally.";
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 75000);
+
+      try {
+        const res = await fetch(workerUrl, {
+          method: "POST",
+          signal: controller.signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "edit",
+            prompt: cleanInstruction,
+            rawPrompt: this.lastUserPrompt || cleanInstruction,
+            imageBase64: prepared.data,
+            mimeType: prepared.mimeType,
+            strength: 0.65
+          })
+        });
+
+        clearTimeout(timer);
+
+        const rawText = await res.text();
+        let data = {};
+        try {
+          data = JSON.parse(rawText);
+        } catch (_) {
+          return {
+            ok: false,
+            error: "تعذر قراءة استجابة خادم Cloudflare Worker."
+          };
+        }
+
+        if (!res.ok || data.ok === false || data.error) {
+          const msg =
+            data.error?.message ||
+            (typeof data.error === "string" ? data.error : `خطأ من خادم Cloudflare (${res.status})`);
+          return { ok: false, error: msg };
+        }
+
+        const resultDataUrl =
+          data.dataUrl ||
+          data.imageUrl ||
+          (data.imageBase64
+            ? `data:${data.mimeType || "image/png"};base64,${data.imageBase64}`
+            : "");
+
+        if (!resultDataUrl) {
+          return { ok: false, error: "لم يُرجع خادم Cloudflare الصورة المعدلة." };
+        }
+
+        return {
+          ok: true,
+          dataUrl: resultDataUrl,
+          provider: data.provider || "Cloudflare + Hugging Face"
+        };
+      } catch (err) {
+        clearTimeout(timer);
+        return {
+          ok: false,
+          error:
+            err?.name === "AbortError"
+              ? "استغرق تعديل الصورة على Cloudflare وقتاً طويلاً، يرجى المحاولة مرة أخرى."
+              : err?.message || "تعذر الاتصال بخادم Cloudflare Worker."
+        };
+      }
+    }
+
+    // ================= إرسال إطارات الفيديو المرفق إلى Cloudflare + Hugging Face =================
+    async editVideoFramesWithCloudflareAI(framesDataUrls, instructionText, aiInstance = null) {
+      const workerUrl = this.getWorkerUrl(aiInstance);
+      if (!workerUrl) {
+        return { ok: false, error: "رابط خادم Cloudflare Worker غير مضبوط." };
+      }
+
+      const cleanInstruction =
+        String(instructionText || "").trim() ||
+        "Enhance video lighting, colors and visual quality naturally.";
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 85000);
+
+      try {
+        const res = await fetch(workerUrl, {
+          method: "POST",
+          signal: controller.signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "edit_video",
+            prompt: cleanInstruction,
+            rawPrompt: this.lastUserPrompt || cleanInstruction,
+            framesBase64: framesDataUrls.map((u) => (u.includes(",") ? u.split(",")[1] : u)),
+            strength: 0.6
+          })
+        });
+
+        clearTimeout(timer);
+
+        const rawText = await res.text();
+        let data = {};
+        try {
+          data = JSON.parse(rawText);
+        } catch (_) {
+          return { ok: false, error: "تعذر قراءة استجابة خادم Cloudflare Worker للفيديو." };
+        }
+
+        if (!res.ok || data.ok === false || data.error) {
+          const msg =
+            data.error?.message ||
+            (typeof data.error === "string" ? data.error : `خطأ من خادم Cloudflare (${res.status})`);
+          return { ok: false, error: msg };
+        }
+
+        const editedFrames = Array.isArray(data.editedFrames) ? data.editedFrames : [];
+        if (editedFrames.length === 0) {
+          return { ok: false, error: "لم يُرجع خادم Cloudflare إطارات الفيديو المعدلة." };
+        }
+
+        return {
+          ok: true,
+          editedFrames,
+          provider: data.provider || "Cloudflare + Hugging Face"
+        };
+      } catch (err) {
+        clearTimeout(timer);
+        return {
+          ok: false,
+          error:
+            err?.name === "AbortError"
+              ? "استغرق تعديل الفيديو وقتاً طويلاً، يرجى المحاولة مرة أخرى."
+              : err?.message || "تعذر الاتصال بخادم Cloudflare Worker."
+        };
+      }
+    }
+
+    // ================= دمج الإطارات المعدلة في ملف فيديو حقيقي قابل للتشغيل والتحميل =================
+    async compileFramesToVideoBlobUrl(frameDataUrls, params = {}) {
+      const loadedImgs = await Promise.all(frameDataUrls.map((u) => this.loadSafeImage(u)));
+      const readyImgs = loadedImgs.filter(Boolean);
+      if (readyImgs.length === 0) return "";
+
+      const canRecord =
+        typeof MediaRecorder !== "undefined" &&
+        typeof HTMLCanvasElement.prototype.captureStream === "function";
+
+      if (!canRecord) return "";
+
+      const canvas = document.createElement("canvas");
+      canvas.width = 854;
+      canvas.height = 480;
+      canvas.style.cssText = "position:fixed;left:-9999px;top:0;width:854px;height:480px;opacity:0;pointer-events:none;";
+      document.body.appendChild(canvas);
+      const ctx = canvas.getContext("2d");
+
+      const mimeCandidates = ["video/webm;codecs=vp8", "video/webm", "video/mp4"];
+      const selectedMime =
+        mimeCandidates.find((m) => {
+          try {
+            return MediaRecorder.isTypeSupported(m);
+          } catch (_) {
+            return false;
+          }
+        }) || "";
+
+      let stream;
+      let recorder;
+      try {
+        stream = canvas.captureStream(24);
+        recorder = selectedMime
+          ? new MediaRecorder(stream, { mimeType: selectedMime, videoBitsPerSecond: 2200000 })
+          : new MediaRecorder(stream);
+      } catch (_) {
+        try { canvas.remove(); } catch (_) {}
+        return "";
+      }
+
+      const chunks = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+
+      const preset = FILTER_PRESETS[params.filter] || FILTER_PRESETS.none;
+      const caption = String(params.overlayText || "").trim();
+      const sceneDurationMs = 1800;
+      const totalDurationMs = readyImgs.length * sceneDurationMs;
+
+      const drawFrame = (elapsed) => {
+        const idx = Math.min(readyImgs.length - 1, Math.floor(elapsed / sceneDurationMs));
+        const progress = (elapsed % sceneDurationMs) / sceneDurationMs;
+        const img = readyImgs[idx];
+
+        ctx.fillStyle = "#060a13";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        const zoom = 1.0 + progress * 0.08;
+        const panX = (idx % 2 === 0 ? -1 : 1) * progress * 12;
+        const drawW = canvas.width * zoom;
+        const drawH = canvas.height * zoom;
+        const ox = (canvas.width - drawW) / 2 + panX;
+        const oy = (canvas.height - drawH) / 2;
+
+        ctx.save();
+        try {
+          ctx.filter = `brightness(${preset.b}%) contrast(${preset.c}%) saturate(${preset.s}%) ${preset.extra}`.trim();
+        } catch (_) {}
+        if (params.flipH || params.flipV) {
+          ctx.translate(params.flipH ? canvas.width : 0, params.flipV ? canvas.height : 0);
+          ctx.scale(params.flipH ? -1 : 1, params.flipV ? -1 : 1);
+        }
+        ctx.drawImage(img, ox, oy, drawW, drawH);
+        ctx.restore();
+
+        if (caption) {
+          const isAr = /[\u0600-\u06FF]/.test(caption);
+          const fontSize = 30;
+          ctx.save();
+          ctx.direction = isAr ? "rtl" : "ltr";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.font = isAr
+            ? `800 ${fontSize}px "Cairo", "Tajawal", "Noto Sans Arabic", Tahoma, sans-serif`
+            : `800 ${fontSize}px "Poppins", "Segoe UI", Arial, sans-serif`;
+
+          const tx = canvas.width / 2;
+          const ty = canvas.height - 54;
+          const boxW = Math.min(canvas.width * 0.88, ctx.measureText(caption).width + 36);
+          ctx.fillStyle = "rgba(6, 10, 19, 0.72)";
+          ctx.beginPath();
+          this.drawRoundedRect(ctx, tx - boxW / 2, ty - 24, boxW, 48, 12);
+          ctx.fill();
+
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = "rgba(0,0,0,0.9)";
+          ctx.strokeText(caption, tx, ty, canvas.width * 0.84);
+          ctx.fillStyle = params.textColor || "#ffffff";
+          ctx.fillText(caption, tx, ty, canvas.width * 0.84);
+          ctx.restore();
+        }
+
+        const track = stream.getVideoTracks()[0];
+        if (track && typeof track.requestFrame === "function") {
+          track.requestFrame();
+        }
+      };
+
+      return await new Promise((resolve) => {
+        let settled = false;
+        const finish = (url) => {
+          if (settled) return;
+          settled = true;
+          try { canvas.remove(); } catch (_) {}
+          resolve(url);
+        };
+
+        recorder.onerror = () => finish("");
+        recorder.onstop = () => {
+          if (chunks.length === 0) {
+            finish("");
+            return;
+          }
+          const finalMime = recorder.mimeType || selectedMime || "video/webm";
+          const blob = new Blob(chunks, { type: finalMime });
+          if (blob.size < 800) {
+            finish("");
+            return;
+          }
+          finish(URL.createObjectURL(blob));
+        };
+
+        try {
+          drawFrame(0);
+          recorder.start(200);
+        } catch (_) {
+          finish("");
+          return;
+        }
+
+        const start = Date.now();
+        const interval = setInterval(() => {
+          const elapsed = Date.now() - start;
+          if (elapsed >= totalDurationMs) {
+            clearInterval(interval);
+            try {
+              if (recorder.state !== "inactive") recorder.stop();
+            } catch (_) {
+              finish("");
+            }
+            return;
+          }
+          drawFrame(elapsed);
+        }, 42);
+
+        setTimeout(() => {
+          clearInterval(interval);
+          try {
+            if (recorder.state !== "inactive") recorder.stop();
+          } catch (_) {
+            finish("");
+          }
+        }, totalDurationMs + 2500);
+      });
+    }
+
+    // ================= تحسين الجودة المحلي السريع =================
     enhanceImagePixels(canvas, strength = 0.85) {
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
       const w = canvas.width;
@@ -242,24 +761,16 @@
       if (totalPixels > 0) {
         const lowCut = totalPixels * 0.02;
         const highCut = totalPixels * 0.985;
-        let acc = 0;
-        let minLum = 0;
-        let maxLum = 255;
+        let acc = 0, minLum = 0, maxLum = 255;
 
         for (let i = 0; i < 256; i++) {
           acc += hist[i];
-          if (acc >= lowCut) {
-            minLum = i;
-            break;
-          }
+          if (acc >= lowCut) { minLum = i; break; }
         }
         acc = 0;
         for (let i = 0; i < 256; i++) {
           acc += hist[i];
-          if (acc >= highCut) {
-            maxLum = i;
-            break;
-          }
+          if (acc >= highCut) { maxLum = i; break; }
         }
 
         const span = Math.max(45, maxLum - minLum);
@@ -277,198 +788,7 @@
         }
       }
 
-      const src = new Uint8ClampedArray(data);
-      const sharpAmt = Math.min(0.45, 0.28 * strength);
-      const centerWeight = 1 + 4 * sharpAmt;
-      const sideWeight = -sharpAmt;
-
-      for (let y = 1; y < h - 1; y++) {
-        for (let x = 1; x < w - 1; x++) {
-          const idx = (y * w + x) * 4;
-          if (src[idx + 3] < 20) continue;
-
-          const top = ((y - 1) * w + x) * 4;
-          const bot = ((y + 1) * w + x) * 4;
-          const left = (y * w + (x - 1)) * 4;
-          const right = (y * w + (x + 1)) * 4;
-
-          for (let c = 0; c < 3; c++) {
-            const val =
-              src[idx + c] * centerWeight +
-              (src[top + c] + src[bot + c] + src[left + c] + src[right + c]) * sideWeight;
-            data[idx + c] = Math.max(0, Math.min(255, Math.round(val)));
-          }
-        }
-      }
-
       ctx.putImageData(imgData, 0, 0);
-    }
-
-    // ================= خوارزمية عزل الخلفية الذكية + تنظيف الحواف من الهالة =================
-    floodRemoveColors(imgData, seeds, targetColors, tolerance, feather) {
-      const w = imgData.width;
-      const h = imgData.height;
-      const data = imgData.data;
-      const visited = new Uint8Array(w * h);
-      const queue = new Int32Array(w * h);
-      let head = 0;
-      let tail = 0;
-
-      const maxDist = tolerance * 1.48;
-      const softDist = maxDist + feather * 1.35;
-
-      const colorDist = (idx) => {
-        const r = data[idx];
-        const g = data[idx + 1];
-        const b = data[idx + 2];
-        let minD = 9999;
-        for (let i = 0; i < targetColors.length; i++) {
-          const tc = targetColors[i];
-          const dr = r - tc[0];
-          const dg = g - tc[1];
-          const db = b - tc[2];
-          const d = Math.sqrt(0.3 * dr * dr + 0.59 * dg * dg + 0.11 * db * db) * 1.72;
-          if (d < minD) minD = d;
-        }
-        return minD;
-      };
-
-      for (const [x, y] of seeds) {
-        const pos = y * w + x;
-        if (!visited[pos]) {
-          visited[pos] = 1;
-          queue[tail++] = pos;
-        }
-      }
-
-      while (head < tail) {
-        const pos = queue[head++];
-        const idx = pos * 4;
-        if (data[idx + 3] === 0) continue;
-
-        const d = colorDist(idx);
-        if (d <= maxDist) {
-          data[idx + 3] = 0;
-          const x = pos % w;
-          const y = (pos - x) / w;
-
-          if (x > 0 && !visited[pos - 1]) { visited[pos - 1] = 1; queue[tail++] = pos - 1; }
-          if (x < w - 1 && !visited[pos + 1]) { visited[pos + 1] = 1; queue[tail++] = pos + 1; }
-          if (y > 0 && !visited[pos - w]) { visited[pos - w] = 1; queue[tail++] = pos - w; }
-          if (y < h - 1 && !visited[pos + w]) { visited[pos + w] = 1; queue[tail++] = pos + w; }
-        } else if (d <= softDist && feather > 0) {
-          const ratio = (d - maxDist) / (softDist - maxDist);
-          data[idx + 3] = Math.min(data[idx + 3], Math.round(255 * ratio * ratio));
-        }
-      }
-
-      // تنظيف الحواف من الهالة البيضاء/الرمادية (Color Decontamination)
-      const copy = new Uint8ClampedArray(data);
-      for (let y = 2; y < h - 2; y++) {
-        for (let x = 2; x < w - 2; x++) {
-          const idx = (y * w + x) * 4;
-          const alpha = copy[idx + 3];
-          if (alpha > 0 && alpha < 245) {
-            let bestR = copy[idx];
-            let bestG = copy[idx + 1];
-            let bestB = copy[idx + 2];
-            let foundSolid = false;
-
-            for (let dy = -2; dy <= 2 && !foundSolid; dy++) {
-              for (let dx = -2; dx <= 2; dx++) {
-                const nIdx = ((y + dy) * w + (x + dx)) * 4;
-                if (copy[nIdx + 3] >= 250) {
-                  bestR = copy[nIdx];
-                  bestG = copy[nIdx + 1];
-                  bestB = copy[nIdx + 2];
-                  foundSolid = true;
-                  break;
-                }
-              }
-            }
-
-            if (foundSolid) {
-              data[idx] = bestR;
-              data[idx + 1] = bestG;
-              data[idx + 2] = bestB;
-            }
-          }
-        }
-      }
-    }
-
-    // ================= تحميل الصورة بأمان تام على WebView الأندرويد والمتصفحات =================
-    loadSafeImage(src) {
-      return new Promise((resolve) => {
-        if (!src) {
-          resolve(null);
-          return;
-        }
-        const im = new Image();
-        if (!src.startsWith("data:")) {
-          im.crossOrigin = "anonymous";
-        }
-        im.onload = () => resolve(im);
-        im.onerror = () => resolve(null);
-        im.src = src;
-      });
-    }
-
-    // ================= توليد خلفية نقية عبر Cloednew.js بدون أي أشخاص إضافيين =================
-    async generateBackgroundImage(bgPrompt, targetW = 768, targetH = 768) {
-      const rawPrompt = String(bgPrompt || "").trim();
-      if (!rawPrompt) return null;
-
-      const sceneryPrompt = /no\s+people/i.test(rawPrompt)
-        ? rawPrompt
-        : `${rawPrompt}, empty background scenery only, no people, no humans, no faces, photorealistic`;
-
-      const workerUrl = this.getWorkerUrl();
-      const attemptPrompts = [
-        sceneryPrompt,
-        "glowing full moon in a starry night sky, empty background scenery only, no people, realistic"
-      ];
-
-      for (const promptToSend of attemptPrompts) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 32000);
-
-        try {
-          const res = await fetch(workerUrl, {
-            method: "POST",
-            signal: controller.signal,
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              action: "image",
-              prompt: promptToSend,
-              width: Math.min(1024, Math.max(512, targetW)),
-              height: Math.min(1024, Math.max(512, targetH))
-            })
-          });
-          clearTimeout(timer);
-
-          if (!res.ok) continue;
-          const data = await res.json();
-          if (data?.ok === false) continue;
-
-          const first = Array.isArray(data?.images) && data.images[0] ? data.images[0] : data;
-          const dataUrl =
-            typeof first === "string"
-              ? first
-              : first.dataUrl ||
-                first.imageUrl ||
-                (first.imageBase64 ? `data:${first.mimeType || "image/jpeg"};base64,${first.imageBase64}` : "");
-
-          if (!dataUrl) continue;
-
-          const loadedImg = await this.loadSafeImage(dataUrl);
-          if (loadedImg) return loadedImg;
-        } catch (_) {
-          clearTimeout(timer);
-        }
-      }
-
-      return null;
     }
 
     drawRoundedRect(ctx, x, y, w, h, r) {
@@ -502,16 +822,12 @@
       return lines.slice(0, 3);
     }
 
-    // ================= تنفيذ جميع أوامر التعديل الواردة من النموذج بدقة =================
-    async applyAiEdits(sourceDataUrl, edits = {}) {
+    async applyLocalPostEdits(sourceDataUrl, edits = {}) {
       if (!sourceDataUrl) return "";
 
       try {
         if (document.fonts && document.fonts.ready) {
-          await Promise.race([
-            document.fonts.ready,
-            new Promise((r) => setTimeout(r, 400))
-          ]);
+          await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 400))]);
         }
       } catch (_) {}
 
@@ -537,7 +853,6 @@
       const wCtx = work.getContext("2d", { willReadFrequently: true });
       wCtx.drawImage(img, 0, 0, w, h);
 
-      // 1) القص فقط إذا طُلِب صراحةً في رسالة المستخدم لمنع بتر الجسم أو الرأس
       if (
         edits.aspect &&
         /^\d+:\d+$/.test(String(edits.aspect).trim()) &&
@@ -560,7 +875,6 @@
         }
       }
 
-      // 2) التدوير (90 / 180 / 270)
       const rot = Number(edits.rotate) || 0;
       if (rot === 90 || rot === 180 || rot === 270) {
         const temp = document.createElement("canvas");
@@ -584,7 +898,6 @@
         wCtx.drawImage(temp, 0, 0);
       }
 
-      // 3) القلب الأفقي والعمودي
       if (edits.flipH || edits.flipV) {
         const temp = document.createElement("canvas");
         temp.width = work.width;
@@ -597,117 +910,19 @@
         wCtx.drawImage(temp, 0, 0);
       }
 
-      // 4) عزل الخلفية بعينات آمنة من الأعلى والجانبين العلويين بعيداً عن الشعر والملابس
-      const hasBgReplacement = Boolean(
-        edits.removeBg || edits.bgColor || edits.bgGradient || edits.bgBlur || edits.bgPrompt
-      );
-      if (hasBgReplacement) {
-        const imgData = wCtx.getImageData(0, 0, work.width, work.height);
-        const data = imgData.data;
-        const ww = work.width;
-        const hh = work.height;
-
-        const safeBorderPoints = [
-          [2, 2],
-          [ww - 3, 2],
-          [Math.floor(ww * 0.25), 2],
-          [Math.floor(ww * 0.75), 2],
-          [2, Math.floor(hh * 0.18)],
-          [ww - 3, Math.floor(hh * 0.18)],
-          [2, Math.floor(hh * 0.35)],
-          [ww - 3, Math.floor(hh * 0.35)]
-        ];
-
-        const seeds = [];
-        const targets = [];
-        for (const [bx, by] of safeBorderPoints) {
-          if (bx < 0 || by < 0 || bx >= ww || by >= hh) continue;
-          const idx = (by * ww + bx) * 4;
-          if (data[idx + 3] > 20) {
-            const col = [data[idx], data[idx + 1], data[idx + 2]];
-            seeds.push([bx, by]);
-            if (!targets.some((u) => Math.hypot(u[0] - col[0], u[1] - col[1], u[2] - col[2]) < 22)) {
-              targets.push(col);
-            }
-          }
-        }
-
-        const primaryTargets = targets.slice(0, 2);
-        if (primaryTargets.length > 0) {
-          this.floodRemoveColors(imgData, seeds, primaryTargets, Number(edits.tolerance) || 26, 12);
-          wCtx.putImageData(imgData, 0, 0);
-        }
-      }
-
-      // 5) تحسين الجودة والحدة والإضاءة
       if (edits.enhance) {
         this.enhanceImagePixels(work, 0.85);
       }
 
-      // 6) تجميع الصورة النهائية ومواءمة إضاءة الشخص مع الخلفية المولّدة
       const out = document.createElement("canvas");
       out.width = work.width;
       out.height = work.height;
       const oCtx = out.getContext("2d");
 
-      let generatedBgImg = null;
-      if (edits.bgPrompt) {
-        generatedBgImg = await this.generateBackgroundImage(edits.bgPrompt, out.width, out.height);
-      }
-
-      if (generatedBgImg) {
-        const bw = generatedBgImg.naturalWidth || generatedBgImg.width;
-        const bh = generatedBgImg.naturalHeight || generatedBgImg.height;
-        const scale = Math.max(out.width / bw, out.height / bh);
-        const dw = bw * scale;
-        const dh = bh * scale;
-        oCtx.drawImage(generatedBgImg, (out.width - dw) / 2, (out.height - dh) / 2, dw, dh);
-      } else if (edits.bgBlur) {
-        oCtx.save();
-        try {
-          oCtx.filter = `blur(${Number(edits.bgBlur) || 18}px) brightness(0.9)`;
-        } catch (_) {}
-        oCtx.drawImage(img, -20, -20, out.width + 40, out.height + 40);
-        oCtx.restore();
-      } else if (edits.bgGradient && GRADIENT_PRESETS[edits.bgGradient]) {
-        const colors = GRADIENT_PRESETS[edits.bgGradient];
-        const grad = oCtx.createLinearGradient(0, 0, out.width, out.height);
-        grad.addColorStop(0, colors[0]);
-        grad.addColorStop(1, colors[1]);
-        oCtx.fillStyle = grad;
-        oCtx.fillRect(0, 0, out.width, out.height);
-      } else if (edits.bgColor) {
-        oCtx.fillStyle = String(edits.bgColor);
-        oCtx.fillRect(0, 0, out.width, out.height);
-      } else if (edits.bgPrompt && !generatedBgImg) {
-        const grad = oCtx.createLinearGradient(0, 0, out.width, out.height);
-        grad.addColorStop(0, "#090d16");
-        grad.addColorStop(1, "#1e293b");
-        oCtx.fillStyle = grad;
-        oCtx.fillRect(0, 0, out.width, out.height);
-      }
-
-      // مواءمة ذكية لإضاءة الشخص حسب طبيعة الخلفية (ليلية / دافئة / عادية)
-      const bgTextLower = String(edits.bgPrompt || "").toLowerCase();
-      const isNightBg = /(?:moon|night|star|galaxy|space|dark|neon|evening|قمر|ليل|نجوم|فضاء)/.test(bgTextLower);
-      const isSunsetBg = /(?:sunset|sunrise|golden|desert|warm|غروب|شروق|صحراء)/.test(bgTextLower);
-
       const preset = FILTER_PRESETS[edits.filter] || FILTER_PRESETS.none;
-      let b = Number(edits.brightness) || (edits.enhance ? 104 : preset.b);
-      let c = Number(edits.contrast) || (edits.enhance ? 108 : preset.c);
-      let s = Number(edits.saturation) || (edits.enhance ? 110 : preset.s);
-      let extraFilter = preset.extra;
-
-      if (!edits.brightness && isNightBg) {
-        b = Math.min(b, 93);
-        c = Math.max(c, 108);
-      } else if (!edits.filter && isSunsetBg) {
-        extraFilter = `${extraFilter} sepia(0.14)`.trim();
-      }
-
       oCtx.save();
       try {
-        oCtx.filter = `brightness(${b}%) contrast(${c}%) saturate(${s}%) ${extraFilter}`.trim();
+        oCtx.filter = `brightness(${preset.b}%) contrast(${preset.c}%) saturate(${preset.s}%) ${preset.extra}`.trim();
       } catch (_) {}
       oCtx.drawImage(work, 0, 0);
       oCtx.restore();
@@ -737,9 +952,7 @@
 
         if (edits.textBg !== false) {
           let maxLineW = 0;
-          for (const ln of lines) {
-            maxLineW = Math.max(maxLineW, oCtx.measureText(ln).width);
-          }
+          for (const ln of lines) maxLineW = Math.max(maxLineW, oCtx.measureText(ln).width);
           const boxW = Math.min(out.width * 0.92, maxLineW + fontSize * 0.95);
           const boxH = totalTextH + fontSize * 0.55;
           oCtx.fillStyle = "rgba(6, 10, 19, 0.74)";
@@ -763,13 +976,10 @@
         oCtx.restore();
       }
 
-      const isTransparentPng = Boolean(
-        edits.removeBg && !edits.bgColor && !edits.bgGradient && !edits.bgBlur && !generatedBgImg && !edits.bgPrompt
-      );
-      return isTransparentPng ? out.toDataURL("image/png") : out.toDataURL("image/jpeg", 0.95);
+      return out.toDataURL("image/jpeg", 0.95);
     }
 
-    // ================= تنفيذ الأداة لصالح ai-engine.js =================
+    // ================= تنفيذ تعديل الصورة لصالح ai-engine.js =================
     async executeEditTool(params = {}, aiInstance = null) {
       const ai = aiInstance || window.KaramAI;
       const sourceUrl = this.resolveTargetImageDataUrl(ai);
@@ -781,29 +991,131 @@
         };
       }
 
-      const editedDataUrl = await this.applyAiEdits(sourceUrl, params);
-      if (!editedDataUrl) {
-        return {
-          status: "error",
-          message: "تعذر معالجة الصورة، يرجى المحاولة مرة أخرى."
-        };
+      const instruction =
+        String(params.editPrompt || params.bgPrompt || this.lastUserPrompt || "").trim();
+
+      let currentResultUrl = sourceUrl;
+
+      if (!this.isPureLocalTransform(params, this.lastUserPrompt)) {
+        const cfEditRes = await this.editImageWithCloudflareAI(sourceUrl, instruction, ai);
+        if (!cfEditRes.ok || !cfEditRes.dataUrl) {
+          return {
+            status: "error",
+            message: cfEditRes.error || "تعذر تعديل الصورة عبر خادم Cloudflare."
+          };
+        }
+        currentResultUrl = cfEditRes.dataUrl;
       }
 
-      this.activeTurnImageUrl = editedDataUrl;
+      const needsPostLocal = Boolean(
+        params.rotate ||
+        params.flipH ||
+        params.flipV ||
+        params.aspect ||
+        params.overlayText ||
+        (params.filter && params.filter !== "none") ||
+        (this.isPureLocalTransform(params, this.lastUserPrompt) && params.enhance)
+      );
+
+      if (needsPostLocal) {
+        currentResultUrl = await this.applyLocalPostEdits(currentResultUrl, params);
+      }
+
+      this.activeTurnImageUrl = currentResultUrl;
       const sid = ai?.activeSessionId;
       if (sid) {
-        this.sessionImageCache.set(sid, editedDataUrl);
+        this.sessionImageCache.set(sid, currentResultUrl);
       }
 
       return {
         mediaWorkerResult: true,
         mediaType: "image",
-        prompt: params.overlayText || "صورة معدلة بالذكاء الاصطناعي",
-        data: { dataUrl: editedDataUrl }
+        prompt: params.overlayText || instruction || "صورة معدلة بالذكاء الاصطناعي",
+        data: { dataUrl: currentResultUrl }
       };
     }
 
-    // ================= تمرير أوامر التنفيذ للنموذج اللغوي واستلامها منه =================
+    // ================= تنفيذ تعديل الفيديو لصالح ai-engine.js =================
+    async executeVideoEditTool(params = {}, aiInstance = null) {
+      const ai = aiInstance || window.KaramAI;
+      const sourceVideoUrl = this.resolveTargetVideoUrl(ai);
+
+      if (!sourceVideoUrl) {
+        return {
+          status: "error",
+          message: "يرجى إرفاق الفيديو في المحادثة أولاً ثم طلب التعديل المطلوب عليه."
+        };
+      }
+
+      const instruction =
+        String(params.editPrompt || params.bgPrompt || this.lastUserPrompt || "").trim();
+
+      const extracted = await this.extractVideoKeyframes(sourceVideoUrl, 4, 768);
+      if (!extracted.frames || extracted.frames.length === 0) {
+        return {
+          status: "error",
+          message: "تعذر قراءة إطارات الفيديو المرفق، تأكد من صيغة الفيديو وأعد المحاولة."
+        };
+      }
+
+      let finalFrames = extracted.frames;
+      let providerLabel = "Cloudflare + Hugging Face";
+
+      if (!this.isPureLocalTransform(params, this.lastUserPrompt)) {
+        const cfVidRes = await this.editVideoFramesWithCloudflareAI(
+          extracted.frames,
+          instruction,
+          ai
+        );
+        if (!cfVidRes.ok || !cfVidRes.editedFrames?.length) {
+          return {
+            status: "error",
+            message: cfVidRes.error || "تعذر تعديل الفيديو عبر خادم Cloudflare."
+          };
+        }
+        finalFrames = cfVidRes.editedFrames;
+        providerLabel = cfVidRes.provider || providerLabel;
+      }
+
+      const compiledVideoUrl = await this.compileFramesToVideoBlobUrl(finalFrames, params);
+      const sid = ai?.activeSessionId;
+
+      if (compiledVideoUrl) {
+        this.activeTurnVideoUrl = compiledVideoUrl;
+        if (sid) {
+          this.sessionVideoCache.set(sid, compiledVideoUrl);
+        }
+
+        return {
+          mediaWorkerResult: true,
+          mediaType: "edited_video",
+          prompt: params.overlayText || instruction || "فيديو معدل بالذكاء الاصطناعي",
+          data: {
+            videoUrl: compiledVideoUrl,
+            provider: providerLabel,
+            framesCount: finalFrames.length
+          }
+        };
+      }
+
+      // احتياطي: العرض كفيديو تفاعلي بالمشاهد المعدلة إذا لم يدعم الجهاز MediaRecorder
+      return {
+        mediaWorkerResult: true,
+        mediaType: "video",
+        prompt: params.overlayText || instruction || "فيديو معدل بالذكاء الاصطناعي",
+        data: {
+          title: params.overlayText || instruction || "فيديو معدل بالذكاء الاصطناعي",
+          scenes: finalFrames.map((imgUrl, idx) => ({
+            sceneNumber: idx + 1,
+            narration: params.overlayText || `مشهد معدل ${idx + 1}`,
+            durationSec: 3,
+            imageDataUrl: imgUrl
+          }))
+        }
+      };
+    }
+
+    // ================= ربط المحرك بـ KaramAI =================
     attachToAssistant() {
       const self = this;
 
@@ -811,136 +1123,154 @@
         if (!ai || ai._kisPatched) return;
         ai._kisPatched = true;
 
-        // 1) تمرير تعليمات الأوامر التنفيذية كاملة للنموذج اللغوي عند وجود صورة نشطة
         const origGetSystemPrompt = ai.getWorkspaceSystemPrompt.bind(ai);
         ai.getWorkspaceSystemPrompt = function () {
-          const base = origGetSystemPrompt();
-          if (!self.hasActiveSessionImage(ai)) {
-            return base;
+          let base = origGetSystemPrompt();
+
+          if (self.hasActiveSessionImage(ai)) {
+            base +=
+              '\n6) [أمر تنفيذي لتعديل الصورة المرفقة]: توجد صورة نشطة في المحادثة. إذا طلب المستخدم تعديلها (تغيير الخلفية، الملابس، الإضاءة، الأسلوب، حذف/إضافة عنصر، تحسين، فلتر، تدوير، أو كتابة نص)، يُمنع استخدام generateAiImage أو الاعتذار، وأخرج الوسم التالي فوراً:\n' +
+              '[[WORKSPACE_ACTION:{"tool":"editAttachedImage","params":{"editPrompt":"وصف التعديل المطلوب بدقة بالإنجليزية","filter":"none","rotate":0,"flipH":false,"flipV":false,"overlayText":"","textColor":"#ffffff","textPos":"bottom"}}]]';
           }
-          const imageEditRule =
-            '6) [أمر تنفيذي للصور المرفقة]: توجد صورة نشطة في هذه المحادثة. عندما يطلب المستخدم أي تعديل عليها (تغيير أو إزالة الخلفية، عزل ضبابي، تحسين الجودة والإضاءة، فلتر، تدوير، قلب، أو كتابة نص عربي/إنجليزي)، يُمنع تماماً استخدام generateAiImage أو الاعتذار، ويجب تنفيذ التعديل فوراً بإخراج الوسم التالي بدقة:\n' +
-            '[[WORKSPACE_ACTION:{"tool":"editAttachedImage","params":{"bgPrompt":"","bgColor":"","bgGradient":"","bgBlur":0,"removeBg":false,"enhance":false,"filter":"none","rotate":0,"flipH":false,"flipV":false,"overlayText":"","textColor":"#ffffff","textPos":"bottom"}}]]\n' +
-            'قواعد ملء المفاتيح: ' +
-            '(أ) اكتب bgPrompt بالإنجليزية لوصف مشهد خلفية فارغ فقط بدون أي أشخاص أو وجوه نهائياً مثل "glowing full moon in starry night sky, empty background scenery only, no people" ليقوم مولّد الخلفيات برسمه خلف الشخص الأصلي. ' +
-            '(ب) القيم المتاحة لـ filter هي: "none" | "studio" | "vivid" | "golden" | "cinematic" | "noir". ' +
-            '(ج) القيم المتاحة لـ bgGradient هي: "royal" | "sunset" | "clean" | "emerald" | "purple". ' +
-            '(د) القيم المتاحة لـ textPos هي: "top" | "center" | "bottom". ' +
-            '(هـ) لا تضف مفتاح aspect إلا إذا طلب المستخدم قص الصورة أو تغيير مقاسها صراحةً.';
-          return `${base}\n${imageEditRule}`;
+
+          if (self.hasActiveSessionVideo(ai)) {
+            base +=
+              '\n7) [أمر تنفيذي لتعديل الفيديو المرفق]: يوجد فيديو نشط في المحادثة. إذا طلب المستخدم تعديله (تغيير الخلفية، تحويله لكرتون/أنمي/سينمائي، تحسين الجودة، فلتر، أو كتابة نص عربي عليه)، يُمنع استخدام generateAiVideo أو البحث في يوتيوب أو الاعتذار، وأخرج الوسم التالي فوراً:\n' +
+              '[[WORKSPACE_ACTION:{"tool":"editAttachedVideo","params":{"editPrompt":"وصف التعديل المطلوب على الفيديو بدقة بالإنجليزية","filter":"none","flipH":false,"flipV":false,"overlayText":"","textColor":"#ffffff"}}]]';
+          }
+
+          return base;
         };
 
-        // 2) منع اعتراض طلبات التعديل كأنها توليد صورة جديدة
         const origDetectAiMedia = ai.detectAiMediaGenerationRequest.bind(ai);
         ai.detectAiMediaGenerationRequest = function (text) {
-          if (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) {
+          if (
+            (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) ||
+            (self.isVideoEditIntent(text) && self.hasActiveSessionVideo(ai))
+          ) {
             return null;
           }
           return origDetectAiMedia(text);
         };
 
-        // 3) منع اعتراض طلبات التعديل كأنها بحث يوتيوب
         if (typeof ai.detectDirectMediaRequest === "function") {
           const origDetectDirectMedia = ai.detectDirectMediaRequest.bind(ai);
           ai.detectDirectMediaRequest = function (text) {
-            if (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) {
+            if (
+              (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) ||
+              (self.isVideoEditIntent(text) && self.hasActiveSessionVideo(ai))
+            ) {
               return null;
             }
             return origDetectDirectMedia(text);
           };
         }
 
-        // 4) منع البحث الحي عند طلب تعديل صورة موجودة
         const origIsRealTimeQuery = ai.isRealTimeQuery.bind(ai);
         ai.isRealTimeQuery = function (text, session) {
-          if (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) {
+          if (
+            (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) ||
+            (self.isVideoEditIntent(text) && self.hasActiveSessionVideo(ai))
+          ) {
             return false;
           }
           return origIsRealTimeQuery(text, session);
         };
 
-        // 5) التقاط النسخة عالية الدقة قبل مسح pendingAttachment داخل ai-engine.js
         const origSendMessage = ai.sendMessage.bind(ai);
         ai.sendMessage = async function (rawText, options = {}) {
           self.lastUserPrompt = String(rawText || "").trim();
           const liveAtt = options?.liveAttachment || null;
           const pendingAtt = ai.pendingAttachment || null;
-          let capturedTurnUrl = "";
+          let capturedTurnImgUrl = "";
+          let capturedTurnVidUrl = "";
 
           if (liveAtt?.type === "image" && liveAtt.data) {
-            capturedTurnUrl = liveAtt.data.startsWith("data:")
+            capturedTurnImgUrl = liveAtt.data.startsWith("data:")
               ? liveAtt.data
               : `data:${liveAtt.mimeType || "image/jpeg"};base64,${liveAtt.data}`;
             self.pendingUploadDataUrl = "";
           } else if (pendingAtt?.type === "image") {
             if (self.pendingUploadDataUrl) {
-              capturedTurnUrl = self.pendingUploadDataUrl;
+              capturedTurnImgUrl = self.pendingUploadDataUrl;
             } else if (pendingAtt.data) {
-              capturedTurnUrl = pendingAtt.data.startsWith("data:")
+              capturedTurnImgUrl = pendingAtt.data.startsWith("data:")
                 ? pendingAtt.data
                 : `data:${pendingAtt.mimeType || "image/jpeg"};base64,${pendingAtt.data}`;
             }
             self.pendingUploadDataUrl = "";
+          } else if (pendingAtt?.type === "video") {
+            capturedTurnVidUrl = self.pendingVideoUrl || pendingAtt.previewUrl || "";
+            self.pendingVideoUrl = "";
           }
 
-          self.activeTurnImageUrl = capturedTurnUrl;
-          if (capturedTurnUrl && ai.activeSessionId) {
-            self.sessionImageCache.set(ai.activeSessionId, capturedTurnUrl);
+          self.activeTurnImageUrl = capturedTurnImgUrl;
+          self.activeTurnVideoUrl = capturedTurnVidUrl;
+
+          if (capturedTurnImgUrl && ai.activeSessionId) {
+            self.sessionImageCache.set(ai.activeSessionId, capturedTurnImgUrl);
+          }
+          if (capturedTurnVidUrl && ai.activeSessionId) {
+            self.sessionVideoCache.set(ai.activeSessionId, capturedTurnVidUrl);
           }
 
           try {
             return await origSendMessage(rawText, options);
           } finally {
-            const finalImg = self.activeTurnImageUrl || capturedTurnUrl;
+            const finalImg = self.activeTurnImageUrl || capturedTurnImgUrl;
             if (finalImg && ai.activeSessionId) {
               self.sessionImageCache.set(ai.activeSessionId, finalImg);
             }
-            self.activeTurnImageUrl = "";
-          }
-        };
-
-        // 6) تحديث ذاكرة الجلسة تلقائياً عند توليد أي صورة جديدة
-        const origGenerateMedia = ai.generateCloudflareMedia.bind(ai);
-        ai.generateCloudflareMedia = async function (type, prompt, options = {}) {
-          const res = await origGenerateMedia(type, prompt, options);
-          if (type !== "video" && res?.mediaWorkerResult && res?.data) {
-            const first = Array.isArray(res.data.images) && res.data.images[0] ? res.data.images[0] : res.data;
-            const imgUrl =
-              typeof first === "string"
-                ? first
-                : first.dataUrl ||
-                  first.imageUrl ||
-                  (first.imageBase64 ? `data:${first.mimeType || "image/jpeg"};base64,${first.imageBase64}` : "");
-            if (imgUrl && imgUrl.startsWith("data:image/")) {
-              self.pendingUploadDataUrl = "";
-              if (ai.activeSessionId) {
-                self.sessionImageCache.set(ai.activeSessionId, imgUrl);
-              }
+            const finalVid = self.activeTurnVideoUrl || capturedTurnVidUrl;
+            if (finalVid && ai.activeSessionId) {
+              self.sessionVideoCache.set(ai.activeSessionId, finalVid);
             }
+            self.activeTurnImageUrl = "";
+            self.activeTurnVideoUrl = "";
           }
-          return res;
         };
 
-        // 7) التقاط وتنفيذ أمر editAttachedImage الصادر من النموذج اللغوي
         const origProcessDirectives = ai.processWorkspaceDirectives.bind(ai);
         ai.processWorkspaceDirectives = async function (rawReply) {
-          const hasEditTool =
+          const hasImageEditTool =
             typeof rawReply === "string" &&
             /"tool"\s*:\s*"(?:editAttachedImage|edit_attached_image|editImage|edit_image)"/i.test(rawReply);
 
-          const modelMistakenlyCalledGen =
+          const hasVideoEditTool =
+            typeof rawReply === "string" &&
+            /"tool"\s*:\s*"(?:editAttachedVideo|edit_attached_video|editVideo|edit_video)"/i.test(rawReply);
+
+          const modelMistakenlyCalledGenImg =
             typeof rawReply === "string" &&
             /"tool"\s*:\s*"(?:generateAiImage|generate_ai_image|generateImage)"/i.test(rawReply) &&
             self.hasActiveSessionImage(ai) &&
             self.isImageEditIntent(self.lastUserPrompt);
 
-          const modelForgotDirectiveOnEdit =
+          const modelMistakenlyCalledGenVid =
+            typeof rawReply === "string" &&
+            /"tool"\s*:\s*"(?:generateAiVideo|generate_ai_video|generateVideo)"/i.test(rawReply) &&
+            self.hasActiveSessionVideo(ai) &&
+            self.isVideoEditIntent(self.lastUserPrompt);
+
+          const modelForgotDirectiveOnImgEdit =
             typeof rawReply === "string" &&
             !rawReply.includes("WORKSPACE_ACTION") &&
             self.hasActiveSessionImage(ai) &&
             self.isImageEditIntent(self.lastUserPrompt);
 
-          if (hasEditTool || modelMistakenlyCalledGen || modelForgotDirectiveOnEdit) {
+          const modelForgotDirectiveOnVidEdit =
+            typeof rawReply === "string" &&
+            !rawReply.includes("WORKSPACE_ACTION") &&
+            self.hasActiveSessionVideo(ai) &&
+            self.isVideoEditIntent(self.lastUserPrompt);
+
+          const isVideoMode =
+            hasVideoEditTool || modelMistakenlyCalledGenVid || modelForgotDirectiveOnVidEdit;
+          const isImageMode =
+            !isVideoMode &&
+            (hasImageEditTool || modelMistakenlyCalledGenImg || modelForgotDirectiveOnImgEdit);
+
+          if (isVideoMode || isImageMode) {
             const marker = "[[WORKSPACE_ACTION:";
             let startIdx = rawReply.indexOf(marker);
             let searchFrom = startIdx !== -1 ? startIdx + marker.length : 0;
@@ -968,26 +1298,14 @@
             if (jsonStart !== -1) {
               for (let i = jsonStart; i < rawReply.length; i++) {
                 const ch = rawReply[i];
-                if (escapeNext) {
-                  escapeNext = false;
-                  continue;
-                }
-                if (ch === "\\") {
-                  escapeNext = true;
-                  continue;
-                }
-                if (ch === '"') {
-                  inString = !inString;
-                  continue;
-                }
+                if (escapeNext) { escapeNext = false; continue; }
+                if (ch === "\\") { escapeNext = true; continue; }
+                if (ch === '"') { inString = !inString; continue; }
                 if (!inString) {
                   if (ch === "{") depth++;
                   else if (ch === "}") {
                     depth--;
-                    if (depth === 0) {
-                      jsonEnd = i;
-                      break;
-                    }
+                    if (depth === 0) { jsonEnd = i; break; }
                   }
                 }
               }
@@ -1009,11 +1327,7 @@
                     .replace(/```(?:json)?\s*```/gi, "")
                     .replace(/!\[[^\]]*\]\([^)]+\)/g, "")
                     .trim()
-                : rawReply.trim();
-
-            if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(cleanText)) {
-              cleanText = "";
-            }
+                : "";
 
             let params = {};
             if (jsonStart !== -1 && jsonEnd !== -1) {
@@ -1024,28 +1338,20 @@
                 const parsed = JSON.parse(sanitized);
                 params = parsed?.params || {};
               } catch (_) {}
-            } else if (jsonStart !== -1) {
-              const snippet = rawReply.slice(jsonStart);
-              const strKeys = ["bgColor", "bgGradient", "bgPrompt", "filter", "aspect", "overlayText", "textColor", "textPos"];
-              for (const k of strKeys) {
-                const m = snippet.match(new RegExp(`"${k}"\\s*:\\s*"([^"]+)"`));
-                if (m) params[k] = m[1];
-              }
-              if (/"enhance"\s*:\s*true/i.test(snippet)) params.enhance = true;
-              if (/"removeBg"\s*:\s*true/i.test(snippet)) params.removeBg = true;
-              const rotM = snippet.match(/"rotate"\s*:\s*(\d+)/);
-              if (rotM) params.rotate = Number(rotM[1]);
             }
 
-            if (modelMistakenlyCalledGen && params.prompt && !params.bgPrompt) {
-              params.bgPrompt = params.prompt;
+            if ((modelMistakenlyCalledGenImg || modelMistakenlyCalledGenVid) && params.prompt && !params.editPrompt) {
+              params.editPrompt = params.prompt;
             }
 
-            if (Object.keys(params).length === 0) {
-              params = self.inferFallbackEditsFromText(self.lastUserPrompt);
+            if (!params.editPrompt && !params.overlayText && !params.rotate && !params.flipH && !params.flipV) {
+              params.editPrompt = self.lastUserPrompt;
             }
 
-            const res = await self.executeEditTool(params, ai);
+            const res = isVideoMode
+              ? await self.executeVideoEditTool(params, ai)
+              : await self.executeEditTool(params, ai);
+
             const formatted = ai.formatWorkspaceResult(res);
             return (cleanText ? `${cleanText}\n\n${formatted}` : formatted).trim();
           }
@@ -1053,11 +1359,12 @@
           return await origProcessDirectives(rawReply);
         };
 
-        // 8) تنظيف الذاكرة عند بدء محادثة جديدة أو التبديل أو الحذف
         const origStartNewChat = ai.startNewChat.bind(ai);
         ai.startNewChat = function () {
           self.pendingUploadDataUrl = "";
           self.activeTurnImageUrl = "";
+          self.pendingVideoUrl = "";
+          self.activeTurnVideoUrl = "";
           self.lastUserPrompt = "";
           return origStartNewChat();
         };
@@ -1066,12 +1373,15 @@
         ai.openChatSession = function (sessionId) {
           self.pendingUploadDataUrl = "";
           self.activeTurnImageUrl = "";
+          self.pendingVideoUrl = "";
+          self.activeTurnVideoUrl = "";
           return origOpenChatSession(sessionId);
         };
 
         const origDeleteChatSession = ai.deleteChatSession.bind(ai);
         ai.deleteChatSession = async function (sessionId) {
           self.sessionImageCache.delete(sessionId);
+          self.sessionVideoCache.delete(sessionId);
           return await origDeleteChatSession(sessionId);
         };
       };
@@ -1094,5 +1404,8 @@
       }
     }
   }
-window.KaramImageStudio = new KaramAiImageEngine();
+
+  const studioInstance = new KaramAiMediaStudioEngine();
+  window.KaramImageStudio = studioInstance;
+  window.KaramMediaStudio = studioInstance;
 })();
