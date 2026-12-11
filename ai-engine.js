@@ -6,7 +6,7 @@ const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetX
 const LEGACY_GAS_URLS = [
   "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec",
   "https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec",
-  "https://script.google.com/macros/s/AKfycbxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
+  "https://script.google.com/macros/s/AKfycbyxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
 ];
 
 // رابط Cloudflare Worker لتوليد الصور والفيديوهات
@@ -685,6 +685,11 @@ class KaramAiAssistant {
         );
         return `[[STORYBOARD_VIDEO:${encodedPayload}]]`;
       }
+
+      if (res.mediaType === "edited_video" && data.videoUrl) {
+        const safeTitle = (res.prompt || "فيديو معدل بالذكاء الاصطناعي").replace(/[\[\]]/g, "");
+        return `[[EDITED_VIDEO:${encodeURIComponent(JSON.stringify({ title: safeTitle, videoUrl: data.videoUrl, provider: data.provider || "" }))}]]`;
+      }
     }
 
     if (Array.isArray(res.items)) {
@@ -1326,7 +1331,9 @@ class KaramAiAssistant {
         text ||
         (currentAttachment?.type === "image"
           ? "صف وحلل هذه الصورة بالتفصيل."
-          : `تحليل الملف المرفق: ${currentAttachment?.name || "ملف"}`);
+          : currentAttachment?.type === "video"
+            ? "صف وحلل هذا الفيديو بالتفصيل."
+            : `تحليل الملف المرفق: ${currentAttachment?.name || "ملف"}`);
 
       const bubbleImageUrl = currentAttachment?.type === "image" ? currentAttachment.previewUrl || "" : "";
       this.renderMessageBubble("user", displayUserText, currentAttachment?.name || "", bubbleImageUrl);
@@ -1480,6 +1487,16 @@ class KaramAiAssistant {
             data: currentAttachment.data
           }
         });
+      } else if (currentAttachment?.type === "video" && currentAttachment.previewUrl && window.KaramMediaStudio) {
+        const snap = await window.KaramMediaStudio.extractVideoKeyframes(currentAttachment.previewUrl, 1, 768);
+        if (snap.frames?.[0]) {
+          currentParts.push({
+            inlineData: {
+              mimeType: "image/jpeg",
+              data: snap.frames[0].split(",")[1]
+            }
+          });
+        }
       } else if (currentAttachment?.type === "text") {
         currentParts.push({
           text: `[محتوى الملف المرفق: ${currentAttachment.name}]\n${currentAttachment.data}`
@@ -1811,6 +1828,25 @@ class KaramAiAssistant {
     } finally {
       btn.disabled = false;
       btn.innerHTML = oldHtml;
+    }
+  }
+
+  async downloadBubbleVideo(videoUrl, btn) {
+    if (!videoUrl) return;
+    const oldHtml = btn ? btn.innerHTML : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري الحفظ...';
+    }
+    try {
+      const res = await fetch(videoUrl);
+      const blob = await res.blob();
+      await this.saveMediaFile(blob, `karam-ai-edited-${Date.now()}.webm`);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = oldHtml;
+      }
     }
   }
 
@@ -2231,6 +2267,29 @@ class KaramAiAssistant {
 
     processed = processed
       .replace(/\[\[STORYBOARD_VIDEO:([^\]]+)\]\]/g, (_, encoded) => this.renderStoryboardHtml(encoded))
+      .replace(/\[\[EDITED_VIDEO:([^\]]+)\]\]/g, (_, encoded) => {
+        try {
+          const info = JSON.parse(decodeURIComponent(encoded));
+          const safeTitle = this.escapeHtml(info.title || "فيديو معدل بالذكاء الاصطناعي");
+          const safeUrl = String(info.videoUrl || "").replace(/"/g, "&quot;");
+          return `
+            <div style="border:1px solid rgba(56,189,248,0.35);border-radius:14px;padding:10px;background:rgba(15,23,42,0.7);margin-top:6px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <strong style="color:#38bdf8;font-size:0.94rem;">🎬 ${safeTitle}</strong>
+                <span style="font-size:0.74rem;color:#94a3b8;">${this.escapeHtml(info.provider || "Cloudflare + HF")}</span>
+              </div>
+              <video controls playsinline autoplay muted loop src="${safeUrl}" style="width:100%;border-radius:10px;background:#000;display:block;max-height:360px;"></video>
+              <div style="margin-top:8px;">
+                <button type="button" class="msg-mini-btn" onclick="window.KaramAI?.downloadBubbleVideo('${safeUrl}', this)">
+                  <i class="fa-solid fa-download"></i> تحميل الفيديو المعدل
+                </button>
+              </div>
+            </div>
+          `;
+        } catch (_) {
+          return "";
+        }
+      })
       .replace(
         /\[\[AI_IMAGE_DOWNLOAD(?::data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)?\]\]/g,
         '<div style="margin-top:6px;"><button type="button" class="msg-mini-btn ai-dl-btn" onclick="window.KaramAI?.downloadBubbleImage(this)"><i class="fa-solid fa-download"></i> تحميل الصورة بجودة كاملة</button></div>'
@@ -2306,6 +2365,16 @@ class KaramAiAssistant {
         img.src = String(reader.result || "");
       };
       reader.readAsDataURL(file);
+    } else if (file.type.startsWith("video/")) {
+      const videoObjUrl = URL.createObjectURL(file);
+      this.pendingAttachment = {
+        type: "video",
+        name: file.name || `video_${Date.now()}.mp4`,
+        mimeType: file.type,
+        data: "",
+        previewUrl: videoObjUrl
+      };
+      this.showAttachmentPreview(this.pendingAttachment.name, "");
     } else {
       reader.onload = () => {
         const content = String(reader.result || "").slice(0, 18000);
@@ -2364,7 +2433,7 @@ class KaramAiAssistant {
     this.pendingAttachment = null;
     const box = document.getElementById("attachment-preview");
     if (box) box.style.display = "none";
-    ["file-input", "image-input", "camera-input"].forEach((id) => {
+    ["file-input", "image-input", "video-input", "camera-input"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.value = "";
     });
@@ -2972,12 +3041,17 @@ class KaramAiAssistant {
       document.getElementById("image-input")?.click();
     });
 
+    document.getElementById("open-video-btn")?.addEventListener("click", () => {
+      this.closeAttachPopover();
+      document.getElementById("video-input")?.click();
+    });
+
     document.getElementById("open-file-btn")?.addEventListener("click", () => {
       this.closeAttachPopover();
       document.getElementById("file-input")?.click();
     });
 
-    ["camera-input", "image-input", "file-input"].forEach((id) => {
+    ["camera-input", "image-input", "video-input", "file-input"].forEach((id) => {
       document.getElementById(id)?.addEventListener("change", (e) => {
         this.handleFileSelected(e.target.files?.[0]);
       });
