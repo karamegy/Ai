@@ -307,6 +307,10 @@
               <span class="attach-opt-icon img"><i class="fa-regular fa-image"></i></span>
               <span>الصور</span>
             </button>
+            <button type="button" id="open-video-btn" class="attach-option-btn">
+              <span class="attach-opt-icon vid" style="background:rgba(168,85,247,0.16);color:#c084fc;"><i class="fa-solid fa-film"></i></span>
+              <span>الفيديو</span>
+            </button>
             <button type="button" id="open-file-btn" class="attach-option-btn">
               <span class="attach-opt-icon doc"><i class="fa-solid fa-paperclip"></i></span>
               <span>الملفات</span>
@@ -314,12 +318,13 @@
           </div>
 
           <form id="chat-form" class="prompt-box">
-            <button type="button" id="attach-menu-btn" class="prompt-icon-btn" title="إضافة صورة أو كاميرا أو ملف">
+            <button type="button" id="attach-menu-btn" class="prompt-icon-btn" title="إضافة صورة أو فيديو أو كاميرا أو ملف">
               <i class="fa-solid fa-plus"></i>
             </button>
 
             <input type="file" id="camera-input" accept="image/*" capture="environment" style="display: none;">
             <input type="file" id="image-input" accept="image/*" style="display: none;">
+            <input type="file" id="video-input" accept="video/*" style="display: none;">
             <input type="file" id="file-input" accept=".txt,.csv,.json,.js,.html,.css,.md,.py,.xml,.log" style="display: none;">
 
             <textarea id="prompt-input" rows="1" dir="auto" placeholder="اكتب رسالتك هنا..."></textarea>
