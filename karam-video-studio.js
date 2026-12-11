@@ -492,7 +492,6 @@
         return {
           ok: true,
           dataUrl: resultDataUrl,
-          overlayText: String(data.overlayText || data.arabicText || "").trim(),
           provider: data.provider || "Cloudflare + Hugging Face"
         };
       } catch (err) {
@@ -560,7 +559,6 @@
         return {
           ok: true,
           editedFrames,
-          overlayText: String(data.overlayText || data.arabicText || "").trim(),
           provider: data.provider || "Cloudflare + Hugging Face"
         };
       } catch (err) {
@@ -575,7 +573,7 @@
       }
     }
 
-    // ================= دمج الإطارات المعدلة في ملف فيديو حقيقي مع الحفاظ على الأبعاد =================
+    // ================= دمج الإطارات المعدلة في ملف فيديو حقيقي قابل للتشغيل والتحميل =================
     async compileFramesToVideoBlobUrl(frameDataUrls, params = {}) {
       const loadedImgs = await Promise.all(frameDataUrls.map((u) => this.loadSafeImage(u)));
       const readyImgs = loadedImgs.filter(Boolean);
@@ -587,19 +585,10 @@
 
       if (!canRecord) return "";
 
-      // الحفاظ على نسبة أبعاد الفيديو الأصلية (طولي 9:16، مربع 1:1، أو عرضي 16:9)
-      const firstImg = readyImgs[0];
-      const srcW = firstImg.naturalWidth || firstImg.width || 854;
-      const srcH = firstImg.naturalHeight || firstImg.height || 480;
-      const maxSide = 854;
-      const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
-      const outW = Math.max(2, Math.round((srcW * scale) / 2) * 2);
-      const outH = Math.max(2, Math.round((srcH * scale) / 2) * 2);
-
       const canvas = document.createElement("canvas");
-      canvas.width = outW;
-      canvas.height = outH;
-      canvas.style.cssText = `position:fixed;left:-9999px;top:0;width:${outW}px;height:${outH}px;opacity:0;pointer-events:none;`;
+      canvas.width = 854;
+      canvas.height = 480;
+      canvas.style.cssText = "position:fixed;left:-9999px;top:0;width:854px;height:480px;opacity:0;pointer-events:none;";
       document.body.appendChild(canvas);
       const ctx = canvas.getContext("2d");
 
@@ -663,7 +652,7 @@
 
         if (caption) {
           const isAr = /[\u0600-\u06FF]/.test(caption);
-          const fontSize = Math.max(20, Math.round(canvas.width * 0.042));
+          const fontSize = 30;
           ctx.save();
           ctx.direction = isAr ? "rtl" : "ltr";
           ctx.textAlign = "center";
@@ -673,15 +662,14 @@
             : `800 ${fontSize}px "Poppins", "Segoe UI", Arial, sans-serif`;
 
           const tx = canvas.width / 2;
-          const ty = canvas.height - Math.max(36, Math.round(fontSize * 1.8));
-          const boxW = Math.min(canvas.width * 0.88, ctx.measureText(caption).width + fontSize * 1.2);
-          const boxH = Math.round(fontSize * 1.6);
+          const ty = canvas.height - 54;
+          const boxW = Math.min(canvas.width * 0.88, ctx.measureText(caption).width + 36);
           ctx.fillStyle = "rgba(6, 10, 19, 0.72)";
           ctx.beginPath();
-          this.drawRoundedRect(ctx, tx - boxW / 2, ty - boxH / 2, boxW, boxH, 12);
+          this.drawRoundedRect(ctx, tx - boxW / 2, ty - 24, boxW, 48, 12);
           ctx.fill();
 
-          ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.12));
+          ctx.lineWidth = 4;
           ctx.strokeStyle = "rgba(0,0,0,0.9)";
           ctx.strokeText(caption, tx, ty, canvas.width * 0.84);
           ctx.fillStyle = params.textColor || "#ffffff";
@@ -1017,9 +1005,6 @@
           };
         }
         currentResultUrl = cfEditRes.dataUrl;
-        if (!params.overlayText && cfEditRes.overlayText) {
-          params.overlayText = cfEditRes.overlayText;
-        }
       }
 
       const needsPostLocal = Boolean(
@@ -1040,9 +1025,6 @@
       const sid = ai?.activeSessionId;
       if (sid) {
         this.sessionImageCache.set(sid, currentResultUrl);
-      }
-      if (ai && typeof currentResultUrl === "string" && currentResultUrl.includes(",")) {
-        ai.lastImageBase64 = currentResultUrl.split(",")[1];
       }
 
       return {
@@ -1093,9 +1075,6 @@
         }
         finalFrames = cfVidRes.editedFrames;
         providerLabel = cfVidRes.provider || providerLabel;
-        if (!params.overlayText && cfVidRes.overlayText) {
-          params.overlayText = cfVidRes.overlayText;
-        }
       }
 
       const compiledVideoUrl = await this.compileFramesToVideoBlobUrl(finalFrames, params);
@@ -1149,16 +1128,14 @@
           let base = origGetSystemPrompt();
 
           if (self.hasActiveSessionImage(ai)) {
-            // توحيد اسم الأداة لمنع التعارض مع editAiImage في ai-engine.js
-            base = base.replace(/"tool"\s*:\s*"editAiImage"/gi, '"tool":"editAttachedImage"');
             base +=
-              '\n[أمر تنفيذي لتعديل الصورة المرفقة]: توجد صورة نشطة في المحادثة. إذا طلب المستخدم تعديلها (تغيير الخلفية، الملابس، الإضاءة، الأسلوب، حذف/إضافة عنصر، تحسين، فلتر، تدوير، أو كتابة نص)، يُمنع استخدام generateAiImage أو الاعتذار، وأخرج الوسم التالي فوراً:\n' +
+              '\n6) [أمر تنفيذي لتعديل الصورة المرفقة]: توجد صورة نشطة في المحادثة. إذا طلب المستخدم تعديلها (تغيير الخلفية، الملابس، الإضاءة، الأسلوب، حذف/إضافة عنصر، تحسين، فلتر، تدوير، أو كتابة نص)، يُمنع استخدام generateAiImage أو الاعتذار، وأخرج الوسم التالي فوراً:\n' +
               '[[WORKSPACE_ACTION:{"tool":"editAttachedImage","params":{"editPrompt":"وصف التعديل المطلوب بدقة بالإنجليزية","filter":"none","rotate":0,"flipH":false,"flipV":false,"overlayText":"","textColor":"#ffffff","textPos":"bottom"}}]]';
           }
 
           if (self.hasActiveSessionVideo(ai)) {
             base +=
-              '\n[أمر تنفيذي لتعديل الفيديو المرفق]: يوجد فيديو نشط في المحادثة. إذا طلب المستخدم تعديله (تغيير الخلفية، تحويله لكرتون/أنمي/سينمائي، تحسين الجودة، فلتر، أو كتابة نص عربي عليه)، يُمنع استخدام generateAiVideo أو البحث في يوتيوب أو الاعتذار، وأخرج الوسم التالي فوراً:\n' +
+              '\n7) [أمر تنفيذي لتعديل الفيديو المرفق]: يوجد فيديو نشط في المحادثة. إذا طلب المستخدم تعديله (تغيير الخلفية، تحويله لكرتون/أنمي/سينمائي، تحسين الجودة، فلتر، أو كتابة نص عربي عليه)، يُمنع استخدام generateAiVideo أو البحث في يوتيوب أو الاعتذار، وأخرج الوسم التالي فوراً:\n' +
               '[[WORKSPACE_ACTION:{"tool":"editAttachedVideo","params":{"editPrompt":"وصف التعديل المطلوب على الفيديو بدقة بالإنجليزية","filter":"none","flipH":false,"flipV":false,"overlayText":"","textColor":"#ffffff"}}]]';
           }
 
@@ -1257,7 +1234,7 @@
         ai.processWorkspaceDirectives = async function (rawReply) {
           const hasImageEditTool =
             typeof rawReply === "string" &&
-            /"tool"\s*:\s*"(?:editAttachedImage|edit_attached_image|editAiImage|edit_ai_image|editImage|edit_image)"/i.test(rawReply);
+            /"tool"\s*:\s*"(?:editAttachedImage|edit_attached_image|editImage|edit_image)"/i.test(rawReply);
 
           const hasVideoEditTool =
             typeof rawReply === "string" &&
