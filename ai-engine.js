@@ -320,7 +320,6 @@ class KaramAiAssistant {
     const timeoutId = setTimeout(() => controller.abort(), 75000);
 
     try {
-      const hasSourceImage = Boolean(options.imageBase64);
       const payload =
         type === "video"
           ? {
@@ -329,9 +328,8 @@ class KaramAiAssistant {
               title: String(options.title || "").trim()
             }
           : {
-              action: hasSourceImage ? "edit_image" : "image",
+              action: "image",
               prompt: cleanPrompt,
-              ...(hasSourceImage ? { imageBase64: options.imageBase64 } : {}),
               width: options.width || 1024,
               height: options.height || 1024
             };
@@ -612,9 +610,8 @@ class KaramAiAssistant {
       '1) للبحث النصي في الإنترنت: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث","type":"web"}}]]',
       '2) لعرض صور حقيقية موجودة على الإنترنت (اكتب query بالإنجليزية دائماً لأدق النتائج): [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"english keywords","type":"image"}}]]',
       '3) لعرض فيديوهات أو أغاني من يوتيوب: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"اسم الفيديو أو الأغنية","type":"video"}}]]',
-      '4) لتوليد أو رسم أو تصميم صورة جديدة من الصفر أو كتابة نص/اسم على صورة: [[WORKSPACE_ACTION:{"tool":"generateAiImage","params":{"prompt":"وصف الصورة والنص المطلوب كتابته"}}]]',
-      '5) لتعديل أو تحسين جودة صورة أرفقها المستخدم (مع الحفاظ التام على ملامح الوجه والحجاب والملابس والهوية): [[WORKSPACE_ACTION:{"tool":"editAiImage","params":{"prompt":"Enhance photo quality, sharp natural details, balanced lighting, strictly preserve the exact faces, identity, expression, hijab, and clothing of the people in the original image"}}]]',
-      '6) لإنشاء فيديو متحرك بالذكاء الاصطناعي (اكتب title بالعربية القصيرة و prompt بالإنجليزية لوصف المشهد): [[WORKSPACE_ACTION:{"tool":"generateAiVideo","params":{"title":"عنوان عربي قصير","prompt":"Detailed English visual scene description"}}]]'
+      '4) لتوليد أو رسم أو تصميم صورة جديدة أو كتابة نص/اسم على صورة: [[WORKSPACE_ACTION:{"tool":"generateAiImage","params":{"prompt":"وصف الصورة والنص المطلوب كتابته"}}]]',
+      '5) لإنشاء فيديو متحرك بالذكاء الاصطناعي (اكتب title بالعربية القصيرة و prompt بالإنجليزية لوصف المشهد): [[WORKSPACE_ACTION:{"tool":"generateAiVideo","params":{"title":"عنوان عربي قصير","prompt":"Detailed English visual scene description"}}]]'
     ];
 
     if (hasWorkspace) {
@@ -860,8 +857,6 @@ class KaramAiAssistant {
       search_google: "googleSearch",
       generate_ai_image: "generateAiImage",
       generate_image: "generateAiImage",
-      edit_ai_image: "editAiImage",
-      edit_image: "editAiImage",
       generate_ai_video: "generateAiVideo",
       generate_video: "generateAiVideo",
       create_calendar_event: "createCalendarEvent",
@@ -998,18 +993,10 @@ class KaramAiAssistant {
       const toolName = legacyMap[directive.tool] || directive.tool;
       let res = null;
 
-      if (toolName === "generateAiImage" || toolName === "editAiImage") {
-        const shouldAttachOriginal =
-          Boolean(this.lastImageBase64) &&
-          (toolName === "editAiImage" ||
-            /(?:صورتي|الصورة|حافظ|حسن|تحسين|عدل|تعديل|ظبط|تظبيط|جودة|خلفية|ملامح|edit|enhance|preserve|fix)/i.test(
-              params.prompt || ""
-            ));
-
+      if (toolName === "generateAiImage") {
         res = await this.generateCloudflareMedia("image", params.prompt || params.query || "", {
           width: params.width,
-          height: params.height,
-          imageBase64: shouldAttachOriginal ? this.lastImageBase64 : ""
+          height: params.height
         });
         if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(cleanText)) {
           cleanText = "";
@@ -1200,7 +1187,6 @@ class KaramAiAssistant {
   startNewChat() {
     this.stopSpeaking();
     this.activeSessionId = null;
-    this.lastImageBase64 = "";
     this.clearAttachment();
     const chatBox = document.getElementById("chat-messages");
     const welcome = document.getElementById("welcome-screen");
@@ -1335,9 +1321,7 @@ class KaramAiAssistant {
       }
 
       const currentAttachment = liveFrameAttachment || this.pendingAttachment;
-      if (currentAttachment?.type === "image" && currentAttachment.data) {
-        this.lastImageBase64 = currentAttachment.data;
-      }
+      this.lastImageBase64 = currentAttachment?.type === "image" ? currentAttachment.data : "";
 
       if (!liveFrameAttachment) {
         this.clearAttachment();
@@ -1399,22 +1383,10 @@ class KaramAiAssistant {
         const aiGenReq = this.detectAiMediaGenerationRequest(text);
         if (aiGenReq) {
           typingNode = this.renderTypingIndicator();
-          const hasEditRef =
-            aiGenReq.type === "image" &&
-            Boolean(this.lastImageBase64) &&
-            /(?:صورتي|الصورة|حافظ|حسن|تحسين|عدل|تعديل|ظبط|تظبيط|جودة|خلفية|ملامح|edit|enhance|preserve|fix)/i.test(text);
-
-          const mediaOptions =
-            aiGenReq.type === "video"
-              ? { title: aiGenReq.prompt }
-              : hasEditRef
-                ? { imageBase64: this.lastImageBase64 }
-                : {};
-
           const mediaRes = await this.generateCloudflareMedia(
             aiGenReq.type,
             aiGenReq.prompt,
-            mediaOptions
+            aiGenReq.type === "video" ? { title: aiGenReq.prompt } : {}
           );
           typingNode?.remove();
           typingNode = null;
@@ -1545,7 +1517,6 @@ class KaramAiAssistant {
       const apiContents = session.messages.slice(-7, -1).map((m) => {
         const cleanHistoryText = String(m.text || "")
           .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "[تم إنشاء فيديو بالذكاء الاصطناعي]")
-          .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, "[تم تعديل الفيديو بالذكاء الاصطناعي]")
           .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "[تم توليد صورة: $1]")
           .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "")
           .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, "[صورة]")
@@ -2307,7 +2278,7 @@ class KaramAiAssistant {
                 <strong style="color:#38bdf8;font-size:0.94rem;">🎬 ${safeTitle}</strong>
                 <span style="font-size:0.74rem;color:#94a3b8;">${this.escapeHtml(info.provider || "Cloudflare + HF")}</span>
               </div>
-              <video controls playsinline autoplay muted loop src="${safeUrl}" onerror="this.parentElement.innerHTML='🎬 <em>انتهت صلاحية الجلسة المؤقتة لهذا الفيديو المعدل.</em>'" style="width:100%;border-radius:10px;background:#000;display:block;max-height:360px;"></video>
+              <video controls playsinline autoplay muted loop src="${safeUrl}" style="width:100%;border-radius:10px;background:#000;display:block;max-height:360px;"></video>
               <div style="margin-top:8px;">
                 <button type="button" class="msg-mini-btn" onclick="window.KaramAI?.downloadBubbleVideo('${safeUrl}', this)">
                   <i class="fa-solid fa-download"></i> تحميل الفيديو المعدل
@@ -2709,7 +2680,6 @@ class KaramAiAssistant {
     const clean = text
       .replace(/```[\s\S]*?```/g, " كود برمجي ")
       .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم إنشاء الفيديو المطلوب. ")
-      .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, " تم تعديل الفيديو المطلوب بنجاح. ")
       .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, " ")
       .replace(/!\[([^\]]*)\]\((?:https?:\/\/[^\s)]+|data:image\/[^)]+)\)/g, " ")
       .replace(/\[video\]\(https?:\/\/[^\s)]+\)/gi, " ")
