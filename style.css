@@ -444,6 +444,8 @@ button, select, input, textarea {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
+  scroll-behavior: smooth;
   padding-top: 16px;
   padding-bottom: 24px;
   padding-left: calc(14px + var(--safe-left));
@@ -551,6 +553,7 @@ button, select, input, textarea {
   flex-direction: column;
   gap: 6px;
   width: 100%;
+  scroll-margin-top: 14px;
   animation: msgAppear 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -700,7 +703,10 @@ button, select, input, textarea {
 
 .code-block-wrapper pre {
   padding: 12px 14px;
+  max-height: 420px;
   overflow-x: auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   font-family: var(--font-mono);
   font-size: 0.82rem;
   line-height: 1.55;
@@ -1475,6 +1481,7 @@ button, select, input, textarea {
   .model-pill-select { max-width: 96px; font-size: 0.7rem; padding: 4px 8px 4px 20px; }
   .icon-btn, .prompt-icon-btn, .send-btn { width: 34px; height: 34px; }
 }
+
 /* ================= عرض الصور والفيديوهات داخل رد النموذج ================= */
 .chat-media-img {
   width: 100%;
