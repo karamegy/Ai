@@ -1740,7 +1740,16 @@ class KaramAiAssistant {
     }
 
     container.appendChild(row);
-    this.scrollToBottom();
+    if (role === "model") {
+      requestAnimationFrame(() => {
+        const lastModelMsg = document.querySelector(".msg-row.model:last-child");
+        if (lastModelMsg) {
+          lastModelMsg.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    } else {
+      this.scrollToBottom();
+    }
   }
 
   openLightbox(src) {
@@ -2112,7 +2121,12 @@ class KaramAiAssistant {
       hostEl.querySelector(".vid-speak-btn")?.addEventListener("click", () => {
         this.speakArabic(fullNarration, true);
       });
-      this.scrollToBottom();
+      const lastModelMsg = document.querySelector(".msg-row.model:last-child");
+      if (lastModelMsg) {
+        lastModelMsg.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else {
+        this.scrollToBottom();
+      }
     };
 
     const renderSceneFrame = (elapsed) => {
@@ -2275,7 +2289,12 @@ class KaramAiAssistant {
       if (playing) showScene(idx + 1);
     }, 3200);
 
-    this.scrollToBottom();
+    const lastModelMsg = document.querySelector(".msg-row.model:last-child");
+    if (lastModelMsg) {
+      lastModelMsg.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else {
+      this.scrollToBottom();
+    }
   }
 
   formatRichText(raw) {
