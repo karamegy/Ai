@@ -2,19 +2,20 @@
  * ai-engine.js
  * محرك Karam AI الكامل (يدعم الصور + الكتابة العربية المتصلة والإنجليزية + الفيديو الحقيقي + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي + Cloudflare Media Worker)
  */
-const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
+const DEFAULT_GAS_URL = "[https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec](https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec)";
 const LEGACY_GAS_URLS = [
-  "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec",
-  "https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec",
-  "https://script.google.com/macros/s/AKfycbyxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
+  "[https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec](https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec)",
+  "[https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec](https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec)",
+  "[https://script.google.com/macros/s/AKfycbyxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec](https://script.google.com/macros/s/AKfycbyxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec)"
 ];
 
 // رابط Cloudflare Worker لتوليد الصور والفيديوهات (مسار مستقل تماماً عن Gemini)
-const MEDIA_WORKER_URL = "https://karam-media.eelkady188.workers.dev/";
+const MEDIA_WORKER_URL = "[https://karam-media.eelkady188.workers.dev/](https://karam-media.eelkady188.workers.dev/)";
 
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const FLASH_MODEL = "gemini-3-flash-preview";
 const OWNER_EMAIL = "haretg@gmail.com";
+const CODE_FENCE = "\x60\x60\x60";
 
 function isOwnerEmail(email) {
   return (email || "").trim().toLowerCase() === OWNER_EMAIL;
@@ -172,15 +173,34 @@ class KaramAiAssistant {
     return Number.isNaN(parsed.getTime()) ? "" : s;
   }
 
+  // ================= إزالة بلوكات الكود بأمان تام دون التداخل مع النصوص =================
+  stripFencedCodeBlocks(text) {
+    const src = String(text || "");
+    const lines = src.split(/\r?\n/);
+    const out = [];
+    let inFence = false;
+
+    for (const line of lines) {
+      if (/^\s*```[a-zA-Z0-9_-]*\s*$/.test(line)) {
+        inFence = !inFence;
+        continue;
+      }
+      if (!inFence) {
+        out.push(line);
+      }
+    }
+    return out.join("\n");
+  }
+
   // =========================================================================
   // القسم الأول: توليد وتعديل الصور والفيديو بالذكاء الاصطناعي (مستقل عن Gemini)
   // =========================================================================
   detectAiMediaGenerationRequest(text, hasImageAttachment = false) {
     const clean = String(text || "").trim();
-    if (!clean || clean.length > 220) return null;
+    if (!clean || clean.length > 600) return null;
 
-    // تجاهل أي رسائل برمجية أو استفسارات عن الأكواد والملفات
-    if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|\bapi\b|\bgs\b|\bjs\b|\bhtml\b|github|worker|وركر|بنية|بنيه)/i.test(clean)) {
+    // تجاهل أي رسائل برمجية أو استفسارات عن الأكواد والواجهة والأخطاء (حتى لو معها لقطة شاشة)
+    if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|تطبيق|واجهة|شاشة|زر|صفحة|دالة|متغير|سطر|\bapi\b|\bgs\b|\bjs\b|\bcss\b|\bhtml\b|\bjson\b|\bcode\b|\bbug\b|\berror\b|github|worker|وركر|بنية|بنيه)/i.test(clean)) {
       return null;
     }
 
@@ -189,10 +209,10 @@ class KaramAiAssistant {
       return null;
     }
 
-    // إذا أرفق المستخدم صورة وطلب تعديلها أو تحسينها -> مسار تعديل الصور مباشرة دون المرور بـ Gemini
+    // إذا أرفق المستخدم صورة وطلب تعديلها أو تحسينها بصرياً -> مسار تعديل الصور مباشرة
     if (hasImageAttachment) {
       const isDirectImageEdit =
-        /(?:حسن|تحسين|عدل|تعديل|ظبط|تظبيط|غير|تغيير|أضف|اضف|احذف|إزالة|ازالة|رمم|ترميم|لون|تلوين|خلفية|جودة|ملامح|enhance|edit|upscale|restore|remove|change|retouch|fix)/i.test(clean);
+        /(?:حسن|تحسين|عدل\s+(?:على\s+)?(?:الصورة|الصوره|الإضاءة|الألوان|الخلفية)|تعديل\s+(?:الصورة|الصوره)|ظبط|تظبيط|غير\s+(?:الخلفية|خلفية|لون|ألوان|ملابس)|أضف|اضف|احذف|إزالة|ازالة|رمم|ترميم|لون|تلوين|خلفية|جودة|ملامح|اكتب\s+عليها|enhance|edit\s+(?:the\s+)?(?:image|photo)|upscale|restore|remove|change\s+background|retouch)/i.test(clean);
       if (isDirectImageEdit) {
         return {
           type: "image",
@@ -200,7 +220,7 @@ class KaramAiAssistant {
           prompt: clean
         };
       }
-      // إذا كان يسأل سؤالاً وصفياً عن الصورة المرفقة، اتركه لمسار Gemini Vision
+      // إذا كان يسأل سؤالاً وصفياً أو يطلب قراءة الصورة المرفقة، اتركه لمسار Gemini Vision
       return null;
     }
 
@@ -636,7 +656,7 @@ class KaramAiAssistant {
 
     const lines = [
       `الوقت الحالي للمستخدم: ${localDate} (ISO المحلي: ${localIso}).`,
-      "مهم جداً: لا تكتب أبداً أكواد JSON داخل ```json أو كنص عادي للمستخدم إلا إذا طلب المستخدم كوداً برمجياً صريحاً. لتنفيذ أي أداة، اكتب الوسم [[WORKSPACE_ACTION:...]] فقط في نهاية ردك.",
+      `مهم جداً: لا تكتب أبداً أكواد JSON داخل ${CODE_FENCE}json أو كنص عادي للمستخدم إلا إذا طلب المستخدم كوداً برمجياً صريحاً. لتنفيذ أي أداة، اكتب الوسم [[WORKSPACE_ACTION:...]] فقط في نهاية ردك.`,
       "ممنوع منعاً باتاً كتابة أي رابط يوتيوب أو وسم [video](...) أو ![...](...) من ذاكرتك؛ لأن النظام هو الذي يجلب الفيديو أو الصورة الحقيقية ويعرضها.",
       '1) للبحث النصي في الإنترنت: [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"كلمات البحث","type":"web"}}]]',
       '2) لعرض صور حقيقية موجودة على الإنترنت (اكتب query بالإنجليزية دائماً لأدق النتائج): [[WORKSPACE_ACTION:{"tool":"googleSearch","params":{"query":"english keywords","type":"image"}}]]',
@@ -912,27 +932,21 @@ class KaramAiAssistant {
       check_url_safety: "checkUrlSafety"
     };
 
-    // تجاهل أي كتل برمجية (```...```) عند البحث عن أوامر التنفيذ حتى لا تُقتطع الأكواد المعروضة
-    const replyWithoutCodeBlocks = rawReply.replace(/```[\s\S]*?(?:```|$)/g, "");
+    // تجاهل أي كتل برمجية عند البحث عن أوامر التنفيذ حتى لا تُقتطع الأكواد المعروضة
+    const replyWithoutCodeBlocks = this.stripFencedCodeBlocks(rawReply);
 
     const marker = "[[WORKSPACE_ACTION:";
     let startIdx = replyWithoutCodeBlocks.indexOf(marker);
     if (startIdx !== -1) {
-      startIdx = rawReply.indexOf(marker);
+      startIdx = rawReply.lastIndexOf(marker);
     }
     let searchFrom = startIdx !== -1 ? startIdx + marker.length : 0;
 
     if (startIdx === -1) {
-      const fencedMatch = replyWithoutCodeBlocks.match(/```(?:json)?\s*\{\s*"tool"\s*:\s*"[^"]+"[\s\S]{0,2000}?(?:```|$)/i);
-      if (fencedMatch) {
-        startIdx = rawReply.indexOf(fencedMatch[0]);
+      const rawJsonMatch = replyWithoutCodeBlocks.match(/\{\s*"tool"\s*:\s*"[^"]+"/);
+      if (rawJsonMatch) {
+        startIdx = rawReply.lastIndexOf(rawJsonMatch[0]);
         searchFrom = startIdx;
-      } else {
-        const rawJsonMatch = replyWithoutCodeBlocks.match(/\{\s*"tool"\s*:\s*"[^"]+"/);
-        if (rawJsonMatch) {
-          startIdx = rawReply.indexOf(rawJsonMatch[0]);
-          searchFrom = startIdx;
-        }
       }
     }
 
@@ -978,18 +992,14 @@ class KaramAiAssistant {
     if (jsonEnd !== -1) {
       const afterJson = rawReply.slice(jsonEnd + 1);
       const closeBrackets = afterJson.match(/^\s*\]\]/);
-      const closeFence = afterJson.match(/^\s*```/);
       if (closeBrackets) {
         endIdx = jsonEnd + 1 + closeBrackets[0].length;
-      } else if (closeFence) {
-        endIdx = jsonEnd + 1 + closeFence[0].length;
       } else {
         endIdx = jsonEnd + 1;
       }
     }
 
     let cleanText = (rawReply.slice(0, startIdx) + rawReply.slice(endIdx))
-      .replace(/```(?:json)?\s*```/gi, "")
       .replace(/!\[[^\]]*\]\([^)]+\)/g, "")
       .replace(/\[video\]\([^)]+\)/gi, "")
       .trim();
@@ -1446,7 +1456,7 @@ class KaramAiAssistant {
         }
       }
 
-      // [المسار 2]: توليد وتعديل الصور والفيديو بالذكاء الاصطناعي via Cloudflare Worker (منفصل تماماً عن Gemini)
+      // [المسار 2]: توليد وتعديل الصور والفيديو بالذكاء الاصطناعي via Cloudflare Worker
       const hasImageAttachment = currentAttachment?.type === "image" && Boolean(currentAttachment.data);
       const isTextOrImageInput = !currentAttachment || hasImageAttachment;
       if (isTextOrImageInput && text) {
@@ -2344,20 +2354,61 @@ class KaramAiAssistant {
 
   formatRichText(raw) {
     const codeBlocks = [];
-    // دعم الكتل البرمجية المغلقة أو الممتدة لنهاية الرد مع ضبط اتجاهها LTR حتى لا تتداخل الرموز مع العربية
-    let processed = this.escapeHtml(raw).replace(/```([^\n`]*)\r?\n([\s\S]*?)(?:```|$)/g, (_, lang, code) => {
+    const lines = this.escapeHtml(raw).split(/\r?\n/);
+    const rebuiltLines = [];
+    let inFence = false;
+    let fenceLang = "";
+    let fenceBuf = [];
+
+    for (const line of lines) {
+      const openMatch = !inFence && line.match(/^\s*```([a-zA-Z0-9_-]*)\s*$/);
+      if (openMatch) {
+        inFence = true;
+        fenceLang = openMatch[1] || "code";
+        fenceBuf = [];
+        continue;
+      }
+
+      if (inFence && /^\s*```\s*$/.test(line)) {
+        const idx = codeBlocks.length;
+        codeBlocks.push(`
+          <div class="code-block-wrapper" dir="ltr" style="direction:ltr;text-align:left;">
+            <div class="code-block-header">
+              <span>${fenceLang}</span>
+              <button type="button" class="copy-code-btn"><i class="fa-regular fa-copy"></i> نسخ</button>
+            </div>
+            <pre dir="ltr" style="direction:ltr;text-align:left;overflow-x:auto;"><code dir="ltr">${fenceBuf.join("\n")}</code></pre>
+          </div>
+        `);
+        rebuiltLines.push(`__CODE_BLOCK_${idx}__`);
+        inFence = false;
+        fenceLang = "";
+        fenceBuf = [];
+        continue;
+      }
+
+      if (inFence) {
+        fenceBuf.push(line);
+      } else {
+        rebuiltLines.push(line);
+      }
+    }
+
+    if (inFence) {
       const idx = codeBlocks.length;
       codeBlocks.push(`
         <div class="code-block-wrapper" dir="ltr" style="direction:ltr;text-align:left;">
           <div class="code-block-header">
-            <span>${lang.trim() || "code"}</span>
+            <span>${fenceLang || "code"}</span>
             <button type="button" class="copy-code-btn"><i class="fa-regular fa-copy"></i> نسخ</button>
           </div>
-          <pre dir="ltr" style="direction:ltr;text-align:left;overflow-x:auto;"><code dir="ltr">${code.trim()}</code></pre>
+          <pre dir="ltr" style="direction:ltr;text-align:left;overflow-x:auto;"><code dir="ltr">${fenceBuf.join("\n")}</code></pre>
         </div>
       `);
-      return `__CODE_BLOCK_${idx}__`;
-    });
+      rebuiltLines.push(`__CODE_BLOCK_${idx}__`);
+    }
+
+    let processed = rebuiltLines.join("\n");
 
     processed = processed
       .replace(/\[\[STORYBOARD_VIDEO:([^\]]+)\]\]/g, (_, encoded) => this.renderStoryboardHtml(encoded))
@@ -2772,8 +2823,8 @@ class KaramAiAssistant {
       }
 
       this.stopSpeaking();
-      const clean = String(text || "")
-        .replace(/```[\s\S]*?(?:```|$)/g, " كود برمجي ")
+      const withoutCode = this.stripFencedCodeBlocks(text || "");
+      const clean = withoutCode
         .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم إنشاء الفيديو المطلوب. ")
         .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, " تم تعديل الفيديو المطلوب بنجاح. ")
         .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, " ")
