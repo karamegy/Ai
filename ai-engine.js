@@ -414,11 +414,7 @@ class KaramAiAssistant {
   // ================= الكشف الذكي عن البحث والبحث المباشر =================
   isRealTimeQuery(text, session) {
     const clean = String(text || "").trim();
-    if (!clean || clean.length > 350) return false;
-
-    if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|\bapi\b|\bgs\b|\bjs\b|\bhtml\b|github|worker|وركر|function|const\s+|var\s+|return\s+)/i.test(clean)) {
-      return false;
-    }
+    if (!clean) return false;
 
     const mediaBoundaryRegex = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|youtube|صورة|صور|صوره)(?=$|[\s،؟!.:"'()\-])/i;
     if (mediaBoundaryRegex.test(clean)) {
@@ -1546,19 +1542,14 @@ class KaramAiAssistant {
         currentParts.push({ text: displayUserText });
       }
 
-      const apiContents = session.messages.slice(-5, -1).map((m) => {
-        let cleanHistoryText = String(m.text || "")
+      const apiContents = session.messages.slice(-7, -1).map((m) => {
+        const cleanHistoryText = String(m.text || "")
           .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "[تم إنشاء فيديو بالذكاء الاصطناعي]")
           .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, "[تم تعديل الفيديو بالذكاء الاصطناعي]")
           .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "[تم توليد صورة: $1]")
           .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "")
           .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, "[صورة]")
           .trim();
-
-        if (cleanHistoryText.length > 2500) {
-          cleanHistoryText = cleanHistoryText.slice(0, 2500) + "\n...[تم اختصار الجزء السابق لتوفير الحصة]";
-        }
-
         return {
           role: m.role,
           parts: [{ text: cleanHistoryText || "..." }]
