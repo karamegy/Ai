@@ -8,10 +8,10 @@
 
   if (window.KaramMediaFailover) return;
 
-  // روابط خوادم Workers بالترتيب (الأساسي ثم الاحتياطي)
+  // ضع هنا روابط الخوادم المرفوعة والفعالة فقط
   const MEDIA_WORKER_POOL = [
-    "https://karam-media.eelkady188.workers.dev/",
-    "https://karam-media-backup.eelkady188.workers.dev/" // استبدله برابط الـ Worker الاحتياطي بعد رفعه
+    "https://karam-media.eelkady188.workers.dev/"
+    // أضف رابط الـ Worker الاحتياطي هنا بعد رفعه فعلياً على Cloudflare
   ];
 
   class KaramMediaFailoverRouter {
@@ -69,7 +69,7 @@
 
     async postWithFailover(payload, timeoutMs = 75000) {
       const urls = this.getOrderedEndpoints();
-      let lastError = "تعذر الاتصال بخوادم الوسائط.";
+      const errors = [];
 
       for (let i = 0; i < urls.length; i++) {
         const url = urls[i];
@@ -90,32 +90,36 @@
           try {
             data = JSON.parse(rawText);
           } catch (_) {
-            lastError = "استجابة غير صالحة من الخادم.";
+            errors.push("استجابة غير صالحة من الخادم.");
             continue;
           }
 
           if (!res.ok || data.ok === false || data.error) {
-            lastError =
+            const msg =
               data.error?.message ||
               (typeof data.error === "string" ? data.error : `HTTP ${res.status}`);
+            errors.push(msg);
             continue;
           }
 
-          // اعتماد الخادم الناجح كخادم أساسي للطلبات القادمة
           const foundIdx = this.endpoints.indexOf(url);
           if (foundIdx !== -1) this.activeIndex = foundIdx;
 
           return { ok: true, data, workerUrl: url };
         } catch (err) {
           clearTimeout(timer);
-          lastError = err?.name === "AbortError" ? "انتهت مهلة الخادم" : (err?.message || lastError);
+          const msg =
+            err?.name === "AbortError"
+              ? "انتهت مهلة استجابة الخادم"
+              : "تعذر الاتصال بالخادم (تحقق من الإنترنت أو حجم الصورة)";
+          errors.push(msg);
         }
       }
 
-      return { ok: false, error: lastError };
+      return { ok: false, error: errors[0] || "تعذر الاتصال بخوادم الوسائط." };
     }
 
-    // محرك طوارئ مباشر من المتصفح بنفس هيكل استجابة Worker تماماً
+    // محرك طوارئ مباشر من المتصفح بنفس هيكل استجابة Worker
     async emergencyBrowserFallback(type, prompt, options = {}) {
       const cleanPrompt = String(prompt || "scenic landscape, high quality").trim();
       const seed = Math.floor(Math.random() * 999999);
@@ -207,8 +211,8 @@
 
           const cleanSourceB64 = self.stripBase64Prefix(options.imageBase64);
           const hasSourceImage = Boolean(cleanSourceB64);
-          const w = self.snapDimension(options.width, 768);
-          const h = self.snapDimension(options.height, 768);
+          const w = self.snapDimension(options.width, hasSourceImage ? 512 : 768);
+          const h = self.snapDimension(options.height, hasSourceImage ? 512 : 768);
 
           const payload =
             type === "video"
@@ -238,8 +242,8 @@
           if (!workerRes.ok) {
             const fallbackData = await self.emergencyBrowserFallback(type, cleanPrompt, {
               ...options,
-              width: w,
-              height: h
+              width: 768,
+              height: 768
             });
             if (!fallbackData.ok) {
               return { status: "error", message: workerRes.error || fallbackData.error };
@@ -249,7 +253,6 @@
 
           const data = workerRes.data;
 
-          // تصفية المشاهد الفارغة إن وجدت في وضع Storyboard Video
           if (type === "video" && Array.isArray(data.scenes)) {
             data.scenes = data.scenes.filter((s) => s && Boolean(s.imageDataUrl));
             if (data.scenes.length === 0) {
@@ -257,7 +260,6 @@
             }
           }
 
-          // دمج النص العربي المستخرج من Worker على الصورة وتحديث dataUrl و imageUrl معاً
           const textToOverlay = String(data.overlayText || data.arabicText || "").trim();
           if (
             type !== "video" &&
@@ -284,12 +286,12 @@
         studio._failoverStudioPatched = true;
 
         studio.editImageWithCloudflareAI = async function (sourceDataUrl, instructionText) {
-          const prepared = await studio.prepareImageForWorker(sourceDataUrl, 768);
+          // تقليص أبعاد الصورة المرفقة إلى 512px لتفادي تجاوز حد ذاكرة Cloudflare Worker
+          const prepared = await studio.prepareImageForWorker(sourceDataUrl, 512);
           if (!prepared?.data) {
             return { ok: false, error: "تعذر قراءة بيانات الصورة المرفقة." };
           }
 
-          // إرسال النص الأصلي الكامل للمستخدم حتى يلتقط Worker أي نص عربي مطلوب كتابته
           const fullPrompt =
             String(studio.lastUserPrompt || instructionText || "").trim() ||
             "Enhance lighting, clarity, and overall quality naturally.";
@@ -299,14 +301,27 @@
               action: "edit",
               prompt: fullPrompt,
               imageBase64: self.stripBase64Prefix(prepared.data),
-              width: 768,
-              height: 768,
+              width: 512,
+              height: 512,
               strength: 0.65
             },
             75000
           );
 
+          // خطة طوارئ تلقائية في حال تعذر التعديل عبر Worker
           if (!res.ok) {
+            const fallback = await self.emergencyBrowserFallback("image", fullPrompt, {
+              width: 768,
+              height: 768
+            });
+            if (fallback.ok && fallback.dataUrl) {
+              return {
+                ok: true,
+                dataUrl: fallback.dataUrl,
+                overlayText: "",
+                provider: fallback.provider
+              };
+            }
             return { ok: false, error: res.error };
           }
 
@@ -333,7 +348,6 @@
             String(studio.lastUserPrompt || instructionText || "").trim() ||
             "Enhance video lighting, colors and visual quality naturally.";
 
-          // تقليص الإطارات إلى 4 كحد أقصى وتنظيف البادئة لتطابق Worker وتسريع الرفع
           const cleanFrames = (Array.isArray(framesDataUrls) ? framesDataUrls : [])
             .slice(0, 4)
             .map((u) => self.stripBase64Prefix(u))
