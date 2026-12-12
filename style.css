@@ -673,6 +673,7 @@ button, select, input, textarea {
   background: #121418;
   direction: ltr;
   text-align: left;
+  unicode-bidi: isolate;
   max-width: 100%;
 }
 
@@ -711,10 +712,20 @@ button, select, input, textarea {
   font-size: 0.82rem;
   line-height: 1.55;
   color: #e2e8f0;
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 .code-block-wrapper code {
   font-family: var(--font-mono);
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 .model-msg-actions {
