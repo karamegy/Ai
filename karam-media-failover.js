@@ -26,7 +26,15 @@
       return String(url || "").trim().replace(/\/+$/, "");
     }
 
+    syncDynamicEndpoint() {
+      const dynamicUrl = window.KaramAI?.mediaWorkerUrl;
+      if (dynamicUrl) {
+        this.addEndpoint(dynamicUrl);
+      }
+    }
+
     isMediaWorkerUrl(inputUrl) {
+      this.syncDynamicEndpoint();
       const clean = this.normalizeUrl(inputUrl).split("?")[0];
       return this.endpoints.some((ep) => clean === ep || clean.startsWith(ep + "/"));
     }
@@ -39,6 +47,7 @@
     }
 
     getOrderedEndpoints() {
+      this.syncDynamicEndpoint();
       const list = [];
       for (let i = 0; i < this.endpoints.length; i++) {
         list.push(this.endpoints[(this.activeIndex + i) % this.endpoints.length]);
@@ -63,14 +72,7 @@
       return "modern professional design, high quality, vibrant lighting";
     }
 
-    async buildEmergencyResponse(payload) {
-      const action = String(payload?.action || payload?.type || "image").toLowerCase();
-      const rawPrompt = String(payload?.prompt || payload?.rawPrompt || "scenic landscape").trim();
-      const enPrompt = await this.translateToEnglishQuick(rawPrompt);
-      const w = Math.min(1024, Math.max(512, parseInt(payload?.width, 10) || 768));
-      const h = Math.min(1024, Math.max(512, parseInt(payload?.height, 10) || 768));
-      const seed = Math.floor(Math.random() * 999999);
-
+    async fetchPollinationsImageDataUrl(enPrompt, w, h, seed) {
       const fallbackUrls = [
         `https://image.pollinations.ai/prompt/${encodeURIComponent(enPrompt)}?width=${w}&height=${h}&model=flux&seed=${seed}&nologo=true`,
         `https://image.pollinations.ai/prompt/${encodeURIComponent(enPrompt)}?width=${w}&height=${h}&model=turbo&seed=${seed + 1}&nologo=true`
@@ -87,52 +89,127 @@
               reader.onload = () => resolve(String(reader.result || ""));
               reader.readAsDataURL(blob);
             });
-
             if (dataUrl.startsWith("data:image/")) {
-              const b64 = dataUrl.split(",")[1] || "";
-              let bodyObj;
-
-              if (action === "video" || action === "generate_video" || action === "storyboard") {
-                const title = String(payload?.title || rawPrompt).trim();
-                bodyObj = {
-                  ok: true,
-                  type: "storyboard_video",
-                  title,
-                  scenes: [
-                    { sceneNumber: 1, narration: `${title} - رؤية متكاملة`, cameraMotion: "zoom-in", durationSec: 4, provider: "Browser Failover", imageDataUrl: dataUrl },
-                    { sceneNumber: 2, narration: "تفاصيل دقيقة وجودة عالية", cameraMotion: "pan-right", durationSec: 4, provider: "Browser Failover", imageDataUrl: dataUrl },
-                    { sceneNumber: 3, narration: "إبداع يصنع الفارق", cameraMotion: "zoom-out", durationSec: 4, provider: "Browser Failover", imageDataUrl: dataUrl }
-                  ]
-                };
-              } else if (action === "edit_video" || action === "video_edit") {
-                bodyObj = {
-                  ok: true,
-                  type: "edited_video_frames",
-                  provider: "Browser Failover",
-                  editedFrames: [dataUrl]
-                };
-              } else {
-                bodyObj = {
-                  ok: true,
-                  provider: "Browser Failover (Pollinations)",
-                  promptUsed: enPrompt,
-                  mimeType: cType || "image/jpeg",
-                  imageBase64: b64,
-                  imageUrl: dataUrl,
-                  dataUrl
-                };
-              }
-
-              return new Response(JSON.stringify(bodyObj), {
-                status: 200,
-                headers: { "Content-Type": "application/json; charset=utf-8" }
-              });
+              return { dataUrl, mimeType: cType || "image/jpeg" };
             }
           }
         } catch (_) {}
       }
 
       return null;
+    }
+
+    async buildEmergencyResponse(payload) {
+      const action = String(payload?.action || payload?.type || "image").toLowerCase();
+      const rawPrompt = String(payload?.prompt || payload?.rawPrompt || "scenic landscape").trim();
+      const enPrompt = await this.translateToEnglishQuick(rawPrompt);
+      const w = Math.min(1024, Math.max(512, parseInt(payload?.width, 10) || 768));
+      const h = Math.min(1024, Math.max(512, parseInt(payload?.height, 10) || 768));
+      const baseSeed = Math.floor(Math.random() * 999999);
+
+      // 1. حالة تعديل الفيديو (edit_video): إرجاع مصفوفة إطارات متوافقة مع compileFramesToVideoBlobUrl لإخراج MP4
+      if (action === "edit_video" || action === "video_edit") {
+        const incomingFrames = Array.isArray(payload?.framesBase64) ? payload.framesBase64 : [];
+        const targetCount = Math.min(4, Math.max(1, incomingFrames.length || 3));
+        const generatedResults = await Promise.all(
+          Array.from({ length: targetCount }, (_, idx) =>
+            this.fetchPollinationsImageDataUrl(enPrompt, w, h, baseSeed + idx * 17)
+          )
+        );
+
+        let editedFrames = generatedResults.filter(Boolean).map((item) => item.dataUrl);
+
+        // احتياطي ذكي: إذا تعذر التوليد السحابي بالكامل، نمرر الإطارات الأصلية ليتم تطبيق الفلاتر والنصوص وحفظها كـ MP4
+        if (editedFrames.length === 0 && incomingFrames.length > 0) {
+          editedFrames = incomingFrames.map((b64) =>
+            String(b64).startsWith("data:") ? b64 : `data:image/jpeg;base64,${b64}`
+          );
+        }
+
+        if (editedFrames.length > 0) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              type: "edited_video_frames",
+              provider: "Browser Failover",
+              overlayText: "",
+              editedFrames
+            }),
+            { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } }
+          );
+        }
+        return null;
+      }
+
+      // 2. حالة توليد فيديو بالمشاهد (storyboard / video)
+      if (action === "video" || action === "generate_video" || action === "storyboard") {
+        const title = String(payload?.title || rawPrompt).trim();
+        const sceneImgs = await Promise.all([
+          this.fetchPollinationsImageDataUrl(enPrompt, w, h, baseSeed),
+          this.fetchPollinationsImageDataUrl(enPrompt, w, h, baseSeed + 23),
+          this.fetchPollinationsImageDataUrl(enPrompt, w, h, baseSeed + 47)
+        ]);
+        const validImgs = sceneImgs.filter(Boolean);
+        if (validImgs.length === 0) return null;
+
+        const bodyObj = {
+          ok: true,
+          type: "storyboard_video",
+          title,
+          scenes: [
+            {
+              sceneNumber: 1,
+              narration: `${title} - رؤية متكاملة`,
+              cameraMotion: "zoom-in",
+              durationSec: 4,
+              provider: "Browser Failover",
+              imageDataUrl: validImgs[0].dataUrl
+            },
+            {
+              sceneNumber: 2,
+              narration: "تفاصيل دقيقة وجودة عالية",
+              cameraMotion: "pan-right",
+              durationSec: 4,
+              provider: "Browser Failover",
+              imageDataUrl: (validImgs[1] || validImgs[0]).dataUrl
+            },
+            {
+              sceneNumber: 3,
+              narration: "إبداع يصنع الفارق",
+              cameraMotion: "zoom-out",
+              durationSec: 4,
+              provider: "Browser Failover",
+              imageDataUrl: (validImgs[2] || validImgs[0]).dataUrl
+            }
+          ]
+        };
+
+        return new Response(JSON.stringify(bodyObj), {
+          status: 200,
+          headers: { "Content-Type": "application/json; charset=utf-8" }
+        });
+      }
+
+      // 3. حالة توليد أو تعديل الصورة (generate / edit)
+      const singleImg = await this.fetchPollinationsImageDataUrl(enPrompt, w, h, baseSeed);
+      if (!singleImg) return null;
+
+      const b64 = singleImg.dataUrl.split(",")[1] || "";
+      const bodyObj = {
+        ok: true,
+        provider: "Browser Failover (Pollinations)",
+        promptUsed: enPrompt,
+        overlayText: "",
+        mimeType: singleImg.mimeType,
+        imageBase64: b64,
+        imageUrl: singleImg.dataUrl,
+        dataUrl: singleImg.dataUrl
+      };
+
+      return new Response(JSON.stringify(bodyObj), {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      });
     }
 
     installFetchInterceptor() {
@@ -161,8 +238,10 @@
         let lastErrorMessage = "تعذر الاتصال بخادم الوسائط.";
 
         for (let i = 0; i < endpoints.length; i++) {
+          if (init?.signal?.aborted) break;
+
           const targetBase = endpoints[i];
-          const originalParsed = new URL(reqUrl);
+          const originalParsed = new URL(reqUrl, window.location.origin);
           const targetUrl =
             targetBase +
             (originalParsed.pathname !== "/" ? originalParsed.pathname : "/") +
@@ -196,8 +275,8 @@
           }
         }
 
-        // إذا فشلت جميع خوادم Workers، يعيد نفس هيكل JSON لملفات كرم دون أي تضارب
-        if (payload) {
+        // إذا فشلت جميع خوادم Workers ولم يُلغَ الطلب، يعيد نفس هيكل JSON المتوافق مع karam-video-studio.js
+        if (payload && !init?.signal?.aborted) {
           const emergencyRes = await self.buildEmergencyResponse(payload);
           if (emergencyRes) return emergencyRes;
         }
