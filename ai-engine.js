@@ -572,7 +572,7 @@ class KaramAiAssistant {
     if (type === "image") {
       try {
         const wikiUrl =
-          `[https://commons.wikimedia.org/w/api.php?action=query&generator=search](https://commons.wikimedia.org/w/api.php?action=query&generator=search)` +
+          `https://commons.wikimedia.org/w/api.php?action=query&generator=search](https://commons.wikimedia.org/w/api.php?action=query&generator=search)` +
           `&gsrsearch=filetype:bitmap%20${encodeURIComponent(cleanQuery)}` +
           `&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url&iiurlwidth=800&format=json&origin=*`;
 
@@ -2294,7 +2294,6 @@ class KaramAiAssistant {
 
     const startTime = Date.now();
 
-    // مهلة أمان: إذا لم يكتمل التسجيل في الموعد، انتقل فوراً للمشغل التفاعلي
     watchdogId = setTimeout(() => {
       if (!finished) fallbackNow();
     }, totalDurationMs + 2500);
@@ -2395,19 +2394,61 @@ class KaramAiAssistant {
 
   formatRichText(raw) {
     const codeBlocks = [];
-    let processed = this.escapeHtml(raw).replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    const lines = this.escapeHtml(raw).split(/\r?\n/);
+    const rebuiltLines = [];
+    let inFence = false;
+    let fenceLang = "";
+    let fenceBuf = [];
+
+    for (const line of lines) {
+      const openMatch = !inFence && line.match(/^\s*```([a-zA-Z0-9_-]*)\s*$/);
+      if (openMatch) {
+        inFence = true;
+        fenceLang = openMatch[1] || "code";
+        fenceBuf = [];
+        continue;
+      }
+
+      if (inFence && /^\s*```\s*$/.test(line)) {
+        const idx = codeBlocks.length;
+        codeBlocks.push(`
+          <div class="code-block-wrapper" dir="ltr" style="direction:ltr;text-align:left;">
+            <div class="code-block-header">
+              <span>${fenceLang}</span>
+              <button type="button" class="copy-code-btn"><i class="fa-regular fa-copy"></i> نسخ</button>
+            </div>
+            <pre dir="ltr" style="direction:ltr;text-align:left;overflow-x:auto;"><code dir="ltr">${fenceBuf.join("\n")}</code></pre>
+          </div>
+        `);
+        rebuiltLines.push(`__CODE_BLOCK_${idx}__`);
+        inFence = false;
+        fenceLang = "";
+        fenceBuf = [];
+        continue;
+      }
+
+      if (inFence) {
+        fenceBuf.push(line);
+      } else {
+        rebuiltLines.push(line);
+      }
+    }
+
+    if (inFence) {
       const idx = codeBlocks.length;
       codeBlocks.push(`
-        <div class="code-block-wrapper">
+        <div class="code-block-wrapper" dir="ltr" style="direction:ltr;text-align:left;">
           <div class="code-block-header">
-            <span>${lang || "code"}</span>
+            <span>${fenceLang || "code"}</span>
             <button type="button" class="copy-code-btn"><i class="fa-regular fa-copy"></i> نسخ</button>
           </div>
-          <pre><code>${code.trim()}</code></pre>
+          <pre dir="ltr" style="direction:ltr;text-align:left;overflow-x:auto;"><code dir="ltr">${fenceBuf.join("\n")}</code></pre>
         </div>
       `);
-      return `__CODE_BLOCK_${idx}__`;
-    });
+      rebuiltLines.push(`__CODE_BLOCK_${idx}__`);
+    }
+
+    let processed = rebuiltLines.join("\n");
 
     processed = processed
       .replace(/\[\[STORYBOARD_VIDEO:([^\]]+)\]\]/g, (_, encoded) => this.renderStoryboardHtml(encoded))
@@ -2438,7 +2479,7 @@ class KaramAiAssistant {
         /\[\[AI_IMAGE_DOWNLOAD(?::data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)?\]\]/g,
         '<div style="margin-top:6px;"><button type="button" class="msg-mini-btn ai-dl-btn" onclick="window.KaramAI?.downloadBubbleImage(this)"><i class="fa-solid fa-download"></i> تحميل الصورة بجودة كاملة</button></div>'
       )
-      .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>')
+      .replace(/`([^`]+)`/g, '<code class="inline-code" dir="ltr">$1</code>')
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(
         /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)\)/g,
@@ -2446,8 +2487,8 @@ class KaramAiAssistant {
       )
       .replace(
         /\[video\]\((?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{11})(?:[^\s)]*)\)/gi,
-        '<div class="chat-video-box"><iframe src="https://www.youtube.com/embed/$1" title="YouTube video" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe></div>'
-      )
+        '<div class="chat-video-box"><iframe src="https://www.youtube.com/embed/$1" title="YouTube video" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe></div>' 
+        )
       .replace(
         /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
         '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;text-decoration:underline;font-weight:600;">$1</a>'
@@ -2807,70 +2848,75 @@ class KaramAiAssistant {
   }
 
   speakArabic(text, force = false, onComplete = null) {
-    if (this.isLiveActive && this.liveMuted) {
-      if (typeof onComplete === "function") onComplete();
-      return;
-    }
-    if (!force && !this.voiceEnabled) {
-      if (typeof onComplete === "function") onComplete();
-      return;
-    }
-    if (!("speechSynthesis" in window)) {
-      if (typeof onComplete === "function") onComplete();
-      return;
-    }
+    try {
+      if (this.isLiveActive && this.liveMuted) {
+        if (typeof onComplete === "function") onComplete();
+        return;
+      }
+      if (!force && !this.voiceEnabled) {
+        if (typeof onComplete === "function") onComplete();
+        return;
+      }
+      if (!("speechSynthesis" in window)) {
+        if (typeof onComplete === "function") onComplete();
+        return;
+      }
 
-    this.stopSpeaking();
-    const clean = text
-      .replace(/```[\s\S]*?```/g, " كود برمجي ")
-      .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم إنشاء الفيديو المطلوب. ")
-      .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, " تم تعديل الفيديو المطلوب بنجاح. ")
-      .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, " ")
-      .replace(/!\[([^\]]*)\]\((?:https?:\/\/[^\s)]+|data:image\/[^)]+)\)/g, " ")
-      .replace(/\[video\]\(https?:\/\/[^\s)]+\)/gi, " ")
-      .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1")
-      .replace(/https?:\/\/\S+/g, "رابط")
-      .replace(/[*#_`~>|[\]()]/g, " ")
-      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, " ")
-      .replace(/\s+/g, " ")
-      .trim();
+      this.stopSpeaking();
+      const withoutCode = this.stripFencedCodeBlocks(text || "");
+      const clean = withoutCode
+        .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم إنشاء الفيديو المطلوب. ")
+        .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, " تم تعديل الفيديو المطلوب بنجاح. ")
+        .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, " ")
+        .replace(/!\[([^\]]*)\]\((?:https?:\/\/[^\s)]+|data:image\/[^)]+)\)/g, " ")
+        .replace(/\[video\]\(https?:\/\/[^\s)]+\)/gi, " ")
+        .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1")
+        .replace(/https?:\/\/\S+/g, "رابط")
+        .replace(/[*#_`~>|[\]()]/g, " ")
+        .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, " ")
+        .replace(/\s+/g, " ")
+        .trim();
 
-    if (!clean) {
-      if (typeof onComplete === "function") onComplete();
-      return;
-    }
+      if (!clean) {
+        if (typeof onComplete === "function") onComplete();
+        return;
+      }
 
-    const chunks = clean.match(/[^.،؟!\n]{1,150}(?:[.،؟!\n]|$)/g) || [clean];
-    this.isSpeaking = true;
-    if (this.isLiveActive) {
-      this.updateLiveState("speaking", "Karam AI يتحدث...");
-    }
+      const chunks = clean.match(/[^.،؟!\n]{1,150}(?:[.،؟!\n]|$)/g) || [clean];
+      this.isSpeaking = true;
+      if (this.isLiveActive) {
+        this.updateLiveState("speaking", "Karam AI يتحدث...");
+      }
 
-    setTimeout(() => {
-      if (!this.isSpeaking) return;
-      let idx = 0;
-      const speakNext = () => {
-        if (!this.isSpeaking || idx >= chunks.length) {
-          this.isSpeaking = false;
-          if (typeof onComplete === "function") onComplete();
-          return;
-        }
-        const u = new SpeechSynthesisUtterance(chunks[idx].trim());
-        u.lang = this.arabicVoice?.lang || "ar-EG";
-        if (this.arabicVoice) u.voice = this.arabicVoice;
-        u.rate = this.voiceRate;
-        u.onend = () => {
-          idx++;
-          speakNext();
+      setTimeout(() => {
+        if (!this.isSpeaking) return;
+        let idx = 0;
+        const speakNext = () => {
+          if (!this.isSpeaking || idx >= chunks.length) {
+            this.isSpeaking = false;
+            if (typeof onComplete === "function") onComplete();
+            return;
+          }
+          const u = new SpeechSynthesisUtterance(chunks[idx].trim());
+          u.lang = this.arabicVoice?.lang || "ar-EG";
+          if (this.arabicVoice) u.voice = this.arabicVoice;
+          u.rate = this.voiceRate;
+          u.onend = () => {
+            idx++;
+            speakNext();
+          };
+          u.onerror = () => {
+            this.isSpeaking = false;
+            if (typeof onComplete === "function") onComplete();
+          };
+          window.speechSynthesis.speak(u);
         };
-        u.onerror = () => {
-          this.isSpeaking = false;
-          if (typeof onComplete === "function") onComplete();
-        };
-        window.speechSynthesis.speak(u);
-      };
-      speakNext();
-    }, 60);
+        speakNext();
+      }, 60);
+    } catch (_) {
+      this.isSpeaking = false;
+      if (typeof onComplete === "function") onComplete();
+    }
   }
 
   stopSpeaking() {
