@@ -985,170 +985,180 @@ class KaramAiAssistant {
       check_url_safety: "checkUrlSafety"
     };
 
-    const replyWithoutCodeBlocks = this.stripFencedCodeBlocks(rawReply);
-
-    // البحث حصرياً عن الوسم الصريح [[WORKSPACE_ACTION: خارج كتل الكود
     const marker = "[[WORKSPACE_ACTION:";
-    let startIdx = replyWithoutCodeBlocks.indexOf(marker);
-    if (startIdx !== -1) {
-      startIdx = rawReply.lastIndexOf(marker);
-    }
+    let workingReply = rawReply;
+    const executedOutputs = [];
 
-    if (startIdx === -1) {
-      return rawReply.trim();
-    }
+    while (true) {
+      let startIdx = -1;
+      let searchPos = 0;
 
-    const searchFrom = startIdx + marker.length;
-    const jsonStart = rawReply.indexOf("{", searchFrom);
-    let jsonEnd = -1;
-    let depth = 0;
-    let inString = false;
-    let escapeNext = false;
+      while (searchPos < workingReply.length) {
+        const candidateIdx = workingReply.indexOf(marker, searchPos);
+        if (candidateIdx === -1) break;
 
-    if (jsonStart !== -1) {
-      for (let i = jsonStart; i < rawReply.length; i++) {
-        const ch = rawReply[i];
-        if (escapeNext) {
-          escapeNext = false;
-          continue;
+        // التأكد من أن الوسم ليس داخل كتلة كود ```
+        const fenceCount = (workingReply.slice(0, candidateIdx).match(/^\s*```/gm) || []).length;
+        if (fenceCount % 2 === 0) {
+          startIdx = candidateIdx;
+          break;
         }
-        if (ch === "\\") {
-          escapeNext = true;
-          continue;
-        }
-        if (ch === '"') {
-          inString = !inString;
-          continue;
-        }
-        if (!inString) {
-          if (ch === "{") depth++;
-          else if (ch === "}") {
-            depth--;
-            if (depth === 0) {
-              jsonEnd = i;
-              break;
+        searchPos = candidateIdx + marker.length;
+      }
+
+      if (startIdx === -1) break;
+
+      const searchFrom = startIdx + marker.length;
+      const jsonStart = workingReply.indexOf("{", searchFrom);
+      let jsonEnd = -1;
+      let depth = 0;
+      let inString = false;
+      let escapeNext = false;
+
+      if (jsonStart !== -1) {
+        for (let i = jsonStart; i < workingReply.length; i++) {
+          const ch = workingReply[i];
+          if (escapeNext) {
+            escapeNext = false;
+            continue;
+          }
+          if (ch === "\\") {
+            escapeNext = true;
+            continue;
+          }
+          if (ch === '"') {
+            inString = !inString;
+            continue;
+          }
+          if (!inString) {
+            if (ch === "{") depth++;
+            else if (ch === "}") {
+              depth--;
+              if (depth === 0) {
+                jsonEnd = i;
+                break;
+              }
             }
           }
         }
       }
-    }
 
-    let endIdx = rawReply.length;
-    if (jsonEnd !== -1) {
-      const afterJson = rawReply.slice(jsonEnd + 1);
-      const closeBrackets = afterJson.match(/^\s*\]\]/);
-      if (closeBrackets) {
-        endIdx = jsonEnd + 1 + closeBrackets[0].length;
-      } else {
-        endIdx = jsonEnd + 1;
+      let endIdx = workingReply.length;
+      if (jsonEnd !== -1) {
+        const afterJson = workingReply.slice(jsonEnd + 1);
+        const closeBrackets = afterJson.match(/^\s*\]\]/);
+        endIdx = closeBrackets ? jsonEnd + 1 + closeBrackets[0].length : jsonEnd + 1;
+      }
+
+      const rawJsonStr = (jsonStart !== -1 && jsonEnd !== -1)
+        ? workingReply.slice(jsonStart, jsonEnd + 1)
+        : "";
+
+      // حذف الوسم الحالي من النص والمتابعة للوسم التالي
+      workingReply = workingReply.slice(0, startIdx) + workingReply.slice(endIdx);
+
+      if (userSentCode || !rawJsonStr) continue;
+
+      let directive = null;
+      try {
+        directive = JSON.parse(this.sanitizeJsonString(rawJsonStr));
+      } catch (_) {}
+
+      if (!directive || !directive.tool) continue;
+
+      try {
+        const params = { ...(directive.params || {}) };
+        const toolName = legacyMap[directive.tool] || directive.tool;
+        let res = null;
+
+        if (toolName === "editAiImage" && !this.lastImageBase64) {
+          executedOutputs.push("⚠️ يرجى إرفاق الصورة في المحادثة أولاً ثم طلب التعديل المطلوب عليها.");
+          continue;
+        }
+
+        if (toolName === "generateAiImage" || toolName === "editAiImage") {
+          const shouldAttachOriginal =
+            Boolean(this.lastImageBase64) &&
+            (toolName === "editAiImage" ||
+              /(?:صورتي|الصورة|حافظ|حسن|تحسين|عدل|تعديل|ظبط|تظبيط|جودة|خلفية|ملامح|edit|enhance|preserve|fix)/i.test(
+                params.prompt || ""
+              ));
+
+          res = await this.generateCloudflareMedia("image", params.prompt || params.query || "", {
+            width: params.width,
+            height: params.height,
+            imageBase64: shouldAttachOriginal ? this.lastImageBase64 : ""
+          });
+          if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(workingReply)) {
+            workingReply = "";
+          }
+        } else if (toolName === "generateAiVideo") {
+          res = await this.generateCloudflareMedia("video", params.prompt || params.query || "", {
+            title: params.title || ""
+          });
+          if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(workingReply)) {
+            workingReply = "";
+          }
+        } else if (toolName === "googleSearch") {
+          res = await this.searchGoogleWeb(params.query || params.q || "", params.type || "web");
+          if (/(?:أعتذر|لا أستطيع|لا يمكنني|عدم توفر اتصال|مساعد ذكي نصي)/i.test(workingReply)) {
+            workingReply = "";
+          }
+        } else if (window.KaramWorkspaceTools || window.KaramWorkspace) {
+          if (toolName === "createCalendarEvent") {
+            if (!params.title || params.title === "...") {
+              params.title = "موعد جديد";
+            }
+            const fixedStart = this.normalizeDateTime(params.startTime);
+            if (fixedStart) {
+              params.startTime = fixedStart;
+              const fixedEnd = this.normalizeDateTime(params.endTime);
+              const startMs = new Date(fixedStart).getTime();
+              if (fixedEnd && new Date(fixedEnd).getTime() > startMs) {
+                params.endTime = fixedEnd;
+              } else {
+                params.endTime = this.formatDateWithOffset(
+                  new Date(startMs + 60 * 60 * 1000),
+                  this.getLocalTimezoneOffset()
+                );
+              }
+            }
+          }
+
+          if (toolName === "createTask" && params.due) {
+            const fixedDue = this.normalizeDateTime(params.due);
+            if (fixedDue) {
+              params.due = fixedDue;
+            } else {
+              delete params.due;
+            }
+          }
+
+          if (window.KaramWorkspaceTools?.execute) {
+            res = await window.KaramWorkspaceTools.execute(toolName, params);
+          } else if (typeof window.KaramWorkspace?.[toolName] === "function") {
+            res = await window.KaramWorkspace[toolName](params);
+          } else if (typeof window.KaramWorkspace?.executeTool === "function") {
+            res = await window.KaramWorkspace.executeTool(toolName, params);
+          }
+        }
+
+        if (res) {
+          executedOutputs.push(this.formatWorkspaceResult(res));
+        }
+      } catch (wsErr) {
+        executedOutputs.push(`⚠️ ${wsErr?.message || "تعذر تنفيذ الإجراء المطلوب."}`);
       }
     }
 
-    let cleanText = (rawReply.slice(0, startIdx) + rawReply.slice(endIdx))
+    let cleanText = workingReply
       .replace(/!\[[^\]]*\]\([^)]+\)/g, "")
       .replace(/\[video\]\([^)]+\)/gi, "")
       .trim();
 
-    if (userSentCode) {
-      return cleanText;
-    }
-
-    let directive = null;
-
-    if (jsonStart !== -1 && jsonEnd !== -1) {
-      try {
-        const rawJsonStr = rawReply.slice(jsonStart, jsonEnd + 1);
-        const jsonStr = this.sanitizeJsonString(rawJsonStr);
-        directive = JSON.parse(jsonStr);
-      } catch (_) {}
-    }
-
-    if (!directive || !directive.tool) {
-      return cleanText;
-    }
-
-    try {
-      const params = { ...(directive.params || {}) };
-      const toolName = legacyMap[directive.tool] || directive.tool;
-      let res = null;
-
-      if (toolName === "editAiImage" && !this.lastImageBase64) {
-        return cleanText || "⚠️ يرجى إرفاق الصورة في المحادثة أولاً ثم طلب التعديل المطلوب عليها.";
-      }
-
-      if (toolName === "generateAiImage" || toolName === "editAiImage") {
-        const shouldAttachOriginal =
-          Boolean(this.lastImageBase64) &&
-          (toolName === "editAiImage" ||
-            /(?:صورتي|الصورة|حافظ|حسن|تحسين|عدل|تعديل|ظبط|تظبيط|جودة|خلفية|ملامح|edit|enhance|preserve|fix)/i.test(
-              params.prompt || ""
-            ));
-
-        res = await this.generateCloudflareMedia("image", params.prompt || params.query || "", {
-          width: params.width,
-          height: params.height,
-          imageBase64: shouldAttachOriginal ? this.lastImageBase64 : ""
-        });
-        if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(cleanText)) {
-          cleanText = "";
-        }
-      } else if (toolName === "generateAiVideo") {
-        res = await this.generateCloudflareMedia("video", params.prompt || params.query || "", {
-          title: params.title || ""
-        });
-        if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(cleanText)) {
-          cleanText = "";
-        }
-      } else if (toolName === "googleSearch") {
-        res = await this.searchGoogleWeb(params.query || params.q || "", params.type || "web");
-        if (/(?:أعتذر|لا أستطيع|لا يمكنني|عدم توفر اتصال|مساعد ذكي نصي)/i.test(cleanText)) {
-          cleanText = "";
-        }
-      } else if (window.KaramWorkspaceTools || window.KaramWorkspace) {
-        if (toolName === "createCalendarEvent") {
-          if (!params.title || params.title === "...") {
-            params.title = "موعد جديد";
-          }
-          const fixedStart = this.normalizeDateTime(params.startTime);
-          if (fixedStart) {
-            params.startTime = fixedStart;
-            const fixedEnd = this.normalizeDateTime(params.endTime);
-            const startMs = new Date(fixedStart).getTime();
-            if (fixedEnd && new Date(fixedEnd).getTime() > startMs) {
-              params.endTime = fixedEnd;
-            } else {
-              params.endTime = this.formatDateWithOffset(
-                new Date(startMs + 60 * 60 * 1000),
-                this.getLocalTimezoneOffset()
-              );
-            }
-          }
-        }
-
-        if (toolName === "createTask" && params.due) {
-          const fixedDue = this.normalizeDateTime(params.due);
-          if (fixedDue) {
-            params.due = fixedDue;
-          } else {
-            delete params.due;
-          }
-        }
-
-        if (window.KaramWorkspaceTools?.execute) {
-          res = await window.KaramWorkspaceTools.execute(toolName, params);
-        } else if (typeof window.KaramWorkspace?.[toolName] === "function") {
-          res = await window.KaramWorkspace[toolName](params);
-        } else if (typeof window.KaramWorkspace?.executeTool === "function") {
-          res = await window.KaramWorkspace.executeTool(toolName, params);
-        }
-      }
-
-      if (res) {
-        const formatted = this.formatWorkspaceResult(res);
-        cleanText = cleanText ? `${cleanText}\n\n${formatted}` : formatted;
-      }
-    } catch (wsErr) {
-      cleanText += `\n\n⚠️ ${wsErr?.message || "تعذر تنفيذ الإجراء المطلوب."}`;
+    if (executedOutputs.length > 0) {
+      const joinedOutputs = executedOutputs.join("\n\n");
+      cleanText = cleanText ? `${cleanText}\n\n${joinedOutputs}` : joinedOutputs;
     }
 
     return cleanText.trim();
