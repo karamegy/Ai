@@ -15,6 +15,14 @@
 
   const nativeFetch = window.fetch.bind(window);
 
+  function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    return nativeFetch(url, { ...options, signal: controller.signal }).finally(() => {
+      clearTimeout(timer);
+    });
+  }
+
   class KaramMediaFailoverRouter {
     constructor(endpoints) {
       this.endpoints = endpoints.map((u) => this.normalizeUrl(u)).filter(Boolean);
@@ -26,7 +34,15 @@
       return String(url || "").trim().replace(/\/+$/, "");
     }
 
+    syncDynamicEndpoint() {
+      const dynamicUrl = this.normalizeUrl(window.KaramAI?.mediaWorkerUrl);
+      if (dynamicUrl && !this.endpoints.includes(dynamicUrl)) {
+        this.endpoints.unshift(dynamicUrl);
+      }
+    }
+
     isMediaWorkerUrl(inputUrl) {
+      this.syncDynamicEndpoint();
       const clean = this.normalizeUrl(inputUrl).split("?")[0];
       return this.endpoints.some((ep) => clean === ep || clean.startsWith(ep + "/"));
     }
@@ -39,6 +55,7 @@
     }
 
     getOrderedEndpoints() {
+      this.syncDynamicEndpoint();
       const list = [];
       for (let i = 0; i < this.endpoints.length; i++) {
         list.push(this.endpoints[(this.activeIndex + i) % this.endpoints.length]);
@@ -50,9 +67,10 @@
       const clean = String(text || "").trim();
       if (!clean || !/[\u0600-\u06FF]/.test(clean)) return clean || "modern digital artwork";
       try {
-        const res = await nativeFetch(
+        const res = await fetchWithTimeout(
           `https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean)}&langpair=ar|en`,
-          { signal: AbortSignal.timeout(3500) }
+          {},
+          4000
         );
         if (res.ok) {
           const json = await res.json();
@@ -65,6 +83,12 @@
 
     async buildEmergencyResponse(payload) {
       const action = String(payload?.action || payload?.type || "image").toLowerCase();
+
+      // لا نستبدل تعديل الصور أو الفيديوهات المرفقة بصور عشوائية من الإنترنت
+      if (action === "edit" || action === "edit_image" || action === "edit_video" || action === "video_edit") {
+        return null;
+      }
+
       const rawPrompt = String(payload?.prompt || payload?.rawPrompt || "scenic landscape").trim();
       const enPrompt = await this.translateToEnglishQuick(rawPrompt);
       const w = Math.min(1024, Math.max(512, parseInt(payload?.width, 10) || 768));
@@ -78,7 +102,7 @@
 
       for (const imgUrl of fallbackUrls) {
         try {
-          const res = await nativeFetch(imgUrl, { signal: AbortSignal.timeout(15000) });
+          const res = await fetchWithTimeout(imgUrl, {}, 18000);
           const cType = (res.headers.get("content-type") || "").toLowerCase();
           if (res.ok && cType.startsWith("image/")) {
             const blob = await res.blob();
@@ -103,13 +127,6 @@
                     { sceneNumber: 2, narration: "تفاصيل دقيقة وجودة عالية", cameraMotion: "pan-right", durationSec: 4, provider: "Browser Failover", imageDataUrl: dataUrl },
                     { sceneNumber: 3, narration: "إبداع يصنع الفارق", cameraMotion: "zoom-out", durationSec: 4, provider: "Browser Failover", imageDataUrl: dataUrl }
                   ]
-                };
-              } else if (action === "edit_video" || action === "video_edit") {
-                bodyObj = {
-                  ok: true,
-                  type: "edited_video_frames",
-                  provider: "Browser Failover",
-                  editedFrames: [dataUrl]
                 };
               } else {
                 bodyObj = {
@@ -170,6 +187,15 @@
 
           try {
             const res = await nativeFetch(targetUrl, init);
+            const contentType = (res.headers.get("content-type") || "").toLowerCase();
+
+            // تمرير الصور الثنائية المباشرة فوراً دون إفساد ترويستها
+            if (res.ok && contentType.startsWith("image/")) {
+              const idx = self.endpoints.indexOf(targetBase);
+              if (idx !== -1) self.activeIndex = idx;
+              return res;
+            }
+
             const cloned = res.clone();
             const text = await cloned.text();
             let json = null;
@@ -183,20 +209,25 @@
               return res;
             }
 
+            const plainSnippet = text.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
             lastErrorMessage =
               json?.error?.message ||
-              (typeof json?.error === "string" ? json.error : `HTTP ${res.status}`);
-            lastResponse = new Response(text, {
-              status: res.status,
-              statusText: res.statusText,
-              headers: { "Content-Type": "application/json; charset=utf-8" }
-            });
+              (typeof json?.error === "string" ? json.error : "") ||
+              `خطأ من خادم الوسائط (HTTP ${res.status})${plainSnippet ? `: ${plainSnippet}` : ""}`;
+
+            lastResponse = new Response(
+              JSON.stringify({ ok: false, error: { message: lastErrorMessage } }),
+              {
+                status: res.ok ? 502 : res.status,
+                statusText: res.statusText,
+                headers: { "Content-Type": "application/json; charset=utf-8" }
+              }
+            );
           } catch (err) {
             lastErrorMessage = err?.message || lastErrorMessage;
           }
         }
 
-        // إذا فشلت جميع خوادم Workers، يعيد نفس هيكل JSON لملفات كرم دون أي تضارب
         if (payload) {
           const emergencyRes = await self.buildEmergencyResponse(payload);
           if (emergencyRes) return emergencyRes;
