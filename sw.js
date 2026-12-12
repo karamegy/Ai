@@ -13,6 +13,7 @@ const ASSETS = [
   "./privacy.html",
   "./manifest.json",
   "./logo.png",
+  "./karam-media-failover.js",
 ];
 
 self.addEventListener("install", (event) => {
