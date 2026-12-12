@@ -36,6 +36,18 @@
       this.attachToAssistant();
     }
 
+    setBoundedCache(cacheMap, key, value, maxEntries = 10) {
+      if (!cacheMap || !key || !value) return;
+      if (cacheMap.has(key)) {
+        cacheMap.delete(key);
+      }
+      cacheMap.set(key, value);
+      while (cacheMap.size > maxEntries) {
+        const oldestKey = cacheMap.keys().next().value;
+        cacheMap.delete(oldestKey);
+      }
+    }
+
     getWorkerUrl(aiInstance = null) {
       return (
         aiInstance?.mediaWorkerUrl ||
@@ -115,12 +127,12 @@
       const sid = session?.id || ai.activeSessionId || "";
 
       if (this.activeTurnImageUrl) {
-        if (sid) this.sessionImageCache.set(sid, this.activeTurnImageUrl);
+        if (sid) this.setBoundedCache(this.sessionImageCache, sid, this.activeTurnImageUrl);
         return this.activeTurnImageUrl;
       }
 
       if (this.pendingUploadDataUrl) {
-        if (sid) this.sessionImageCache.set(sid, this.pendingUploadDataUrl);
+        if (sid) this.setBoundedCache(this.sessionImageCache, sid, this.pendingUploadDataUrl);
         return this.pendingUploadDataUrl;
       }
 
@@ -134,7 +146,7 @@
         const url = ai.pendingAttachment.data.startsWith("data:")
           ? ai.pendingAttachment.data
           : `data:${mime};base64,${ai.pendingAttachment.data}`;
-        if (sid) this.sessionImageCache.set(sid, url);
+        if (sid) this.setBoundedCache(this.sessionImageCache, sid, url);
         return url;
       }
 
@@ -142,20 +154,20 @@
         const url = ai.lastImageBase64.startsWith("data:")
           ? ai.lastImageBase64
           : `data:image/jpeg;base64,${ai.lastImageBase64}`;
-        if (sid) this.sessionImageCache.set(sid, url);
+        if (sid) this.setBoundedCache(this.sessionImageCache, sid, url);
         return url;
       }
 
       const msgs = Array.isArray(session?.messages) ? [...session.messages].reverse() : [];
       for (const m of msgs) {
         if (m.imageUrl && m.imageUrl.startsWith("data:image/")) {
-          if (sid) this.sessionImageCache.set(sid, m.imageUrl);
+          if (sid) this.setBoundedCache(this.sessionImageCache, sid, m.imageUrl);
           return m.imageUrl;
         }
         if (typeof m.text === "string") {
           const mdImg = m.text.match(/!\[[^\]]*\]\((data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)\)/);
           if (mdImg && mdImg[1]) {
-            if (sid) this.sessionImageCache.set(sid, mdImg[1]);
+            if (sid) this.setBoundedCache(this.sessionImageCache, sid, mdImg[1]);
             return mdImg[1];
           }
         }
@@ -171,17 +183,17 @@
       const sid = session?.id || ai?.activeSessionId || "";
 
       if (this.activeTurnVideoUrl) {
-        if (sid) this.sessionVideoCache.set(sid, this.activeTurnVideoUrl);
+        if (sid) this.setBoundedCache(this.sessionVideoCache, sid, this.activeTurnVideoUrl);
         return this.activeTurnVideoUrl;
       }
 
       if (this.pendingVideoUrl) {
-        if (sid) this.sessionVideoCache.set(sid, this.pendingVideoUrl);
+        if (sid) this.setBoundedCache(this.sessionVideoCache, sid, this.pendingVideoUrl);
         return this.pendingVideoUrl;
       }
 
       if (ai?.pendingAttachment?.type === "video" && ai.pendingAttachment.previewUrl) {
-        if (sid) this.sessionVideoCache.set(sid, ai.pendingAttachment.previewUrl);
+        if (sid) this.setBoundedCache(this.sessionVideoCache, sid, ai.pendingAttachment.previewUrl);
         return ai.pendingAttachment.previewUrl;
       }
 
@@ -193,7 +205,7 @@
       const msgs = Array.isArray(session?.messages) ? [...session.messages].reverse() : [];
       for (const m of msgs) {
         if (m.videoUrl) {
-          if (sid) this.sessionVideoCache.set(sid, m.videoUrl);
+          if (sid) this.setBoundedCache(this.sessionVideoCache, sid, m.videoUrl);
           return m.videoUrl;
         }
       }
@@ -215,10 +227,14 @@
       );
     }
 
-    // تمييز طلبات تعديل الصورة الحقيقية عن السؤال العادي
+    // تمييز طلبات تعديل الصورة الحقيقية عن السؤال العادي أو الرسائل الطويلة والأكواد
     isImageEditIntent(text) {
       const clean = String(text || "").trim();
-      if (!clean) return false;
+      if (!clean || clean.length > 260) return false;
+
+      if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|\bapi\b|\bgs\b|\bjs\b|\bcss\b|\bhtml\b|github|worker|وركر)/i.test(clean)) {
+        return false;
+      }
 
       const explicitNewGen =
         /(?:صورة\s+جديدة|صوره\s+جديده|ارسم\s+لي|ارسملي|تخيل\s+لي|ولد\s+صورة|أنشئ\s+صورة|انشئ\s+صورة)/i.test(clean);
@@ -234,10 +250,14 @@
       );
     }
 
-    // تمييز طلبات تعديل الفيديو المرفق عن السؤال عنه
+    // تمييز طلبات تعديل الفيديو المرفق عن السؤال عنه أو الرسائل الطويلة والأكواد
     isVideoEditIntent(text) {
       const clean = String(text || "").trim();
-      if (!clean) return false;
+      if (!clean || clean.length > 260) return false;
+
+      if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|\bapi\b|\bgs\b|\bjs\b|\bcss\b|\bhtml\b|github|worker|وركر)/i.test(clean)) {
+        return false;
+      }
 
       const isQuestionOnly =
         /^(?:ما|ماذا|مين|من|هل|كم|كيف|أين|فين|اشرح|صف|حلل|لخص|ترجم)\b/i.test(clean) &&
@@ -1039,7 +1059,7 @@
       this.activeTurnImageUrl = currentResultUrl;
       const sid = ai?.activeSessionId;
       if (sid) {
-        this.sessionImageCache.set(sid, currentResultUrl);
+        this.setBoundedCache(this.sessionImageCache, sid, currentResultUrl);
       }
       if (ai && typeof currentResultUrl === "string" && currentResultUrl.includes(",")) {
         ai.lastImageBase64 = currentResultUrl.split(",")[1];
@@ -1104,7 +1124,7 @@
       if (compiledVideoUrl) {
         this.activeTurnVideoUrl = compiledVideoUrl;
         if (sid) {
-          this.sessionVideoCache.set(sid, compiledVideoUrl);
+          this.setBoundedCache(this.sessionVideoCache, sid, compiledVideoUrl);
         }
 
         return {
@@ -1231,10 +1251,10 @@
           self.activeTurnVideoUrl = capturedTurnVidUrl;
 
           if (capturedTurnImgUrl && ai.activeSessionId) {
-            self.sessionImageCache.set(ai.activeSessionId, capturedTurnImgUrl);
+            self.setBoundedCache(self.sessionImageCache, ai.activeSessionId, capturedTurnImgUrl);
           }
           if (capturedTurnVidUrl && ai.activeSessionId) {
-            self.sessionVideoCache.set(ai.activeSessionId, capturedTurnVidUrl);
+            self.setBoundedCache(self.sessionVideoCache, ai.activeSessionId, capturedTurnVidUrl);
           }
 
           try {
@@ -1242,11 +1262,11 @@
           } finally {
             const finalImg = self.activeTurnImageUrl || capturedTurnImgUrl;
             if (finalImg && ai.activeSessionId) {
-              self.sessionImageCache.set(ai.activeSessionId, finalImg);
+              self.setBoundedCache(self.sessionImageCache, ai.activeSessionId, finalImg);
             }
             const finalVid = self.activeTurnVideoUrl || capturedTurnVidUrl;
             if (finalVid && ai.activeSessionId) {
-              self.sessionVideoCache.set(ai.activeSessionId, finalVid);
+              self.setBoundedCache(self.sessionVideoCache, ai.activeSessionId, finalVid);
             }
             self.activeTurnImageUrl = "";
             self.activeTurnVideoUrl = "";
@@ -1298,13 +1318,14 @@
             let startIdx = rawReply.indexOf(marker);
             let searchFrom = startIdx !== -1 ? startIdx + marker.length : 0;
 
+            // بحث آمن وسريع بدون تراجع Regex على النصوص الطويلة
             if (startIdx === -1) {
-              const fencedMatch = rawReply.match(/```(?:json)?\s*\{[\s\S]*?"tool"\s*:\s*"[^"]+"[\s\S]*?(?:```|$)/i);
+              const fencedMatch = rawReply.match(/```(?:json)?\s*\{\s*"tool"\s*:\s*"[^"]+"[\s\S]{0,2000}?(?:```|$)/i);
               if (fencedMatch) {
                 startIdx = fencedMatch.index;
                 searchFrom = startIdx;
               } else {
-                const rawJsonMatch = rawReply.match(/\{[\s\S]*?"tool"\s*:\s*"[^"]+"/);
+                const rawJsonMatch = rawReply.match(/\{\s*"tool"\s*:\s*"[^"]+"/);
                 if (rawJsonMatch) {
                   startIdx = rawJsonMatch.index;
                   searchFrom = startIdx;
