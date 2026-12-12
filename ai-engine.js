@@ -2,15 +2,15 @@
  * ai-engine.js
  * محرك Karam AI الكامل (يدعم الصور + الكتابة العربية المتصلة والإنجليزية + الفيديو الحقيقي + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي + Cloudflare Media Worker)
  */
-const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
+const DEFAULT_GAS_URL = "[https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec](https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec)";
 const LEGACY_GAS_URLS = [
-  "https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec",
-  "https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec",
-  "https://script.google.com/macros/s/AKfycbyxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec"
+  "[https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec](https://script.google.com/macros/s/AKfycbyoOkkX27LATF_rZnFQj_Y8mVaOFG3sYqfTWgmCQrj-EVdqFJ17Nsgn7noFSLJvLspc/exec)",
+  "[https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec](https://script.google.com/macros/s/AKfycbwCci8vLV23wITM3rH_PEIFhU8IbKp-s5jUFJoKP8-Zr8LUWI-jis_jQIQ2LIU1hccX/exec)",
+  "[https://script.google.com/macros/s/AKfycbyxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec](https://script.google.com/macros/s/AKfycbyxzvuzGZB62fqrOFdOlV3XAXC9XsJzGRnt4N7KpD0PSSFM0dXDK_o6x20Hmi2o7gbmh/exec)"
 ];
 
 // رابط Cloudflare Worker لتوليد الصور والفيديوهات (مسار مستقل تماماً عن Gemini)
-const MEDIA_WORKER_URL = "https://karam-media.eelkady188.workers.dev/";
+const MEDIA_WORKER_URL = "[https://karam-media.eelkady188.workers.dev/](https://karam-media.eelkady188.workers.dev/)";
 
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const FLASH_MODEL = "gemini-3-flash-preview";
@@ -357,23 +357,6 @@ class KaramAiAssistant {
     });
   }
 
-  captureGeneratedImageToMemory(mediaRes) {
-    if (!mediaRes?.mediaWorkerResult || mediaRes.mediaType !== "image") return;
-    const data = mediaRes.data || {};
-    const firstImg =
-      Array.isArray(data.images) && data.images.length > 0 ? data.images[0] : data;
-    const genUrl =
-      typeof firstImg === "string"
-        ? firstImg
-        : firstImg?.dataUrl ||
-          (firstImg?.imageBase64
-            ? `data:${firstImg.mimeType || "image/jpeg"};base64,${firstImg.imageBase64}`
-            : "");
-    if (genUrl && genUrl.includes(",")) {
-      this.lastImageBase64 = genUrl.split(",")[1] || "";
-    }
-  }
-
   async generateCloudflareMedia(type, prompt, options = {}) {
     const cleanPrompt = String(prompt || "").trim();
     if (!cleanPrompt) {
@@ -429,15 +412,12 @@ class KaramAiAssistant {
         data.dataUrl = await this.overlayTextOnImage(data.dataUrl, textToOverlay);
       }
 
-      const resultObj = {
+      return {
         mediaWorkerResult: true,
         mediaType: type === "video" ? "video" : "image",
         prompt: data.title || cleanPrompt,
         data
       };
-
-      this.captureGeneratedImageToMemory(resultObj);
-      return resultObj;
     } catch (err) {
       clearTimeout(timeoutId);
       const reason =
@@ -539,7 +519,7 @@ class KaramAiAssistant {
     if (type === "image") {
       try {
         const wikiUrl =
-          `[https://commons.wikimedia.org/w/api.php?action=query&generator=search](https://commons.wikimedia.org/w/api.php?action=query&generator=search)` +
+          `https://commons.wikimedia.org/w/api.php?action=query&generator=search` +
           `&gsrsearch=filetype:bitmap%20${encodeURIComponent(cleanQuery)}` +
           `&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url&iiurlwidth=800&format=json&origin=*`;
 
@@ -1297,8 +1277,6 @@ class KaramAiAssistant {
 
     this.stopSpeaking();
     this.activeSessionId = session.id;
-    this.lastImageBase64 = "";
-
     const welcome = document.getElementById("welcome-screen");
     if (welcome) welcome.style.display = "none";
 
@@ -1306,14 +1284,6 @@ class KaramAiAssistant {
     if (container) {
       container.innerHTML = "";
       (session.messages || []).forEach((msg) => {
-        if (msg.imageUrl && msg.imageUrl.includes(",")) {
-          this.lastImageBase64 = msg.imageUrl.split(",")[1] || "";
-        } else if (typeof msg.text === "string") {
-          const dataImgMatch = msg.text.match(/!\[[^\]]*\]\(data:image\/[a-zA-Z0-9.+-]+;base64,([A-Za-z0-9+/=]+)\)/);
-          if (dataImgMatch && dataImgMatch[1]) {
-            this.lastImageBase64 = dataImgMatch[1];
-          }
-        }
         this.renderMessageBubble(msg.role, msg.text, msg.attachmentName, msg.imageUrl || "");
       });
     }
@@ -1779,14 +1749,6 @@ class KaramAiAssistant {
       // تشغيل محرك إخراج الفيديو الحقيقي لأي بطاقة فيديو داخل الفقاعة
       body.querySelectorAll(".storyboard-video-host[data-payload]").forEach((hostEl) => {
         this.compileStoryboardToRealVideo(hostEl);
-      });
-
-      // ربط أزرار تحميل الفيديو المعدل بأمان دون inline onclick
-      body.querySelectorAll(".edited-vid-dl-btn[data-video-url]").forEach((dlBtn) => {
-        dlBtn.addEventListener("click", () => {
-          const url = dlBtn.getAttribute("data-video-url") || "";
-          this.downloadBubbleVideo(url, dlBtn);
-        });
       });
 
       body.querySelectorAll(".copy-code-btn").forEach((btn) => {
@@ -2463,7 +2425,7 @@ class KaramAiAssistant {
               </div>
               <video controls playsinline autoplay muted loop src="${safeUrl}" onerror="this.parentElement.innerHTML='🎬 <em>انتهت صلاحية الجلسة المؤقتة لهذا الفيديو المعدل.</em>'" style="width:100%;border-radius:10px;background:#000;display:block;max-height:360px;"></video>
               <div style="margin-top:8px;">
-                <button type="button" class="msg-mini-btn edited-vid-dl-btn" data-video-url="${safeUrl}">
+                <button type="button" class="msg-mini-btn" onclick="window.KaramAI?.downloadBubbleVideo('${safeUrl}', this)">
                   <i class="fa-solid fa-download"></i> تحميل الفيديو المعدل
                 </button>
               </div>
@@ -2485,7 +2447,7 @@ class KaramAiAssistant {
       )
       .replace(
         /\[video\]\((?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{11})(?:[^\s)]*)\)/gi,
-        '<div class="chat-video-box"><iframe src="[https://www.youtube.com/embed/$1](https://www.youtube.com/embed/$1)" title="YouTube video" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe></div>'
+        '<div class="chat-video-box"><iframe src="https://www.youtube.com/embed/$1" title="YouTube video" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe></div>'
       )
       .replace(
         /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
@@ -2895,31 +2857,15 @@ class KaramAiAssistant {
             if (typeof onComplete === "function") onComplete();
             return;
           }
-          const chunkText = chunks[idx].trim();
-          const u = new SpeechSynthesisUtterance(chunkText);
+          const u = new SpeechSynthesisUtterance(chunks[idx].trim());
           u.lang = this.arabicVoice?.lang || "ar-EG";
           if (this.arabicVoice) u.voice = this.arabicVoice;
           u.rate = this.voiceRate;
-
-          let settled = false;
-          const finishChunk = () => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(safetyTimer);
+          u.onend = () => {
             idx++;
             speakNext();
           };
-
-          const safetyTimer = setTimeout(
-            finishChunk,
-            Math.max(4000, chunkText.length * 110)
-          );
-
-          u.onend = finishChunk;
           u.onerror = () => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(safetyTimer);
             this.isSpeaking = false;
             if (typeof onComplete === "function") onComplete();
           };
