@@ -175,8 +175,7 @@ class KaramAiAssistant {
   // ================= الكشف الفوري عن طلبات توليد الصور والفيديو (عربي + إنجليزي) =================
   detectAiMediaGenerationRequest(text) {
     const clean = String(text || "").trim();
-    // تجاهل الرسائل الطويلة أو الأكواد حتى لا يتم اختطافها كطلب توليد وسائط
-    if (!clean || clean.length > 220) return null;
+    if (!clean) return null;
 
     if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|\bapi\b|\bgs\b|\bjs\b|\bhtml\b|github|worker|وركر)/i.test(clean)) {
       return null;
@@ -386,8 +385,7 @@ class KaramAiAssistant {
   // ================= الكشف الفوري عن طلبات يوتيوب والفيديو =================
   detectDirectMediaRequest(text) {
     const clean = String(text || "").trim();
-    // تجاهل الرسائل الطويلة حتى لا يتم إرسالها كرابط GET إلى يوتيوب
-    if (!clean || clean.length > 140) return null;
+    if (!clean) return null;
 
     if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|api|gs|js|html|github)/i.test(clean)) {
       return null;
@@ -416,8 +414,7 @@ class KaramAiAssistant {
   // ================= الكشف الذكي عن البحث والبحث المباشر =================
   isRealTimeQuery(text, session) {
     const clean = String(text || "").trim();
-    // تجاهل الرسائل الطويلة حتى لا يتم إرسالها في رابط GET
-    if (!clean || clean.length > 180) return false;
+    if (!clean) return false;
 
     const mediaBoundaryRegex = /(?:^|[\s،؟!.:"'()\-])(?:أغنية|اغنية|أغاني|اغاني|فيديو|فيديوهات|مقطع|كليب|يوتيوب|youtube|صورة|صور|صوره)(?=$|[\s،؟!.:"'()\-])/i;
     if (mediaBoundaryRegex.test(clean)) {
@@ -450,7 +447,7 @@ class KaramAiAssistant {
     const priorUserMsgs = msgs.slice(0, -1).filter((m) => m.role === "user");
     const lastUserText = priorUserMsgs.length > 0 ? priorUserMsgs[priorUserMsgs.length - 1].text : "";
 
-    if (clean.length < 32 && lastUserText && lastUserText.length <= 120 && !lastUserText.startsWith("صف وحلل")) {
+    if (clean.length < 32 && lastUserText && !lastUserText.startsWith("صف وحلل")) {
       const cleanPrev = lastUserText
         .replace(/^(?:ابحث|بحث)\s+(?:في\s+جوجل|في\s+الويب|على\s+جوجل)?\s*(?:عن\s+)?/i, "")
         .trim();
@@ -463,7 +460,7 @@ class KaramAiAssistant {
       clean += " اليوم";
     }
 
-    return clean.slice(0, 180).trim();
+    return clean.trim();
   }
 
   async searchGoogleWeb(query, type = "web") {
@@ -890,14 +887,13 @@ class KaramAiAssistant {
     let startIdx = rawReply.indexOf(marker);
     let searchFrom = startIdx !== -1 ? startIdx + marker.length : 0;
 
-    // بحث آمن وسريع بدون تراجع Regex على النصوص الطويلة
     if (startIdx === -1) {
-      const fencedMatch = rawReply.match(/```(?:json)?\s*\{\s*"tool"\s*:\s*"[^"]+"[\s\S]{0,2000}?(?:```|$)/i);
+      const fencedMatch = rawReply.match(/```(?:json)?\s*\{[\s\S]*?"tool"\s*:\s*"[^"]+"[\s\S]*?(?:```|$)/i);
       if (fencedMatch) {
         startIdx = fencedMatch.index;
         searchFrom = startIdx;
       } else {
-        const rawJsonMatch = rawReply.match(/\{\s*"tool"\s*:\s*"[^"]+"/);
+        const rawJsonMatch = rawReply.match(/\{[\s\S]*?"tool"\s*:\s*"[^"]+"/);
         if (rawJsonMatch) {
           startIdx = rawJsonMatch.index;
           searchFrom = startIdx;
@@ -1080,8 +1076,8 @@ class KaramAiAssistant {
     return cleanText.trim();
   }
 
-  // ================= استدعاء النموذج مع تبديل تلقائي ومهلة مستقلة لكل محاولة =================
-  async requestModelWithFallback(primaryModel, systemInstruction, apiContents, timeoutMs = 115000) {
+  // ================= استدعاء النموذج مع تبديل تلقائي عند الضغط =================
+  async requestModelWithFallback(primaryModel, systemInstruction, apiContents, signal) {
     const modelsToTry =
       primaryModel !== DEFAULT_MODEL ? [primaryModel, DEFAULT_MODEL] : [DEFAULT_MODEL];
 
@@ -1089,56 +1085,42 @@ class KaramAiAssistant {
 
     for (let i = 0; i < modelsToTry.length; i++) {
       const modelName = modelsToTry[i];
-      const attemptController = new AbortController();
-      const attemptTimer = setTimeout(() => attemptController.abort(), timeoutMs);
+      const response = await fetch(this.gasUrl, {
+        method: "POST",
+        redirect: "follow",
+        cache: "no-store",
+        signal,
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          model: modelName,
+          systemInstruction,
+          contents: apiContents
+        })
+      });
 
+      const rawResponseText = await response.text();
+      let data;
       try {
-        const response = await fetch(this.gasUrl, {
-          method: "POST",
-          redirect: "follow",
-          cache: "no-store",
-          signal: attemptController.signal,
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({
-            model: modelName,
-            systemInstruction,
-            contents: apiContents
-          })
-        });
+        data = JSON.parse(rawResponseText);
+      } catch (_) {
+        throw new Error("استجابة غير صالحة من الخادم، تأكد من صلاحيات النشر.");
+      }
 
-        clearTimeout(attemptTimer);
+      if (!response.ok || data.error) {
+        const errMsg =
+          typeof data.error === "string"
+            ? data.error
+            : data.error?.message || `خطأ في الخادم (${response.status})`;
+        lastError = new Error(errMsg);
 
-        const rawResponseText = await response.text();
-        let data;
-        try {
-          data = JSON.parse(rawResponseText);
-        } catch (_) {
-          throw new Error("استجابة غير صالحة من الخادم، تأكد من صلاحيات النشر.");
-        }
-
-        if (!response.ok || data.error) {
-          const errMsg =
-            typeof data.error === "string"
-              ? data.error
-              : data.error?.message || `خطأ في الخادم (${response.status})`;
-          lastError = new Error(errMsg);
-
-          const isRetryable = /high demand|overloaded|unavailable|deadline_exceeded|500|502|503|504|429|resource_exhausted/i.test(errMsg);
-          if (isRetryable && i < modelsToTry.length - 1) {
-            continue;
-          }
-          throw lastError;
-        }
-
-        return data;
-      } catch (err) {
-        clearTimeout(attemptTimer);
-        lastError = err;
-        if (i < modelsToTry.length - 1 && (err?.name === "AbortError" || /high demand|overloaded|unavailable|503|429/i.test(err?.message || ""))) {
+        const isOverloaded = /high demand|overloaded|unavailable|503|429|resource_exhausted/i.test(errMsg);
+        if (isOverloaded && i < modelsToTry.length - 1) {
           continue;
         }
-        throw err;
+        throw lastError;
       }
+
+      return data;
     }
 
     throw lastError || new Error("تعذر الاتصال بالنموذج.");
@@ -1321,6 +1303,7 @@ class KaramAiAssistant {
     if (this.isBusy) return;
 
     let typingNode = null;
+    let timeoutId = null;
 
     try {
       this.isBusy = true;
@@ -1382,7 +1365,7 @@ class KaramAiAssistant {
       this.renderSidebarHistory();
 
       // 1) التنفيذ الفوري لأوامر Google Workspace المباشرة
-      if (!currentAttachment && text && text.length <= 160 && window.KaramWorkspaceTools?.handleQuickVoiceCommand) {
+      if (!currentAttachment && text && window.KaramWorkspaceTools?.handleQuickVoiceCommand) {
         const quickRes = await window.KaramWorkspaceTools.handleQuickVoiceCommand(text);
         if (quickRes) {
           const replyText = this.formatWorkspaceResult(quickRes);
@@ -1496,7 +1479,7 @@ class KaramAiAssistant {
 
       typingNode = this.renderTypingIndicator();
 
-      // 4) البحث الحي التلقائي في جوجل (للرسائل القصيرة المحددة فقط)
+      // 4) البحث الحي التلقائي في جوجل
       let liveSearchContext = "";
       let liveSearchSourcesBlock = "";
 
@@ -1559,22 +1542,23 @@ class KaramAiAssistant {
         currentParts.push({ text: displayUserText });
       }
 
-      // اختصار نصوص السجل السابق لمنع تضخم حجم الطلب مع إبقاء الرسالة الحالية كاملة 100%
-      const apiContents = session.messages.slice(-5, -1).map((m) => {
+      const apiContents = session.messages.slice(-7, -1).map((m) => {
         const cleanHistoryText = String(m.text || "")
           .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "[تم إنشاء فيديو بالذكاء الاصطناعي]")
           .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, "[تم تعديل الفيديو بالذكاء الاصطناعي]")
           .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "[تم توليد صورة: $1]")
           .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "")
           .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, "[صورة]")
-          .trim()
-          .slice(0, 3000);
+          .trim();
         return {
           role: m.role,
           parts: [{ text: cleanHistoryText || "..." }]
         };
       });
       apiContents.push({ role: "user", parts: currentParts });
+
+      const controller = new AbortController();
+      timeoutId = setTimeout(() => controller.abort(), 55000);
 
       const activeModel = resolveValidModel(this.model, this.isOwnerUser());
       const baseProfile = (window.KARAM_AI_PROFILE || "").trim();
@@ -1594,8 +1578,11 @@ class KaramAiAssistant {
         activeModel,
         finalSystemInstruction,
         apiContents,
-        115000
+        controller.signal
       );
+
+      clearTimeout(timeoutId);
+      timeoutId = null;
 
       typingNode?.remove();
       typingNode = null;
@@ -1633,10 +1620,11 @@ class KaramAiAssistant {
         this.speakArabic(replyText);
       }
     } catch (err) {
+      if (timeoutId) clearTimeout(timeoutId);
       typingNode?.remove();
       let reason = err?.message || "حدث خطأ غير متوقع.";
       if (err?.name === "AbortError") {
-        reason = "انتهت مهلة الاتصال (115 ثانية)، تأكد من سرعة الإنترنت وأعد المحاولة.";
+        reason = "انتهت مهلة الاتصال (55 ثانية)، تأكد من سرعة الإنترنت وأعد المحاولة.";
       } else if (reason === "Failed to fetch") {
         reason = "تعذر الاتصال بالخادم، تحقق من اتصال الإنترنت وأعد المحاولة.";
       }
@@ -2311,12 +2299,12 @@ class KaramAiAssistant {
 
   formatRichText(raw) {
     const codeBlocks = [];
-    let processed = this.escapeHtml(raw).replace(/```([^\n`]*)\r?\n([\s\S]*?)```/g, (_, lang, code) => {
+    let processed = this.escapeHtml(raw).replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
       const idx = codeBlocks.length;
       codeBlocks.push(`
         <div class="code-block-wrapper">
           <div class="code-block-header">
-            <span>${lang.trim() || "code"}</span>
+            <span>${lang || "code"}</span>
             <button type="button" class="copy-code-btn"><i class="fa-regular fa-copy"></i> نسخ</button>
           </div>
           <pre><code>${code.trim()}</code></pre>
@@ -2723,75 +2711,70 @@ class KaramAiAssistant {
   }
 
   speakArabic(text, force = false, onComplete = null) {
-    try {
-      if (this.isLiveActive && this.liveMuted) {
-        if (typeof onComplete === "function") onComplete();
-        return;
-      }
-      if (!force && !this.voiceEnabled) {
-        if (typeof onComplete === "function") onComplete();
-        return;
-      }
-      if (!("speechSynthesis" in window)) {
-        if (typeof onComplete === "function") onComplete();
-        return;
-      }
-
-      this.stopSpeaking();
-      const clean = String(text || "")
-        .replace(/```[\s\S]*?```/g, " كود برمجي ")
-        .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم إنشاء الفيديو المطلوب. ")
-        .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, " تم تعديل الفيديو المطلوب بنجاح. ")
-        .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, " ")
-        .replace(/!\[([^\]]*)\]\((?:https?:\/\/[^\s)]+|data:image\/[^)]+)\)/g, " ")
-        .replace(/\[video\]\(https?:\/\/[^\s)]+\)/gi, " ")
-        .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1")
-        .replace(/https?:\/\/\S+/g, "رابط")
-        .replace(/[*#_`~>|[\]()]/g, " ")
-        .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-
-      if (!clean) {
-        if (typeof onComplete === "function") onComplete();
-        return;
-      }
-
-      const chunks = clean.match(/[^.،؟!\n]{1,150}(?:[.،؟!\n]|$)/g) || [clean];
-      this.isSpeaking = true;
-      if (this.isLiveActive) {
-        this.updateLiveState("speaking", "Karam AI يتحدث...");
-      }
-
-      setTimeout(() => {
-        if (!this.isSpeaking) return;
-        let idx = 0;
-        const speakNext = () => {
-          if (!this.isSpeaking || idx >= chunks.length) {
-            this.isSpeaking = false;
-            if (typeof onComplete === "function") onComplete();
-            return;
-          }
-          const u = new SpeechSynthesisUtterance(chunks[idx].trim());
-          u.lang = this.arabicVoice?.lang || "ar-EG";
-          if (this.arabicVoice) u.voice = this.arabicVoice;
-          u.rate = this.voiceRate;
-          u.onend = () => {
-            idx++;
-            speakNext();
-          };
-          u.onerror = () => {
-            this.isSpeaking = false;
-            if (typeof onComplete === "function") onComplete();
-          };
-          window.speechSynthesis.speak(u);
-        };
-        speakNext();
-      }, 60);
-    } catch (_) {
-      this.isSpeaking = false;
+    if (this.isLiveActive && this.liveMuted) {
       if (typeof onComplete === "function") onComplete();
+      return;
     }
+    if (!force && !this.voiceEnabled) {
+      if (typeof onComplete === "function") onComplete();
+      return;
+    }
+    if (!("speechSynthesis" in window)) {
+      if (typeof onComplete === "function") onComplete();
+      return;
+    }
+
+    this.stopSpeaking();
+    const clean = text
+      .replace(/```[\s\S]*?```/g, " كود برمجي ")
+      .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم إنشاء الفيديو المطلوب. ")
+      .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, " تم تعديل الفيديو المطلوب بنجاح. ")
+      .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, " ")
+      .replace(/!\[([^\]]*)\]\((?:https?:\/\/[^\s)]+|data:image\/[^)]+)\)/g, " ")
+      .replace(/\[video\]\(https?:\/\/[^\s)]+\)/gi, " ")
+      .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1")
+      .replace(/https?:\/\/\S+/g, "رابط")
+      .replace(/[*#_`~>|[\]()]/g, " ")
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (!clean) {
+      if (typeof onComplete === "function") onComplete();
+      return;
+    }
+
+    const chunks = clean.match(/[^.،؟!\n]{1,150}(?:[.،؟!\n]|$)/g) || [clean];
+    this.isSpeaking = true;
+    if (this.isLiveActive) {
+      this.updateLiveState("speaking", "Karam AI يتحدث...");
+    }
+
+    setTimeout(() => {
+      if (!this.isSpeaking) return;
+      let idx = 0;
+      const speakNext = () => {
+        if (!this.isSpeaking || idx >= chunks.length) {
+          this.isSpeaking = false;
+          if (typeof onComplete === "function") onComplete();
+          return;
+        }
+        const u = new SpeechSynthesisUtterance(chunks[idx].trim());
+        u.lang = this.arabicVoice?.lang || "ar-EG";
+        if (this.arabicVoice) u.voice = this.arabicVoice;
+        u.rate = this.voiceRate;
+        u.onend = () => {
+          idx++;
+          speakNext();
+        };
+        u.onerror = () => {
+          this.isSpeaking = false;
+          if (typeof onComplete === "function") onComplete();
+        };
+        window.speechSynthesis.speak(u);
+      };
+      speakNext();
+    }, 60);
   }
 
   stopSpeaking() {
