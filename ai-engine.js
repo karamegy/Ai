@@ -1964,26 +1964,6 @@ class KaramAiAssistant {
       btn.innerHTML = oldHtml;
     }
   }
-  async downloadBubbleImage(btn) {
-    const body = btn?.closest(".model-content-body");
-    if (!body) return;
-    const btns = Array.from(body.querySelectorAll(".ai-dl-btn"));
-    const imgs = Array.from(body.querySelectorAll("img.chat-media-img"));
-    const idx = btns.indexOf(btn);
-    const targetImg = idx >= 0 && imgs[idx] ? imgs[idx] : imgs[0];
-    if (!targetImg?.src) return;
-
-    const oldHtml = btn.innerHTML;
-    btn.disabled = true;
-    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري الحفظ...';
-
-    try {
-      await this.saveMediaFile(targetImg.src, `karam-ai-${Date.now()}.jpg`);
-    } finally {
-      btn.disabled = false;
-      btn.innerHTML = oldHtml;
-    }
-  }
 
   async downloadBubbleVideo(videoUrl, btn) {
     if (!videoUrl) return;
