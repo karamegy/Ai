@@ -31,6 +31,7 @@
       this.activeTurnVideoUrl = "";
 
       this.lastUserPrompt = "";
+      this._mp4MuxerPromise = null;
 
       this.bindFileCapture();
       this.attachToAssistant();
@@ -595,35 +596,231 @@
       }
     }
 
-    // ================= دمج الإطارات المعدلة في ملف فيديو حقيقي مع الحفاظ على الأبعاد =================
-    async compileFramesToVideoBlobUrl(frameDataUrls, params = {}) {
-      const loadedImgs = await Promise.all(frameDataUrls.map((u) => this.loadSafeImage(u)));
-      const readyImgs = loadedImgs.filter(Boolean);
-      if (readyImgs.length === 0) return "";
+    // ================= تحميل مكتبة mp4-muxer مرة واحدة وتخزينها =================
+    async loadMp4Muxer() {
+      if (window.Mp4Muxer?.Muxer && window.Mp4Muxer?.ArrayBufferTarget) {
+        return window.Mp4Muxer;
+      }
+      if (!this._mp4MuxerPromise) {
+        this._mp4MuxerPromise = (async () => {
+          const cdnUrls = [
+            "https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.mjs",
+            "https://unpkg.com/mp4-muxer@5.1.3/build/mp4-muxer.mjs"
+          ];
+          for (const url of cdnUrls) {
+            try {
+              const mod = await import(/* @vite-ignore */ url);
+              if (mod?.Muxer && mod?.ArrayBufferTarget) {
+                window.Mp4Muxer = mod;
+                return mod;
+              }
+            } catch (_) {}
+          }
+          return null;
+        })();
+      }
+      const loaded = await this._mp4MuxerPromise;
+      if (!loaded) {
+        this._mp4MuxerPromise = null; // السماح بإعادة المحاولة لاحقاً إذا عاد الاتصال
+      }
+      return loaded;
+    }
 
+    // ================= دالة رسم الإطار الواحد (مشتركة بين WebCodecs و MediaRecorder) =================
+    renderVideoSceneFrame(ctx, canvas, readyImgs, elapsedMs, sceneDurationMs, params = {}) {
+      const preset = FILTER_PRESETS[params.filter] || FILTER_PRESETS.none;
+      const caption = String(params.overlayText || "").trim();
+
+      const idx = Math.min(readyImgs.length - 1, Math.floor(elapsedMs / sceneDurationMs));
+      const progress = (elapsedMs % sceneDurationMs) / sceneDurationMs;
+      const img = readyImgs[idx];
+
+      ctx.fillStyle = "#060a13";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const zoom = 1.0 + progress * 0.08;
+      const panX = (idx % 2 === 0 ? -1 : 1) * progress * 12;
+      const drawW = canvas.width * zoom;
+      const drawH = canvas.height * zoom;
+      const ox = (canvas.width - drawW) / 2 + panX;
+      const oy = (canvas.height - drawH) / 2;
+
+      ctx.save();
+      try {
+        ctx.filter = `brightness(${preset.b}%) contrast(${preset.c}%) saturate(${preset.s}%) ${preset.extra}`.trim();
+      } catch (_) {}
+      if (params.flipH || params.flipV) {
+        ctx.translate(params.flipH ? canvas.width : 0, params.flipV ? canvas.height : 0);
+        ctx.scale(params.flipH ? -1 : 1, params.flipV ? -1 : 1);
+      }
+      ctx.drawImage(img, ox, oy, drawW, drawH);
+      ctx.restore();
+
+      if (caption) {
+        const isAr = /[\u0600-\u06FF]/.test(caption);
+        const fontSize = Math.max(20, Math.round(canvas.width * 0.042));
+        ctx.save();
+        ctx.direction = isAr ? "rtl" : "ltr";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = isAr
+          ? `800 ${fontSize}px "Cairo", "Tajawal", "Noto Sans Arabic", Tahoma, sans-serif`
+          : `800 ${fontSize}px "Poppins", "Segoe UI", Arial, sans-serif`;
+
+        const tx = canvas.width / 2;
+        const ty = canvas.height - Math.max(36, Math.round(fontSize * 1.8));
+        const boxW = Math.min(canvas.width * 0.88, ctx.measureText(caption).width + fontSize * 1.2);
+        const boxH = Math.round(fontSize * 1.6);
+
+        ctx.fillStyle = "rgba(6, 10, 19, 0.72)";
+        ctx.beginPath();
+        this.drawRoundedRect(ctx, tx - boxW / 2, ty - boxH / 2, boxW, boxH, 12);
+        ctx.fill();
+
+        ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.12));
+        ctx.strokeStyle = "rgba(0,0,0,0.9)";
+        ctx.strokeText(caption, tx, ty, canvas.width * 0.84);
+        ctx.fillStyle = params.textColor || "#ffffff";
+        ctx.fillText(caption, tx, ty, canvas.width * 0.84);
+        ctx.restore();
+      }
+    }
+
+    // ================= المسار الأساسي: تصدير MP4 حقيقي عبر WebCodecs + mp4-muxer =================
+    async compileWithWebCodecsMp4(readyImgs, outW, outH, params = {}) {
+      if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") {
+        return "";
+      }
+
+      const muxerLib = await this.loadMp4Muxer();
+      if (!muxerLib) return "";
+
+      const fps = 24;
+      const bitrate = 2_400_000;
+      const codecCandidates = [
+        "avc1.420028", // H.264 Baseline Level 4.0 (متوافق مع كل الأجهزة ويدعم حتى 1080p)
+        "avc1.4d0028", // H.264 Main Level 4.0
+        "avc1.640028", // H.264 High Level 4.0
+        "avc1.42001f"  // H.264 Baseline Level 3.1
+      ];
+
+      let supportedConfig = null;
+      for (const codec of codecCandidates) {
+        try {
+          const check = await VideoEncoder.isConfigSupported({
+            codec,
+            width: outW,
+            height: outH,
+            bitrate,
+            framerate: fps
+          });
+          if (check?.supported) {
+            supportedConfig = check.config;
+            break;
+          }
+        } catch (_) {}
+      }
+
+      if (!supportedConfig) return "";
+
+      const { Muxer, ArrayBufferTarget } = muxerLib;
+      const target = new ArrayBufferTarget();
+      const muxer = new Muxer({
+        target,
+        video: {
+          codec: "avc",
+          width: outW,
+          height: outH
+        },
+        fastStart: "in-memory" // وضع بيانات moov في بداية الملف للتشغيل الفوري على الجوال وواتساب
+      });
+
+      let encoderError = null;
+      const encoder = new VideoEncoder({
+        output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+        error: (err) => {
+          encoderError = err;
+        }
+      });
+
+      const canvas = document.createElement("canvas");
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      const sceneDurationMs = 1800;
+      const totalDurationMs = readyImgs.length * sceneDurationMs;
+      const totalFrames = Math.max(1, Math.round((totalDurationMs / 1000) * fps));
+      const frameDurationUs = Math.round(1_000_000 / fps);
+
+      try {
+        encoder.configure(supportedConfig);
+
+        for (let i = 0; i < totalFrames; i++) {
+          if (encoderError) throw encoderError;
+
+          // منع امتلاء طابور الترميز على الأجهزة الضعيفة
+          while (encoder.encodeQueueSize > 8) {
+            await new Promise((r) => setTimeout(r, 8));
+            if (encoderError) throw encoderError;
+          }
+
+          const elapsedMs = (i / fps) * 1000;
+          this.renderVideoSceneFrame(ctx, canvas, readyImgs, elapsedMs, sceneDurationMs, params);
+
+          const timestampUs = i * frameDurationUs;
+          const frame = new VideoFrame(canvas, {
+            timestamp: timestampUs,
+            duration: frameDurationUs
+          });
+
+          try {
+            encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 });
+          } finally {
+            frame.close();
+          }
+        }
+
+        await encoder.flush();
+        if (encoderError) throw encoderError;
+        encoder.close();
+        muxer.finalize();
+
+        const blob = new Blob([target.buffer], { type: "video/mp4" });
+        if (blob.size < 800) return "";
+        return URL.createObjectURL(blob);
+      } catch (_) {
+        try {
+          if (encoder.state !== "closed") encoder.close();
+        } catch (_) {}
+        return "";
+      }
+    }
+
+    // ================= المسار الاحتياطي: MediaRecorder للأجهزة التي لا تدعم WebCodecs =================
+    async compileWithMediaRecorderFallback(readyImgs, outW, outH, params = {}) {
       const canRecord =
         typeof MediaRecorder !== "undefined" &&
         typeof HTMLCanvasElement.prototype.captureStream === "function";
 
       if (!canRecord) return "";
 
-      // الحفاظ على نسبة أبعاد الفيديو الأصلية (طولي 9:16، مربع 1:1، أو عرضي 16:9)
-      const firstImg = readyImgs[0];
-      const srcW = firstImg.naturalWidth || firstImg.width || 854;
-      const srcH = firstImg.naturalHeight || firstImg.height || 480;
-      const maxSide = 854;
-      const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
-      const outW = Math.max(2, Math.round((srcW * scale) / 2) * 2);
-      const outH = Math.max(2, Math.round((srcH * scale) / 2) * 2);
-
       const canvas = document.createElement("canvas");
       canvas.width = outW;
       canvas.height = outH;
       canvas.style.cssText = `position:fixed;left:-9999px;top:0;width:${outW}px;height:${outH}px;opacity:0;pointer-events:none;`;
       document.body.appendChild(canvas);
-      const ctx = canvas.getContext("2d");
+      const ctx = canvas.getContext("2d", { alpha: false });
 
-      const mimeCandidates = ["video/webm;codecs=vp8", "video/webm", "video/mp4"];
+      // إعطاء الأولوية لـ MP4 ثم WebM كخيار أخير
+      const mimeCandidates = [
+        "video/mp4;codecs=avc1",
+        "video/mp4;codecs=h264",
+        "video/mp4",
+        "video/webm;codecs=vp9",
+        "video/webm;codecs=vp8",
+        "video/webm"
+      ];
       const selectedMime =
         mimeCandidates.find((m) => {
           try {
@@ -638,7 +835,7 @@
       try {
         stream = canvas.captureStream(24);
         recorder = selectedMime
-          ? new MediaRecorder(stream, { mimeType: selectedMime, videoBitsPerSecond: 2200000 })
+          ? new MediaRecorder(stream, { mimeType: selectedMime, videoBitsPerSecond: 2_200_000 })
           : new MediaRecorder(stream);
       } catch (_) {
         try { canvas.remove(); } catch (_) {}
@@ -650,65 +847,11 @@
         if (e.data && e.data.size > 0) chunks.push(e.data);
       };
 
-      const preset = FILTER_PRESETS[params.filter] || FILTER_PRESETS.none;
-      const caption = String(params.overlayText || "").trim();
       const sceneDurationMs = 1800;
       const totalDurationMs = readyImgs.length * sceneDurationMs;
 
-      const drawFrame = (elapsed) => {
-        const idx = Math.min(readyImgs.length - 1, Math.floor(elapsed / sceneDurationMs));
-        const progress = (elapsed % sceneDurationMs) / sceneDurationMs;
-        const img = readyImgs[idx];
-
-        ctx.fillStyle = "#060a13";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        const zoom = 1.0 + progress * 0.08;
-        const panX = (idx % 2 === 0 ? -1 : 1) * progress * 12;
-        const drawW = canvas.width * zoom;
-        const drawH = canvas.height * zoom;
-        const ox = (canvas.width - drawW) / 2 + panX;
-        const oy = (canvas.height - drawH) / 2;
-
-        ctx.save();
-        try {
-          ctx.filter = `brightness(${preset.b}%) contrast(${preset.c}%) saturate(${preset.s}%) ${preset.extra}`.trim();
-        } catch (_) {}
-        if (params.flipH || params.flipV) {
-          ctx.translate(params.flipH ? canvas.width : 0, params.flipV ? canvas.height : 0);
-          ctx.scale(params.flipH ? -1 : 1, params.flipV ? -1 : 1);
-        }
-        ctx.drawImage(img, ox, oy, drawW, drawH);
-        ctx.restore();
-
-        if (caption) {
-          const isAr = /[\u0600-\u06FF]/.test(caption);
-          const fontSize = Math.max(20, Math.round(canvas.width * 0.042));
-          ctx.save();
-          ctx.direction = isAr ? "rtl" : "ltr";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.font = isAr
-            ? `800 ${fontSize}px "Cairo", "Tajawal", "Noto Sans Arabic", Tahoma, sans-serif`
-            : `800 ${fontSize}px "Poppins", "Segoe UI", Arial, sans-serif`;
-
-          const tx = canvas.width / 2;
-          const ty = canvas.height - Math.max(36, Math.round(fontSize * 1.8));
-          const boxW = Math.min(canvas.width * 0.88, ctx.measureText(caption).width + fontSize * 1.2);
-          const boxH = Math.round(fontSize * 1.6);
-          ctx.fillStyle = "rgba(6, 10, 19, 0.72)";
-          ctx.beginPath();
-          this.drawRoundedRect(ctx, tx - boxW / 2, ty - boxH / 2, boxW, boxH, 12);
-          ctx.fill();
-
-          ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.12));
-          ctx.strokeStyle = "rgba(0,0,0,0.9)";
-          ctx.strokeText(caption, tx, ty, canvas.width * 0.84);
-          ctx.fillStyle = params.textColor || "#ffffff";
-          ctx.fillText(caption, tx, ty, canvas.width * 0.84);
-          ctx.restore();
-        }
-
+      const drawStep = (elapsed) => {
+        this.renderVideoSceneFrame(ctx, canvas, readyImgs, elapsed, sceneDurationMs, params);
         const track = stream.getVideoTracks()[0];
         if (track && typeof track.requestFrame === "function") {
           track.requestFrame();
@@ -730,7 +873,7 @@
             finish("");
             return;
           }
-          const finalMime = recorder.mimeType || selectedMime || "video/webm";
+          const finalMime = recorder.mimeType || selectedMime || "video/mp4";
           const blob = new Blob(chunks, { type: finalMime });
           if (blob.size < 800) {
             finish("");
@@ -740,7 +883,7 @@
         };
 
         try {
-          drawFrame(0);
+          drawStep(0);
           recorder.start(200);
         } catch (_) {
           finish("");
@@ -759,7 +902,7 @@
             }
             return;
           }
-          drawFrame(elapsed);
+          drawStep(elapsed);
         }, 42);
 
         setTimeout(() => {
@@ -771,6 +914,36 @@
           }
         }, totalDurationMs + 2500);
       });
+    }
+
+    // ================= الدالة الموحدة: دمج الإطارات في MP4 حقيقي مع الإبقاء على البديل =================
+    async compileFramesToVideoBlobUrl(frameDataUrls, params = {}) {
+      const loadedImgs = await Promise.all(frameDataUrls.map((u) => this.loadSafeImage(u)));
+      const readyImgs = loadedImgs.filter(Boolean);
+      if (readyImgs.length === 0) return "";
+
+      // انتظار تحميل الخطوط العربية قبل رسم النصوص على الفيديو
+      try {
+        if (document.fonts && document.fonts.ready) {
+          await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 400))]);
+        }
+      } catch (_) {}
+
+      // الحفاظ على نسبة أبعاد الفيديو الأصلية وضمان أبعاد زوجية (شرط أساسي لترميز H.264)
+      const firstImg = readyImgs[0];
+      const srcW = firstImg.naturalWidth || firstImg.width || 854;
+      const srcH = firstImg.naturalHeight || firstImg.height || 480;
+      const maxSide = 854;
+      const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
+      const outW = Math.max(2, Math.round((srcW * scale) / 2) * 2);
+      const outH = Math.max(2, Math.round((srcH * scale) / 2) * 2);
+
+      // 1. المحاولة الأساسية: WebCodecs + mp4-muxer (أسرع + MP4 حقيقي 100%)
+      const mp4Url = await this.compileWithWebCodecsMp4(readyImgs, outW, outH, params);
+      if (mp4Url) return mp4Url;
+
+      // 2. الخيار الاحتياطي التلقائي عند عدم توفر WebCodecs أو عدم اتصال الإنترنت بالـ CDN
+      return await this.compileWithMediaRecorderFallback(readyImgs, outW, outH, params);
     }
 
     // ================= تحسين الجودة المحلي السريع =================
