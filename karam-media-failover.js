@@ -1,17 +1,17 @@
 /**
  * karam-media-failover.js
  * نظام عدم التوقف المطلق (Multi-Worker Failover + Direct Browser Fallback)
- * يعمل تلقائياً فوق ai-engine.js و karam-video-studio.js دون أي تعديل عليهما
+ * متناغم 100% مع Karam AI Media Studio Worker (Cloudflare AI + Hugging Face)
  */
 (function () {
   "use strict";
 
   if (window.KaramMediaFailover) return;
 
-  // ضع هنا روابط الخوادم بالترتيب (الأساسي ثم الاحتياطي الثاني والثالث)
+  // روابط خوادم Workers بالترتيب (الأساسي ثم الاحتياطي)
   const MEDIA_WORKER_POOL = [
     "https://karam-media.eelkady188.workers.dev/",
-    "https://karam-media-backup.eelkady188.workers.dev/" // استبدله برابط الـ Worker الثاني بعد رفعه
+    "https://karam-media-backup.eelkady188.workers.dev/" // استبدله برابط الـ Worker الاحتياطي بعد رفعه
   ];
 
   class KaramMediaFailoverRouter {
@@ -19,6 +19,14 @@
       this.endpoints = endpoints.map((u) => String(u || "").trim()).filter(Boolean);
       this.activeIndex = 0;
       this.installWrappers();
+      this.warmUpActiveWorker();
+    }
+
+    addEndpoint(url) {
+      const clean = String(url || "").trim();
+      if (clean && !this.endpoints.includes(clean)) {
+        this.endpoints.push(clean);
+      }
     }
 
     getOrderedEndpoints() {
@@ -29,7 +37,37 @@
       return list;
     }
 
-    async postWithFailover(payload, timeoutMs = 70000) {
+    // تنشيط الخادم عبر طلب GET المتوافق مع Worker
+    async warmUpActiveWorker() {
+      const primaryUrl = this.endpoints[this.activeIndex];
+      if (!primaryUrl) return;
+      try {
+        const res = await fetch(primaryUrl, {
+          method: "GET",
+          signal: AbortSignal.timeout(5000)
+        });
+        if (res.ok) {
+          const info = await res.json();
+          if (info && info.status === "ok") {
+            this.lastHealth = info;
+          }
+        }
+      } catch (_) {}
+    }
+
+    stripBase64Prefix(b64) {
+      return String(b64 || "")
+        .replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "")
+        .trim();
+    }
+
+    snapDimension(val, fallback = 768) {
+      const num = parseInt(val, 10) || fallback;
+      const clamped = Math.min(1024, Math.max(512, num));
+      return Math.round(clamped / 64) * 64;
+    }
+
+    async postWithFailover(payload, timeoutMs = 75000) {
       const urls = this.getOrderedEndpoints();
       let lastError = "تعذر الاتصال بخوادم الوسائط.";
 
@@ -63,7 +101,7 @@
             continue;
           }
 
-          // اعتماد الخادم الناجح كخادم أساسي للطلبات القادمة لتسريع الاستجابة
+          // اعتماد الخادم الناجح كخادم أساسي للطلبات القادمة
           const foundIdx = this.endpoints.indexOf(url);
           if (foundIdx !== -1) this.activeIndex = foundIdx;
 
@@ -77,12 +115,12 @@
       return { ok: false, error: lastError };
     }
 
-    // محرك طوارئ مباشر من المتصفح إذا تعذرت جميع خوادم Workers
+    // محرك طوارئ مباشر من المتصفح بنفس هيكل استجابة Worker تماماً
     async emergencyBrowserFallback(type, prompt, options = {}) {
       const cleanPrompt = String(prompt || "scenic landscape, high quality").trim();
       const seed = Math.floor(Math.random() * 999999);
-      const w = options.width || 768;
-      const h = options.height || 768;
+      const w = this.snapDimension(options.width, 768);
+      const h = this.snapDimension(options.height, 768);
 
       const directUrls = [
         `https://image.pollinations.ai/prompt/${encodeURIComponent(cleanPrompt)}?width=${w}&height=${h}&model=flux&seed=${seed}&nologo=true`,
@@ -91,7 +129,7 @@
 
       for (const imgUrl of directUrls) {
         try {
-          const res = await fetch(imgUrl);
+          const res = await fetch(imgUrl, { signal: AbortSignal.timeout(15000) });
           const cType = (res.headers.get("content-type") || "").toLowerCase();
           if (res.ok && cType.startsWith("image/")) {
             const blob = await res.blob();
@@ -103,21 +141,48 @@
 
             if (dataUrl.startsWith("data:image/")) {
               if (type === "video") {
+                const displayTitle = String(options.title || cleanPrompt).trim();
                 return {
                   ok: true,
                   type: "storyboard_video",
-                  title: options.title || cleanPrompt,
+                  title: displayTitle,
                   scenes: [
-                    { sceneNumber: 1, narration: cleanPrompt, durationSec: 3.5, imageDataUrl: dataUrl },
-                    { sceneNumber: 2, narration: "تفاصيل المشهد", durationSec: 3.5, imageDataUrl: dataUrl }
+                    {
+                      sceneNumber: 1,
+                      narration: `${displayTitle} - رؤية متكاملة`,
+                      cameraMotion: "zoom-in",
+                      durationSec: 4,
+                      provider: "Direct Browser Failover",
+                      imageDataUrl: dataUrl
+                    },
+                    {
+                      sceneNumber: 2,
+                      narration: "تفاصيل دقيقة وجودة عالية",
+                      cameraMotion: "pan-right",
+                      durationSec: 4,
+                      provider: "Direct Browser Failover",
+                      imageDataUrl: dataUrl
+                    },
+                    {
+                      sceneNumber: 3,
+                      narration: "إبداع يصنع الفارق",
+                      cameraMotion: "zoom-out",
+                      durationSec: 4,
+                      provider: "Direct Browser Failover",
+                      imageDataUrl: dataUrl
+                    }
                   ]
                 };
               }
+
+              const rawB64 = this.stripBase64Prefix(dataUrl);
               return {
                 ok: true,
                 provider: "Direct Browser Failover (Pollinations)",
-                dataUrl,
-                imageUrl: dataUrl
+                mimeType: cType || "image/jpeg",
+                imageBase64: rawB64,
+                imageUrl: dataUrl,
+                dataUrl
               };
             }
           }
@@ -140,7 +205,11 @@
             return { status: "error", message: "يرجى إدخال وصف الصورة أو الفيديو." };
           }
 
-          const hasSourceImage = Boolean(options.imageBase64);
+          const cleanSourceB64 = self.stripBase64Prefix(options.imageBase64);
+          const hasSourceImage = Boolean(cleanSourceB64);
+          const w = self.snapDimension(options.width, 768);
+          const h = self.snapDimension(options.height, 768);
+
           const payload =
             type === "video"
               ? {
@@ -148,18 +217,30 @@
                   prompt: cleanPrompt,
                   title: String(options.title || "").trim()
                 }
-              : {
-                  action: hasSourceImage ? "edit_image" : "image",
+              : hasSourceImage
+              ? {
+                  action: "edit",
                   prompt: cleanPrompt,
-                  ...(hasSourceImage ? { imageBase64: options.imageBase64 } : {}),
-                  width: options.width || 1024,
-                  height: options.height || 1024
+                  imageBase64: cleanSourceB64,
+                  width: w,
+                  height: h,
+                  strength: Number(options.strength) || 0.65
+                }
+              : {
+                  action: "image",
+                  prompt: cleanPrompt,
+                  width: w,
+                  height: h
                 };
 
           let workerRes = await self.postWithFailover(payload, 75000);
 
           if (!workerRes.ok) {
-            const fallbackData = await self.emergencyBrowserFallback(type, cleanPrompt, options);
+            const fallbackData = await self.emergencyBrowserFallback(type, cleanPrompt, {
+              ...options,
+              width: w,
+              height: h
+            });
             if (!fallbackData.ok) {
               return { status: "error", message: workerRes.error || fallbackData.error };
             }
@@ -168,22 +249,25 @@
 
           const data = workerRes.data;
 
-          // إذا أعاد الخادم فيديو MP4/WebM مباشر من نماذج Wan2.2 / LTX-Video / Pollinations
-          if (type === "video" && (data.type === "direct_video" || data.videoUrl)) {
-            return {
-              mediaWorkerResult: true,
-              mediaType: "edited_video",
-              prompt: data.title || cleanPrompt,
-              data: {
-                videoUrl: data.videoUrl,
-                provider: data.provider || "AI Video Generator"
-              }
-            };
+          // تصفية المشاهد الفارغة إن وجدت في وضع Storyboard Video
+          if (type === "video" && Array.isArray(data.scenes)) {
+            data.scenes = data.scenes.filter((s) => s && Boolean(s.imageDataUrl));
+            if (data.scenes.length === 0) {
+              return { status: "error", message: "تعذر توليد مشاهد الفيديو حالياً." };
+            }
           }
 
-          const textToOverlay = (data.overlayText || data.arabicText || "").trim();
-          if (type !== "video" && data.dataUrl && textToOverlay && typeof ai.overlayTextOnImage === "function") {
-            data.dataUrl = await ai.overlayTextOnImage(data.dataUrl, textToOverlay);
+          // دمج النص العربي المستخرج من Worker على الصورة وتحديث dataUrl و imageUrl معاً
+          const textToOverlay = String(data.overlayText || data.arabicText || "").trim();
+          if (
+            type !== "video" &&
+            data.dataUrl &&
+            textToOverlay &&
+            typeof ai.overlayTextOnImage === "function"
+          ) {
+            const stampedUrl = await ai.overlayTextOnImage(data.dataUrl, textToOverlay);
+            data.dataUrl = stampedUrl;
+            data.imageUrl = stampedUrl;
           }
 
           return {
@@ -200,22 +284,23 @@
         studio._failoverStudioPatched = true;
 
         studio.editImageWithCloudflareAI = async function (sourceDataUrl, instructionText) {
-          const prepared = await studio.prepareImageForWorker(sourceDataUrl, 1024);
+          const prepared = await studio.prepareImageForWorker(sourceDataUrl, 768);
           if (!prepared?.data) {
             return { ok: false, error: "تعذر قراءة بيانات الصورة المرفقة." };
           }
 
-          const cleanInstruction =
-            String(instructionText || "").trim() ||
+          // إرسال النص الأصلي الكامل للمستخدم حتى يلتقط Worker أي نص عربي مطلوب كتابته
+          const fullPrompt =
+            String(studio.lastUserPrompt || instructionText || "").trim() ||
             "Enhance lighting, clarity, and overall quality naturally.";
 
           const res = await self.postWithFailover(
             {
               action: "edit",
-              prompt: cleanInstruction,
-              rawPrompt: studio.lastUserPrompt || cleanInstruction,
-              imageBase64: prepared.data,
-              mimeType: prepared.mimeType,
+              prompt: fullPrompt,
+              imageBase64: self.stripBase64Prefix(prepared.data),
+              width: 768,
+              height: 768,
               strength: 0.65
             },
             75000
@@ -244,17 +329,26 @@
         };
 
         studio.editVideoFramesWithCloudflareAI = async function (framesDataUrls, instructionText) {
-          const cleanInstruction =
-            String(instructionText || "").trim() ||
+          const fullPrompt =
+            String(studio.lastUserPrompt || instructionText || "").trim() ||
             "Enhance video lighting, colors and visual quality naturally.";
+
+          // تقليص الإطارات إلى 4 كحد أقصى وتنظيف البادئة لتطابق Worker وتسريع الرفع
+          const cleanFrames = (Array.isArray(framesDataUrls) ? framesDataUrls : [])
+            .slice(0, 4)
+            .map((u) => self.stripBase64Prefix(u))
+            .filter(Boolean);
+
+          if (cleanFrames.length === 0) {
+            return { ok: false, error: "لم يتم العثور على إطارات صالحة للتعديل." };
+          }
 
           const res = await self.postWithFailover(
             {
               action: "edit_video",
-              prompt: cleanInstruction,
-              rawPrompt: studio.lastUserPrompt || cleanInstruction,
-              framesBase64: framesDataUrls.map((u) => (u.includes(",") ? u.split(",")[1] : u)),
-              strength: 0.6
+              prompt: fullPrompt,
+              framesBase64: cleanFrames,
+              strength: 0.62
             },
             85000
           );
