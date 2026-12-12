@@ -8,7 +8,7 @@
 
   if (window.KaramMediaStudio) return;
 
-  const FALLBACK_WORKER_URL = "https://karam-media.eelkady188.workers.dev/";
+  const FALLBACK_WORKER_URL = "[https://karam-media.eelkady188.workers.dev/](https://karam-media.eelkady188.workers.dev/)";
 
   const FILTER_PRESETS = {
     none: { b: 100, c: 100, s: 100, extra: "" },
@@ -34,6 +34,53 @@
 
       this.bindFileCapture();
       this.attachToAssistant();
+    }
+
+    looksLikeSourceCode(text) {
+      if (typeof window.KaramAI?.looksLikeSourceCode === "function") {
+        return window.KaramAI.looksLikeSourceCode(text);
+      }
+      const src = String(text || "");
+      if (src.length < 80) return false;
+      const lines = src.split(/\r?\n/);
+      if (lines.length < 4) return false;
+      const codeIndicators = [
+        /(?:function|const|let|var|class|import|export|return)\s+/,
+        /(?::root|--[a-z0-9-]+\s*:|\.[a-z0-9_-]+\s*\{)/i,
+        /(?:document\.getElementById|addEventListener|querySelector|fetch\()/,
+        /<\/?(?:div|script|style|html|body|head)\b/i
+      ];
+      let hits = 0;
+      for (const rx of codeIndicators) {
+        if (rx.test(src)) hits++;
+      }
+      return hits >= 2 || (lines.length >= 12 && /[{};]/.test(src));
+    }
+
+    stripFencedCodeBlocks(text) {
+      if (typeof window.KaramAI?.stripFencedCodeBlocks === "function") {
+        return window.KaramAI.stripFencedCodeBlocks(text);
+      }
+      const lines = String(text || "").split(/\r?\n/);
+      const out = [];
+      let inFence = false;
+      for (const line of lines) {
+        if (/^\s*```[a-zA-Z0-9_-]*\s*$/.test(line)) {
+          inFence = !inFence;
+          continue;
+        }
+        if (!inFence) out.push(line);
+      }
+      return out.join("\n");
+    }
+
+    blobToDataUrl(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
     }
 
     setBoundedCache(cacheMap, key, value, maxEntries = 10) {
@@ -230,7 +277,7 @@
     // تمييز طلبات تعديل الصورة الحقيقية عن السؤال العادي أو الرسائل الطويلة والأكواد
     isImageEditIntent(text) {
       const clean = String(text || "").trim();
-      if (!clean || clean.length > 260) return false;
+      if (!clean || clean.length > 260 || this.looksLikeSourceCode(clean)) return false;
 
       if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|\bapi\b|\bgs\b|\bjs\b|\bcss\b|\bhtml\b|github|worker|وركر)/i.test(clean)) {
         return false;
@@ -253,7 +300,7 @@
     // تمييز طلبات تعديل الفيديو المرفق عن السؤال عنه أو الرسائل الطويلة والأكواد
     isVideoEditIntent(text) {
       const clean = String(text || "").trim();
-      if (!clean || clean.length > 260) return false;
+      if (!clean || clean.length > 260 || this.looksLikeSourceCode(clean)) return false;
 
       if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|\bapi\b|\bgs\b|\bjs\b|\bcss\b|\bhtml\b|github|worker|وركر)/i.test(clean)) {
         return false;
@@ -467,7 +514,7 @@
         const res = await fetch(workerUrl, {
           method: "POST",
           signal: controller.signal,
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify({
             action: "edit",
             prompt: cleanInstruction,
@@ -480,21 +527,43 @@
 
         clearTimeout(timer);
 
+        const contentType = (res.headers.get("content-type") || "").toLowerCase();
+        if (res.ok && contentType.startsWith("image/")) {
+          const imgBlob = await res.blob();
+          const directDataUrl = await this.blobToDataUrl(imgBlob);
+          return {
+            ok: true,
+            dataUrl: directDataUrl,
+            overlayText: "",
+            provider: "Cloudflare + Hugging Face"
+          };
+        }
+
         const rawText = await res.text();
         let data = {};
         try {
           data = JSON.parse(rawText);
         } catch (_) {
-          return {
-            ok: false,
-            error: "تعذر قراءة استجابة خادم Cloudflare Worker."
-          };
+          const dataUrlMatch = rawText.match(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/);
+          if (res.ok && dataUrlMatch) {
+            data = { dataUrl: dataUrlMatch[0] };
+          } else {
+            const plainSnippet = rawText
+              .replace(/<[^>]*>/g, " ")
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, 140);
+            return {
+              ok: false,
+              error: `تعذر قراءة استجابة خادم Cloudflare Worker (HTTP ${res.status})${plainSnippet ? `: ${plainSnippet}` : ""}`
+            };
+          }
         }
 
         if (!res.ok || data.ok === false || data.error) {
           const msg =
             data.error?.message ||
-            (typeof data.error === "string" ? data.error : `خطأ من خادم Cloudflare (${res.status})`);
+            (typeof data.error === "string" ? data.error : data.message || `خطأ من خادم Cloudflare (${res.status})`);
           return { ok: false, error: msg };
         }
 
@@ -545,7 +614,7 @@
         const res = await fetch(workerUrl, {
           method: "POST",
           signal: controller.signal,
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify({
             action: "edit_video",
             prompt: cleanInstruction,
@@ -562,13 +631,21 @@
         try {
           data = JSON.parse(rawText);
         } catch (_) {
-          return { ok: false, error: "تعذر قراءة استجابة خادم Cloudflare Worker للفيديو." };
+          const plainSnippet = rawText
+            .replace(/<[^>]*>/g, " ")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 140);
+          return {
+            ok: false,
+            error: `تعذر قراءة استجابة خادم Cloudflare Worker للفيديو (HTTP ${res.status})${plainSnippet ? `: ${plainSnippet}` : ""}`
+          };
         }
 
         if (!res.ok || data.ok === false || data.error) {
           const msg =
             data.error?.message ||
-            (typeof data.error === "string" ? data.error : `خطأ من خادم Cloudflare (${res.status})`);
+            (typeof data.error === "string" ? data.error : data.message || `خطأ من خادم Cloudflare (${res.status})`);
           return { ok: false, error: msg };
         }
 
@@ -607,7 +684,6 @@
 
       if (!canRecord) return "";
 
-      // الحفاظ على نسبة أبعاد الفيديو الأصلية (طولي 9:16، مربع 1:1، أو عرضي 16:9)
       const firstImg = readyImgs[0];
       const srcW = firstImg.naturalWidth || firstImg.width || 854;
       const srcH = firstImg.naturalHeight || firstImg.height || 480;
@@ -1139,7 +1215,6 @@
         };
       }
 
-      // احتياطي: العرض كفيديو تفاعلي بالمشاهد المعدلة إذا لم يدعم الجهاز MediaRecorder
       return {
         mediaWorkerResult: true,
         mediaType: "video",
@@ -1168,8 +1243,11 @@
         ai.getWorkspaceSystemPrompt = function () {
           let base = origGetSystemPrompt();
 
+          if (self.looksLikeSourceCode(self.lastUserPrompt)) {
+            return base;
+          }
+
           if (self.hasActiveSessionImage(ai)) {
-            // توحيد اسم الأداة لمنع التعارض مع editAiImage في ai-engine.js
             base = base.replace(/"tool"\s*:\s*"editAiImage"/gi, '"tool":"editAttachedImage"');
             base +=
               '\n[أمر تنفيذي لتعديل الصورة المرفقة]: توجد صورة نشطة في المحادثة. إذا طلب المستخدم تعديلها (تغيير الخلفية، الملابس، الإضاءة، الأسلوب، حذف/إضافة عنصر، تحسين، فلتر، تدوير، أو كتابة نص)، يُمنع استخدام generateAiImage أو الاعتذار، وأخرج الوسم التالي فوراً:\n' +
@@ -1186,38 +1264,43 @@
         };
 
         const origDetectAiMedia = ai.detectAiMediaGenerationRequest.bind(ai);
-        ai.detectAiMediaGenerationRequest = function (text) {
+        ai.detectAiMediaGenerationRequest = function (text, hasImageAttachment = false, ...args) {
+          if (self.looksLikeSourceCode(text)) {
+            return null;
+          }
           if (
             (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) ||
             (self.isVideoEditIntent(text) && self.hasActiveSessionVideo(ai))
           ) {
             return null;
           }
-          return origDetectAiMedia(text);
+          return origDetectAiMedia(text, hasImageAttachment, ...args);
         };
 
         if (typeof ai.detectDirectMediaRequest === "function") {
           const origDetectDirectMedia = ai.detectDirectMediaRequest.bind(ai);
-          ai.detectDirectMediaRequest = function (text) {
+          ai.detectDirectMediaRequest = function (text, ...args) {
             if (
+              self.looksLikeSourceCode(text) ||
               (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) ||
               (self.isVideoEditIntent(text) && self.hasActiveSessionVideo(ai))
             ) {
               return null;
             }
-            return origDetectDirectMedia(text);
+            return origDetectDirectMedia(text, ...args);
           };
         }
 
         const origIsRealTimeQuery = ai.isRealTimeQuery.bind(ai);
-        ai.isRealTimeQuery = function (text, session) {
+        ai.isRealTimeQuery = function (text, session, ...args) {
           if (
+            self.looksLikeSourceCode(text) ||
             (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) ||
             (self.isVideoEditIntent(text) && self.hasActiveSessionVideo(ai))
           ) {
             return false;
           }
-          return origIsRealTimeQuery(text, session);
+          return origIsRealTimeQuery(text, session, ...args);
         };
 
         const origSendMessage = ai.sendMessage.bind(ai);
@@ -1274,36 +1357,45 @@
         };
 
         const origProcessDirectives = ai.processWorkspaceDirectives.bind(ai);
-        ai.processWorkspaceDirectives = async function (rawReply) {
+        ai.processWorkspaceDirectives = async function (rawReply, userSentCode = false, ...args) {
+          const isCodeTurn = Boolean(userSentCode) || self.looksLikeSourceCode(self.lastUserPrompt);
+          if (isCodeTurn) {
+            return await origProcessDirectives(rawReply, true, ...args);
+          }
+
+          // تجاهل أي وسوم أو أسماء أدوات وردت داخل مربعات الكود في رد النموذج
+          const replyOutsideCode =
+            typeof rawReply === "string" ? self.stripFencedCodeBlocks(rawReply) : "";
+
           const hasImageEditTool =
-            typeof rawReply === "string" &&
-            /"tool"\s*:\s*"(?:editAttachedImage|edit_attached_image|editAiImage|edit_ai_image|editImage|edit_image)"/i.test(rawReply);
+            typeof replyOutsideCode === "string" &&
+            /"tool"\s*:\s*"(?:editAttachedImage|edit_attached_image|editAiImage|edit_ai_image|editImage|edit_image)"/i.test(replyOutsideCode);
 
           const hasVideoEditTool =
-            typeof rawReply === "string" &&
-            /"tool"\s*:\s*"(?:editAttachedVideo|edit_attached_video|editVideo|edit_video)"/i.test(rawReply);
+            typeof replyOutsideCode === "string" &&
+            /"tool"\s*:\s*"(?:editAttachedVideo|edit_attached_video|editVideo|edit_video)"/i.test(replyOutsideCode);
 
           const modelMistakenlyCalledGenImg =
-            typeof rawReply === "string" &&
-            /"tool"\s*:\s*"(?:generateAiImage|generate_ai_image|generateImage)"/i.test(rawReply) &&
+            typeof replyOutsideCode === "string" &&
+            /"tool"\s*:\s*"(?:generateAiImage|generate_ai_image|generateImage)"/i.test(replyOutsideCode) &&
             self.hasActiveSessionImage(ai) &&
             self.isImageEditIntent(self.lastUserPrompt);
 
           const modelMistakenlyCalledGenVid =
-            typeof rawReply === "string" &&
-            /"tool"\s*:\s*"(?:generateAiVideo|generate_ai_video|generateVideo)"/i.test(rawReply) &&
+            typeof replyOutsideCode === "string" &&
+            /"tool"\s*:\s*"(?:generateAiVideo|generate_ai_video|generateVideo)"/i.test(replyOutsideCode) &&
             self.hasActiveSessionVideo(ai) &&
             self.isVideoEditIntent(self.lastUserPrompt);
 
           const modelForgotDirectiveOnImgEdit =
-            typeof rawReply === "string" &&
-            !rawReply.includes("WORKSPACE_ACTION") &&
+            typeof replyOutsideCode === "string" &&
+            !replyOutsideCode.includes("WORKSPACE_ACTION") &&
             self.hasActiveSessionImage(ai) &&
             self.isImageEditIntent(self.lastUserPrompt);
 
           const modelForgotDirectiveOnVidEdit =
-            typeof rawReply === "string" &&
-            !rawReply.includes("WORKSPACE_ACTION") &&
+            typeof replyOutsideCode === "string" &&
+            !replyOutsideCode.includes("WORKSPACE_ACTION") &&
             self.hasActiveSessionVideo(ai) &&
             self.isVideoEditIntent(self.lastUserPrompt);
 
@@ -1315,21 +1407,14 @@
 
           if (isVideoMode || isImageMode) {
             const marker = "[[WORKSPACE_ACTION:";
-            let startIdx = rawReply.indexOf(marker);
+            let startIdx = replyOutsideCode.indexOf(marker) !== -1 ? rawReply.lastIndexOf(marker) : -1;
             let searchFrom = startIdx !== -1 ? startIdx + marker.length : 0;
 
-            // بحث آمن وسريع بدون تراجع Regex على النصوص الطويلة
             if (startIdx === -1) {
-              const fencedMatch = rawReply.match(/```(?:json)?\s*\{\s*"tool"\s*:\s*"[^"]+"[\s\S]{0,2000}?(?:```|$)/i);
-              if (fencedMatch) {
-                startIdx = fencedMatch.index;
+              const rawJsonMatch = replyOutsideCode.match(/\{\s*"tool"\s*:\s*"[^"]+"/);
+              if (rawJsonMatch) {
+                startIdx = rawReply.lastIndexOf(rawJsonMatch[0]);
                 searchFrom = startIdx;
-              } else {
-                const rawJsonMatch = rawReply.match(/\{\s*"tool"\s*:\s*"[^"]+"/);
-                if (rawJsonMatch) {
-                  startIdx = rawJsonMatch.index;
-                  searchFrom = startIdx;
-                }
               }
             }
 
@@ -1400,7 +1485,7 @@
             return (cleanText ? `${cleanText}\n\n${formatted}` : formatted).trim();
           }
 
-          return await origProcessDirectives(rawReply);
+          return await origProcessDirectives(rawReply, userSentCode, ...args);
         };
 
         const origStartNewChat = ai.startNewChat.bind(ai);
