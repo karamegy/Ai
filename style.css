@@ -1011,22 +1011,91 @@ button, select, input, textarea {
   color: var(--text-muted);
 }
 
-/* ================= شاشة Karam Live الكاملة ================= */
+/* ================= شاشة Karam Live الكاملة (Gemini Live Style) ================= */
 .live-overlay {
   position: fixed;
   inset: 0;
   z-index: 200;
-  background: radial-gradient(circle at 50% 42%, #131b2e 0%, #090a0e 72%);
+  background: #030406;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  overflow: hidden;
   padding-top: calc(14px + var(--safe-top));
-  padding-bottom: calc(22px + var(--safe-bottom));
+  padding-bottom: calc(20px + var(--safe-bottom));
   padding-left: calc(16px + var(--safe-left));
   padding-right: calc(16px + var(--safe-right));
 }
 
+/* التوهج الموجي السفلي المتفاعل مع الصوت مثل Gemini Live */
+.live-bottom-aurora {
+  position: absolute;
+  left: -15%;
+  right: -15%;
+  bottom: -60px;
+  height: 230px;
+  pointer-events: none;
+  z-index: 1;
+  background: radial-gradient(
+    ellipse 65% 75% at 50% 100%,
+    rgba(66, 133, 244, 0.55) 0%,
+    rgba(91, 156, 246, 0.24) 42%,
+    rgba(16, 185, 129, 0.06) 68%,
+    transparent 100%
+  );
+  filter: blur(28px);
+  opacity: 0.78;
+  transform: scaleY(0.95);
+  transition: opacity 0.35s ease, transform 0.35s ease, background 0.45s ease;
+}
+
+.live-overlay.state-listening .live-bottom-aurora {
+  opacity: 0.95;
+  animation: auroraListen 2.2s infinite ease-in-out;
+}
+
+.live-overlay.state-thinking .live-bottom-aurora {
+  background: radial-gradient(
+    ellipse 68% 80% at 50% 100%,
+    rgba(139, 92, 246, 0.62) 0%,
+    rgba(59, 130, 246, 0.28) 48%,
+    transparent 100%
+  );
+  animation: auroraThink 1.3s infinite alternate ease-in-out;
+}
+
+.live-overlay.state-speaking .live-bottom-aurora {
+  background: radial-gradient(
+    ellipse 72% 85% at 50% 100%,
+    rgba(56, 189, 248, 0.68) 0%,
+    rgba(52, 211, 153, 0.32) 48%,
+    transparent 100%
+  );
+  animation: auroraSpeak 0.85s infinite alternate ease-in-out;
+}
+
+.live-overlay.state-paused .live-bottom-aurora {
+  opacity: 0.25;
+}
+
+@keyframes auroraListen {
+  0%, 100% { transform: scaleY(0.92) scaleX(0.98); opacity: 0.75; }
+  50% { transform: scaleY(1.12) scaleX(1.03); opacity: 1; }
+}
+
+@keyframes auroraThink {
+  from { transform: scaleY(0.95) translateX(-3%); }
+  to { transform: scaleY(1.15) translateX(3%); }
+}
+
+@keyframes auroraSpeak {
+  from { transform: scaleY(0.98) scaleX(0.99); }
+  to { transform: scaleY(1.24) scaleX(1.05); }
+}
+
 .live-topbar {
+  position: relative;
+  z-index: 5;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1036,49 +1105,64 @@ button, select, input, textarea {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   padding: 6px 14px;
   border-radius: 999px;
-  font-size: 0.85rem;
-  font-weight: 700;
+  font-size: 0.83rem;
+  font-weight: 600;
   color: #e2e8f0;
+  backdrop-filter: blur(10px);
 }
 
 .live-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: #34d399;
   box-shadow: 0 0 10px #34d399;
+  transition: background 0.25s, box-shadow 0.25s;
+}
+
+.live-overlay.state-paused .live-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 8px #f59e0b;
 }
 
 .live-top-controls {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
 }
 
 .live-top-btn {
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: transparent;
+  border: 1px solid transparent;
   color: #cbd5e1;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.95rem;
+  font-size: 1rem;
+  transition: background 0.16s, color 0.16s, border-color 0.16s;
+}
+
+.live-top-btn:hover {
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .live-top-btn.active {
-  background: rgba(91, 156, 246, 0.2);
-  border-color: rgba(91, 156, 246, 0.45);
+  background: rgba(91, 156, 246, 0.16);
+  border-color: rgba(91, 156, 246, 0.35);
   color: #93c5fd;
 }
 
 .live-center-stage {
+  position: relative;
+  z-index: 4;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -1093,11 +1177,11 @@ button, select, input, textarea {
   position: relative;
   width: 100%;
   max-width: 380px;
-  height: 260px;
-  border-radius: 22px;
+  height: 270px;
+  border-radius: 24px;
   overflow: hidden;
-  border: 2px solid rgba(91, 156, 246, 0.45);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  border: 1.5px solid rgba(91, 156, 246, 0.4);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8);
   background: #000;
 }
 
@@ -1119,7 +1203,7 @@ button, select, input, textarea {
 }
 
 .live-cam-tag {
-  background: rgba(9, 10, 14, 0.72);
+  background: rgba(3, 4, 6, 0.72);
   backdrop-filter: blur(8px);
   color: #6ee7b7;
   font-size: 0.74rem;
@@ -1136,7 +1220,7 @@ button, select, input, textarea {
   height: 36px;
   border-radius: 50%;
   border: none;
-  background: rgba(9, 10, 14, 0.75);
+  background: rgba(3, 4, 6, 0.75);
   color: #fff;
   cursor: pointer;
   display: flex;
@@ -1144,16 +1228,66 @@ button, select, input, textarea {
   justify-content: center;
 }
 
+/* نجمة الذكاء الاصطناعي المركزية بأسلوب Gemini Live */
 .live-orb-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 10px;
+}
+
+.live-spark-emblem {
+  width: 54px;
+  height: 54px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 14px;
+  position: relative;
+  filter: drop-shadow(0 0 18px rgba(91, 156, 246, 0.65));
+  transition: transform 0.35s ease, filter 0.35s ease;
 }
 
+.live-spark-emblem svg {
+  width: 46px;
+  height: 46px;
+}
+
+.live-overlay.state-listening .live-spark-emblem {
+  animation: sparkFloat 2.4s infinite ease-in-out;
+}
+
+.live-overlay.state-thinking .live-spark-emblem {
+  animation: sparkSpin 2.2s infinite linear;
+  filter: drop-shadow(0 0 22px rgba(139, 92, 246, 0.8));
+}
+
+.live-overlay.state-speaking .live-spark-emblem {
+  animation: sparkPulse 0.9s infinite alternate ease-in-out;
+  filter: drop-shadow(0 0 24px rgba(52, 211, 153, 0.85));
+}
+
+@keyframes sparkFloat {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+}
+
+@keyframes sparkSpin {
+  0% { transform: rotate(0deg) scale(1.05); }
+  50% { transform: rotate(180deg) scale(0.95); }
+  100% { transform: rotate(360deg) scale(1.05); }
+}
+
+@keyframes sparkPulse {
+  from { transform: scale(0.96); }
+  to { transform: scale(1.15); }
+}
+
+/* الحفاظ على توافق الكرة السابقة في حال استدعائها */
 .live-orb {
-  width: 136px;
-  height: 136px;
+  width: 112px;
+  height: 112px;
   border-radius: 50%;
   position: relative;
   display: flex;
@@ -1162,11 +1296,11 @@ button, select, input, textarea {
 }
 
 .live-orb .orb-core {
-  width: 88px;
-  height: 88px;
+  width: 72px;
+  height: 72px;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 35%, #93c5fd, #3b82f6 65%, #1d4ed8);
-  box-shadow: 0 0 42px rgba(59, 130, 246, 0.75);
+  box-shadow: 0 0 38px rgba(59, 130, 246, 0.7);
   transition: background 0.3s, box-shadow 0.3s, transform 0.25s;
 }
 
@@ -1174,19 +1308,19 @@ button, select, input, textarea {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  border: 2px solid rgba(91, 156, 246, 0.4);
+  border: 1.5px solid rgba(91, 156, 246, 0.35);
   animation: orbWave 2s infinite ease-out;
 }
 
 .live-orb.speaking .orb-core {
   background: radial-gradient(circle at 35% 35%, #6ee7b7, #10b981 65%, #047857);
-  box-shadow: 0 0 48px rgba(16, 185, 129, 0.8);
+  box-shadow: 0 0 44px rgba(16, 185, 129, 0.8);
   animation: orbSpeak 0.9s infinite alternate ease-in-out;
 }
 
 .live-orb.thinking .orb-core {
   background: radial-gradient(circle at 35% 35%, #c4b5fd, #8b5cf6 65%, #5b21b6);
-  box-shadow: 0 0 44px rgba(139, 92, 246, 0.8);
+  box-shadow: 0 0 40px rgba(139, 92, 246, 0.8);
 }
 
 @keyframes orbWave {
@@ -1199,26 +1333,41 @@ button, select, input, textarea {
   to { transform: scale(1.12); }
 }
 
-.live-status-text {
-  font-size: 0.96rem;
+.live-greeting-title {
+  font-size: 1.55rem;
   font-weight: 600;
-  color: #cbd5e1;
+  color: #f1f5f9;
   text-align: center;
+  letter-spacing: -0.01em;
 }
 
+.live-status-text {
+  font-size: 0.92rem;
+  font-weight: 500;
+  color: #94a3b8;
+  text-align: center;
+  min-height: 22px;
+}
+
+/* الترجمة الحية العائمة الشفافة */
 .live-caption-box {
   width: 100%;
-  max-width: 560px;
-  max-height: 150px;
+  max-width: 540px;
+  max-height: 130px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 14px;
+  gap: 6px;
+  padding: 8px 14px;
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
   text-align: center;
+  transition: opacity 0.25s ease;
+}
+
+.live-caption-box:empty {
+  display: none;
 }
 
 .live-transcript.user {
@@ -1227,64 +1376,138 @@ button, select, input, textarea {
 }
 
 .live-transcript.model {
-  font-size: 0.92rem;
-  color: #f1f5f9;
+  font-size: 0.93rem;
+  color: #f8fafc;
   line-height: 1.55;
 }
 
+/* الكبسولة الزجاجية العائمة السفلية بأسلوب Gemini Live */
 .live-bottom-bar {
+  position: relative;
+  z-index: 6;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 14px;
+  width: 100%;
+}
+
+.live-floating-dock {
+  width: 100%;
+  max-width: 410px;
+  height: 62px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(18, 22, 30, 0.72);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 12px 36px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 
 .live-ctrl-btn {
-  width: 52px;
-  height: 52px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.08);
-  color: #f8fafc;
-  font-size: 1.08rem;
+  border: none;
+  background: transparent;
+  color: #e2e8f0;
+  font-size: 1.05rem;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 0.12s, background 0.15s;
+  flex-shrink: 0;
+  transition: transform 0.12s, background 0.16s, color 0.16s;
+}
+
+.live-ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .live-ctrl-btn:active {
-  transform: scale(0.94);
+  transform: scale(0.92);
 }
 
 .live-ctrl-btn.active {
-  background: rgba(91, 156, 246, 0.24);
-  border-color: #5b9cf6;
+  background: rgba(91, 156, 246, 0.22);
   color: #93c5fd;
 }
 
-.live-ctrl-btn.danger {
-  background: rgba(239, 68, 68, 0.18);
-  border-color: rgba(239, 68, 68, 0.4);
+.live-ctrl-btn.muted {
+  background: rgba(239, 68, 68, 0.2);
   color: #fca5a5;
 }
 
+.live-ctrl-btn.danger {
+  color: #f87171;
+}
+
+.live-ctrl-btn.danger:hover {
+  background: rgba(239, 68, 68, 0.16);
+}
+
+/* مؤشر الموجة الصوتية التفاعلي في منتصف الكبسولة */
 .live-action-pill {
-  min-width: 132px;
-  height: 54px;
-  padding: 0 22px;
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
   border-radius: 999px;
-  border: 1px solid rgba(91, 156, 246, 0.5);
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.9), rgba(15, 23, 42, 0.95));
-  box-shadow: 0 8px 26px rgba(59, 130, 246, 0.32);
-  color: #e2e8f0;
-  font-size: 0.88rem;
-  font-weight: 700;
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 0.84rem;
+  font-weight: 600;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.live-wave-bars {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 18px;
+}
+
+.live-wave-bars span {
+  width: 3px;
+  height: 6px;
+  border-radius: 99px;
+  background: #93c5fd;
+  transition: height 0.15s ease, background 0.2s ease;
+}
+
+.live-overlay.state-listening .live-wave-bars span {
+  animation: waveBounce 0.9s infinite ease-in-out;
+}
+
+.live-overlay.state-speaking .live-wave-bars span {
+  background: #6ee7b7;
+  animation: waveBounce 0.55s infinite ease-in-out;
+}
+
+.live-wave-bars span:nth-child(1) { animation-delay: 0.0s; }
+.live-wave-bars span:nth-child(2) { animation-delay: 0.15s; }
+.live-wave-bars span:nth-child(3) { animation-delay: 0.3s; }
+.live-wave-bars span:nth-child(4) { animation-delay: 0.15s; }
+.live-wave-bars span:nth-child(5) { animation-delay: 0.0s; }
+
+@keyframes waveBounce {
+  0%, 100% { height: 5px; }
+  50% { height: 18px; }
 }
 
 /* ================= عارض الصور كامل الشاشة ================= */
@@ -1484,6 +1707,7 @@ button, select, input, textarea {
   .welcome-greeting h1 { font-size: 1.45rem; }
   .suggestion-grid { grid-template-columns: 1fr; }
   .msg-bubble-user { max-width: 90%; }
+  .live-greeting-title { font-size: 1.35rem; }
 }
 
 @media (max-width: 380px) {
@@ -1491,6 +1715,8 @@ button, select, input, textarea {
   .app-title { font-size: 0.92rem; }
   .model-pill-select { max-width: 96px; font-size: 0.7rem; padding: 4px 8px 4px 20px; }
   .icon-btn, .prompt-icon-btn, .send-btn { width: 34px; height: 34px; }
+  .live-floating-dock { height: 56px; padding: 0 6px; }
+  .live-ctrl-btn { width: 40px; height: 40px; }
 }
 
 /* ================= عرض الصور والفيديوهات داخل رد النموذج ================= */
@@ -1526,6 +1752,7 @@ button, select, input, textarea {
   height: 100%;
   border: 0;
 }
+
 .msg-bubble-user .user-code-preview {
   width: 100%;
   max-height: 260px;
