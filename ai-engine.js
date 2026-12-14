@@ -80,10 +80,15 @@ class KaramAiAssistant {
     this.isSpeaking = false;
     this.recognition = null;
     this.isListening = false;
+    this.isRecognizing = false;
     this.sttPrefix = "";
     this.sttConfirmed = "";
+    this.sttInterim = "";
+    this.restartTimer = null;
 
     // حالة وضع Karam Live (صوت وكاميرا حية)
+    // IDLE | LISTENING | THINKING | SPEAKING | PAUSED
+    this.liveState = "IDLE";
     this.isLiveActive = false;
     this.liveMuted = false;
     this.liveMicPaused = false;
@@ -2643,8 +2648,12 @@ class KaramAiAssistant {
 
     this.stopSpeaking();
     this.closeAttachPopover();
+    this._stopRecognition();
     this.isLiveActive = true;
     this.liveMicPaused = false;
+    this.sttPrefix = "";
+    this.sttConfirmed = "";
+    this.sttInterim = "";
 
     const overlay = document.getElementById("live-overlay");
     if (overlay) overlay.style.display = "flex";
@@ -2660,39 +2669,50 @@ class KaramAiAssistant {
 
   closeLiveMode() {
     this.isLiveActive = false;
+    this.liveState = "IDLE";
     this.liveMicPaused = false;
     clearTimeout(this.liveSilenceTimer);
+    clearTimeout(this.restartTimer);
+    this._stopRecognition();
     this.stopSpeaking();
     this.stopLiveCamera();
-
-    try { this.recognition?.stop(); } catch (_) {}
 
     const overlay = document.getElementById("live-overlay");
     if (overlay) overlay.style.display = "none";
   }
 
   updateLiveState(mode, statusMsg) {
+    const normalized = String(mode || "listening").toLowerCase();
+    this.liveState = normalized.toUpperCase();
+
     const orb = document.getElementById("live-orb");
     const statusEl = document.getElementById("live-status-text");
     const actionLabel = document.getElementById("live-action-label");
+    const overlay = document.getElementById("live-overlay");
 
+    if (overlay) {
+      overlay.classList.remove("state-listening", "state-thinking", "state-speaking", "state-paused");
+      overlay.classList.add(`state-${normalized}`);
+    }
     if (orb) {
-      orb.classList.remove("listening", "thinking", "speaking");
-      orb.classList.add(mode);
+      orb.classList.remove("listening", "thinking", "speaking", "paused");
+      orb.classList.add(normalized);
     }
     if (statusEl && statusMsg) {
       statusEl.textContent = statusMsg;
     }
     if (actionLabel) {
-      if (mode === "speaking") actionLabel.textContent = "قاطِع للحديث";
-      else if (mode === "thinking") actionLabel.textContent = "يفكر...";
-      else actionLabel.textContent = this.liveMicPaused ? "متوقف مؤقتاً" : "إرسال الآن";
+      if (normalized === "speaking") actionLabel.textContent = "انقر للمقاطعة";
+      else if (normalized === "thinking") actionLabel.textContent = "جاري التفكير...";
+      else if (normalized === "paused" || this.liveMicPaused) actionLabel.textContent = "المايك مكتوم";
+      else actionLabel.textContent = "أستمع إليك...";
     }
   }
 
   updateLiveMicButton() {
     const btn = document.getElementById("live-mic-btn");
     if (!btn) return;
+    btn.classList.toggle("muted", this.liveMicPaused);
     btn.classList.toggle("active", !this.liveMicPaused);
     btn.innerHTML = this.liveMicPaused
       ? '<i class="fa-solid fa-microphone-slash"></i>'
@@ -2700,32 +2720,92 @@ class KaramAiAssistant {
   }
 
   startLiveListening() {
-    if (!this.isLiveActive || this.liveMicPaused || this.isBusy || this.isSpeaking) return;
+    if (!this.isLiveActive || this.liveMicPaused) return;
+    if (this.isSpeaking) {
+      this.updateLiveState("speaking", "يتحدث الآن...");
+      return;
+    }
+    if (this.isBusy) {
+      this.updateLiveState("thinking", "جاري التفكير...");
+      return;
+    }
     this.sttPrefix = "";
     this.sttConfirmed = "";
+    this.sttInterim = "";
     this.updateLiveState("listening", this.liveCameraStream ? "تحدث الآن (الكاميرا نشطة)..." : "تحدث الآن، أنا أستمع إليك...");
-    try {
-      this.recognition.start();
-    } catch (_) {}
+    this._scheduleSafeListen(180);
+  }
+
+  _scheduleSafeListen(delayMs = 220) {
+    clearTimeout(this.restartTimer);
+    this.restartTimer = setTimeout(() => {
+      if (
+        !this.isLiveActive ||
+        this.liveState !== "LISTENING" ||
+        this.liveMicPaused ||
+        this.isRecognizing ||
+        this.isBusy ||
+        this.isSpeaking
+      ) {
+        return;
+      }
+      try {
+        if (this.recognition) {
+          this.recognition.continuous = true;
+          this.recognition.interimResults = true;
+          this.recognition.maxAlternatives = 1;
+          this.recognition.start();
+        }
+      } catch (_) {
+        // تجنب خطأ InvalidStateError إذا كان المحرك في طور الإقلاع
+      }
+    }, delayMs);
+  }
+
+  _stopRecognition() {
+    clearTimeout(this.restartTimer);
+    clearTimeout(this.liveSilenceTimer);
+    if (this.recognition) {
+      try {
+        this.recognition.abort();
+      } catch (_) {}
+    }
+    this.isRecognizing = false;
+    this.isListening = false;
+    document.getElementById("mic-btn")?.classList.remove("listening");
+  }
+
+  _resetLiveSilenceTimer() {
+    clearTimeout(this.liveSilenceTimer);
+    // إرسال تلقائي بعد توقف المستخدم عن الكلام بـ 1.25 ثانية
+    this.liveSilenceTimer = setTimeout(() => {
+      if (this.isLiveActive && this.liveState === "LISTENING" && !this.isBusy) {
+        this.commitLiveTurn();
+      }
+    }, 1250);
   }
 
   commitLiveTurn() {
     clearTimeout(this.liveSilenceTimer);
     const userCap = document.getElementById("live-user-transcript");
-    const spokenText = (this.sttConfirmed || userCap?.textContent || "").trim();
-
-    try { this.recognition?.stop(); } catch (_) {}
+    const combinedText = `${this.sttConfirmed} ${this.sttInterim}`.trim();
+    const spokenText = (combinedText || userCap?.textContent || "").trim();
+    this.sttConfirmed = "";
+    this.sttInterim = "";
 
     if (!spokenText) {
-      if (this.isLiveActive && !this.liveMicPaused) {
-        setTimeout(() => this.startLiveListening(), 250);
+      if (this.isLiveActive && !this.liveMicPaused && !this.isBusy && !this.isSpeaking) {
+        this._scheduleSafeListen(240);
       }
       return;
     }
 
-    this.sttConfirmed = "";
-    let liveAttachment = null;
+    // إغلاق المايك تماماً أثناء التفكير والرد لمنع التضارب
+    this._stopRecognition();
+    this.updateLiveState("thinking", "جاري التحليل والرد...");
+    if (userCap) userCap.textContent = spokenText;
 
+    let liveAttachment = null;
     if (this.liveCameraStream) {
       liveAttachment = this.captureLiveVideoFrame();
     }
@@ -2859,8 +2939,15 @@ class KaramAiAssistant {
 
   speakArabic(text, force = false, onComplete = null) {
     try {
+      if (this.isLiveActive) {
+        this._stopRecognition();
+        this.updateLiveState("speaking", "يتحدث الآن...");
+      }
+
       if (this.isLiveActive && this.liveMuted) {
-        if (typeof onComplete === "function") onComplete();
+        setTimeout(() => {
+          if (typeof onComplete === "function") onComplete();
+        }, 800);
         return;
       }
       if (!force && !this.voiceEnabled) {
@@ -2868,7 +2955,13 @@ class KaramAiAssistant {
         return;
       }
       if (!("speechSynthesis" in window)) {
-        if (typeof onComplete === "function") onComplete();
+        if (this.isLiveActive) {
+          setTimeout(() => {
+            if (typeof onComplete === "function") onComplete();
+          }, 800);
+        } else if (typeof onComplete === "function") {
+          onComplete();
+        }
         return;
       }
 
@@ -2888,14 +2981,16 @@ class KaramAiAssistant {
         .trim();
 
       if (!clean) {
-        if (typeof onComplete === "function") onComplete();
+        if (typeof onComplete === "function") {
+          setTimeout(() => onComplete(), this.isLiveActive ? 280 : 0);
+        }
         return;
       }
 
       const chunks = clean.match(/[^.،؟!\n]{1,150}(?:[.،؟!\n]|$)/g) || [clean];
       this.isSpeaking = true;
       if (this.isLiveActive) {
-        this.updateLiveState("speaking", "Karam AI يتحدث...");
+        this.updateLiveState("speaking", "يتحدث الآن...");
       }
 
       setTimeout(() => {
@@ -2904,20 +2999,25 @@ class KaramAiAssistant {
         const speakNext = () => {
           if (!this.isSpeaking || idx >= chunks.length) {
             this.isSpeaking = false;
-            if (typeof onComplete === "function") onComplete();
+            if (typeof onComplete === "function") {
+              // مهلة 280ms لتصفية صدى السماعة قبل إعادة فتح المايك
+              setTimeout(() => onComplete(), this.isLiveActive ? 280 : 0);
+            }
             return;
           }
           const u = new SpeechSynthesisUtterance(chunks[idx].trim());
           u.lang = this.arabicVoice?.lang || "ar-EG";
           if (this.arabicVoice) u.voice = this.arabicVoice;
-          u.rate = this.voiceRate;
+          u.rate = this.isLiveActive ? Math.max(this.voiceRate, 1.04) : this.voiceRate;
           u.onend = () => {
             idx++;
             speakNext();
           };
           u.onerror = () => {
             this.isSpeaking = false;
-            if (typeof onComplete === "function") onComplete();
+            if (typeof onComplete === "function") {
+              setTimeout(() => onComplete(), this.isLiveActive ? 280 : 0);
+            }
           };
           window.speechSynthesis.speak(u);
         };
@@ -2925,7 +3025,9 @@ class KaramAiAssistant {
       }, 60);
     } catch (_) {
       this.isSpeaking = false;
-      if (typeof onComplete === "function") onComplete();
+      if (typeof onComplete === "function") {
+        setTimeout(() => onComplete(), this.isLiveActive ? 280 : 0);
+      }
     }
   }
 
@@ -2940,41 +3042,46 @@ class KaramAiAssistant {
 
     const rec = new API();
     rec.lang = "ar-EG";
-    rec.continuous = false;
+    rec.continuous = true;
     rec.interimResults = true;
+    rec.maxAlternatives = 1;
 
     rec.onstart = () => {
+      this.isRecognizing = true;
       this.isListening = true;
-      this.sttConfirmed = "";
-      document.getElementById("mic-btn")?.classList.add("listening");
+      if (!this.isLiveActive) {
+        this.sttConfirmed = "";
+        this.sttInterim = "";
+        document.getElementById("mic-btn")?.classList.add("listening");
+      }
     };
 
     rec.onresult = (e) => {
+      // تجاهل أي صوت إذا كان المساعد يتحدث أو يفكر أو المايك مكتوم (منع الصدى الذاتي)
+      if (this.isSpeaking || this.isBusy || (this.isLiveActive && (this.liveState === "SPEAKING" || this.liveState === "THINKING" || this.liveMicPaused))) {
+        return;
+      }
+
       const input = document.getElementById("prompt-input");
-      let finalStr = "";
       let interimStr = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
-        const t = e.results[i][0]?.transcript || "";
-        if (e.results[i].isFinal) finalStr += t;
-        else interimStr += t;
+        const transcript = e.results[i][0]?.transcript || "";
+        if (e.results[i].isFinal) {
+          this.sttConfirmed += (this.sttConfirmed ? " " : "") + transcript.trim();
+        } else {
+          interimStr += transcript;
+        }
       }
-      if (finalStr.trim()) {
-        this.sttConfirmed = `${this.sttConfirmed} ${finalStr}`.trim();
-      }
-      const spoken = (this.sttConfirmed || interimStr).trim();
+      this.sttInterim = interimStr.trim();
+
+      const spoken = `${this.sttConfirmed} ${this.sttInterim}`.trim();
 
       if (this.isLiveActive) {
         const userCap = document.getElementById("live-user-transcript");
         if (userCap && spoken) userCap.textContent = spoken;
 
-        clearTimeout(this.liveSilenceTimer);
         if (spoken) {
-          this.liveSilenceTimer = setTimeout(() => {
-            if (this.isLiveActive && !this.isBusy) {
-              this.sttConfirmed = spoken;
-              this.commitLiveTurn();
-            }
-          }, 1350);
+          this._resetLiveSilenceTimer();
         }
         return;
       }
@@ -2986,33 +3093,41 @@ class KaramAiAssistant {
     };
 
     rec.onerror = (e) => {
+      this.isRecognizing = false;
       this.isListening = false;
       document.getElementById("mic-btn")?.classList.remove("listening");
 
-      if (this.isLiveActive && !this.liveMicPaused && !this.isBusy && !this.isSpeaking) {
-        const err = e?.error || "";
-        if (err === "no-speech" || err === "aborted") {
-          setTimeout(() => this.startLiveListening(), 350);
+      const err = e?.error || "";
+      // تجاهل الأخطاء الطبيعية الناتجة عن الإيقاف المؤقت أو الصمت
+      if (err === "aborted" || err === "no-speech") return;
+
+      if (err === "not-allowed") {
+        if (this.isLiveActive) {
+          this.liveMicPaused = true;
+          this.updateLiveMicButton();
+          this.updateLiveState("paused", "يرجى السماح بصلاحية الميكروفون");
+        } else {
+          this.renderErrorBubble("يرجى السماح بصلاحية الميكروفون.");
         }
       }
     };
 
     rec.onend = () => {
+      this.isRecognizing = false;
       this.isListening = false;
       document.getElementById("mic-btn")?.classList.remove("listening");
 
       if (this.isLiveActive) {
-        if (this.sttConfirmed && !this.isBusy) {
-          this.commitLiveTurn();
-        } else if (!this.liveMicPaused && !this.isBusy && !this.isSpeaking) {
-          setTimeout(() => this.startLiveListening(), 300);
+        // إعادة تشغيل الاستماع بأمان فقط إذا كانت الجلسة مفتوحة وفي وضع الاستماع
+        if (this.isOpenOrLiveListening()) {
+          this._scheduleSafeListen(240);
         }
         return;
       }
 
       const input = document.getElementById("prompt-input");
       const fullText = (input?.value || "").trim();
-      if (this.voiceAutoSend && this.sttConfirmed && fullText && !this.isBusy) {
+      if (this.voiceAutoSend && (this.sttConfirmed || this.sttInterim) && fullText && !this.isBusy) {
         input.value = "";
         this.autoResizeTextarea(input);
         this.sendMessage(fullText);
@@ -3022,20 +3137,39 @@ class KaramAiAssistant {
     this.recognition = rec;
   }
 
+  isOpenOrLiveListening() {
+    return (
+      this.isLiveActive &&
+      this.liveState === "LISTENING" &&
+      !this.liveMicPaused &&
+      !this.isBusy &&
+      !this.isSpeaking
+    );
+  }
+
   toggleMic() {
     if (!this.recognition) {
       this.renderErrorBubble("التعرف الصوتي غير مدعوم في هذا المتصفح.");
       return;
     }
-    if (this.isListening) {
+    if (this.isRecognizing || this.isListening) {
       try { this.recognition.stop(); } catch (_) {}
+      this.isRecognizing = false;
+      this.isListening = false;
+      document.getElementById("mic-btn")?.classList.remove("listening");
       return;
     }
     this.stopSpeaking();
     const input = document.getElementById("prompt-input");
     this.sttPrefix = (input?.value || "").trim();
     this.sttConfirmed = "";
-    try { this.recognition.start(); } catch (_) {}
+    this.sttInterim = "";
+    this.recognition.continuous = false;
+    this.recognition.interimResults = true;
+    this.recognition.maxAlternatives = 1;
+    try {
+      this.recognition.start();
+    } catch (_) {}
   }
 
   // ================= الإعدادات والأحداث =================
@@ -3276,20 +3410,24 @@ class KaramAiAssistant {
       this.updateLiveMicButton();
       if (this.liveMicPaused) {
         clearTimeout(this.liveSilenceTimer);
-        try { this.recognition?.stop(); } catch (_) {}
-        this.updateLiveState("listening", "الميكروفون متوقف مؤقتاً");
+        this._stopRecognition();
+        this.updateLiveState("paused", "تم كتم الميكروفون");
+      } else if (this.isSpeaking) {
+        this.updateLiveState("speaking", "يتحدث الآن...");
+      } else if (this.isBusy) {
+        this.updateLiveState("thinking", "جاري التفكير...");
       } else {
         this.startLiveListening();
       }
     });
 
     document.getElementById("live-action-pill")?.addEventListener("click", () => {
-      if (this.isSpeaking) {
+      if (this.isSpeaking || this.liveState === "SPEAKING") {
         this.stopSpeaking();
         this.liveMicPaused = false;
         this.updateLiveMicButton();
         this.startLiveListening();
-      } else if (!this.isBusy) {
+      } else if (!this.isBusy && (this.sttConfirmed || this.sttInterim)) {
         this.commitLiveTurn();
       }
     });
