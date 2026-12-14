@@ -1,0 +1,1308 @@
+name: Build Karam AI with Karam12_Ai (GitHub Only)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/karam12-ai.yml'
+
+jobs:
+  build-karam12-ai:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install ImageMagick, XML Tools & Android SDK 36
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libxml2-utils jq curl
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null 2>&1 || true
+
+      - name: 1. Prepare Web Assets & Auto-Inject Karam12_Ai on GitHub
+        env:
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          KARAM12_AI_TOKEN: ${{ secrets.KARAM12_AI_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          KARAM12_WORKER_URL: ${{ secrets.KARAM12_WORKER_URL }}
+        run: |
+          rm -rf www
+          mkdir -p www
+
+          # نسخ ملفات المشروع دون تعديل الأصل
+          cp -r *.html *.js *.css manifest.json *.png *.svg *.ico *.webp .well-known assets icons www/ 2>/dev/null || true
+          rm -f www/package.json www/package-lock.json www/capacitor.config.json www/google-services.json
+
+          if [ -z "$KARAM12_AI_TOKEN" ]; then
+            echo "❌ خطأ: يرجى إضافة السر KARAM12_AI_TOKEN في GitHub Secrets أولاً."
+            exit 1
+          fi
+
+          CF_TOKEN_CLEAN=$(printf "%s" "$KARAM12_AI_TOKEN" | tr -d '[:space:]')
+          RESOLVED_ACCOUNT_ID=$(printf "%s" "${CF_ACCOUNT_ID:-7cb71137a17cbbfa9a15053b869d599f}" | tr -d '[:space:]')
+
+          VERIFY_RES=$(curl -sS -X GET "https://api.cloudflare.com/client/v4/user/tokens/verify" \
+            -H "Authorization: Bearer $CF_TOKEN_CLEAN" \
+            -H "Content-Type: application/json" || true)
+
+          if echo "$VERIFY_RES" | grep -q '"status":"active"'; then
+            echo "✅ تم التحقق من صلاحية توكن Karam12_Ai بنجاح."
+          else
+            echo "⚠️ تنبيه فحص التوكن: $VERIFY_RES"
+          fi
+
+          if [ -z "$RESOLVED_ACCOUNT_ID" ]; then
+            ACCOUNTS_RES=$(curl -sS -X GET "https://api.cloudflare.com/client/v4/accounts?page=1&per_page=1" \
+              -H "Authorization: Bearer $CF_TOKEN_CLEAN" \
+              -H "Content-Type: application/json" || true)
+            RESOLVED_ACCOUNT_ID=$(printf "%s" "$ACCOUNTS_RES" | jq -r '.result[0].id // empty' 2>/dev/null || true)
+          fi
+
+          if [ -z "$RESOLVED_ACCOUNT_ID" ]; then
+            echo "❌ تعذر استخراج Cloudflare Account ID تلقائياً. أضف السر CF_ACCOUNT_ID في GitHub Secrets."
+            exit 1
+          fi
+
+          echo "✅ تم ربط الحساب بنجاح: ${RESOLVED_ACCOUNT_ID:0:6}******"
+
+          cat << 'EOF' > /tmp/build_karam12_addon.cjs
+          const fs = require("fs");
+          const path = require("path");
+
+          const googleApiKey = (process.env.GOOGLE_API_KEY || "").trim();
+          const cfToken = (process.env.KARAM12_AI_TOKEN || "").trim();
+          const cfAccountId = process.env.RESOLVED_ACCOUNT_ID.trim();
+          const workerUrl = (process.env.KARAM12_WORKER_URL || "").trim();
+
+          if (googleApiKey) {
+            function injectGoogleKey(dir) {
+              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const fullPath = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                  injectGoogleKey(fullPath);
+                } else if (entry.name.endsWith(".js") || entry.name.endsWith(".html")) {
+                  let content = fs.readFileSync(fullPath, "utf8");
+                  if (content.includes("__GOOGLE_API_KEY__")) {
+                    content = content.split("__GOOGLE_API_KEY__").join(googleApiKey);
+                    fs.writeFileSync(fullPath, content, "utf8");
+                  }
+                }
+              }
+            }
+            injectGoogleKey("www");
+          }
+
+          const karam12Module = `/**
+           * karam12-ai.js
+           * إضافة Karam12_Ai المولدة تلقائياً عبر GitHub Actions دون المساس بملفات المستودع أو الـ Worker
+           */
+          (function () {
+            "use strict";
+
+            const CF_ACCOUNT_ID = ${JSON.stringify(cfAccountId)};
+            const CF_API_TOKEN = ${JSON.stringify(cfToken)};
+            const EXISTING_WORKER_URL = ${JSON.stringify(workerUrl)};
+
+            const TEXT_MODELS = [
+              "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+              "@cf/google/gemma-3-12b-it",
+              "@cf/meta/llama-3.1-8b-instruct"
+            ];
+
+            const IMAGE_MODELS = [
+              "@cf/black-forest-labs/flux-1-schnell",
+              "@cf/leonardo/lucid-origin"
+            ];
+
+            // اتصال HTTP أصلي عبر Capacitor لتجنب أي قيود CORS دون التأثير على Firebase أو Google Script
+            async function nativeOrFetchPost(url, headers, payload) {
+              const capHttp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorHttp;
+              if (capHttp && typeof capHttp.post === "function") {
+                const res = await capHttp.post({
+                  url,
+                  headers,
+                  data: payload
+                });
+                return {
+                  ok: res.status >= 200 && res.status < 300,
+                  status: res.status,
+                  data: typeof res.data === "string" ? JSON.parse(res.data) : res.data
+                };
+              }
+
+              const res = await fetch(url, {
+                method: "POST",
+                headers,
+                body: JSON.stringify(payload)
+              });
+              const data = await res.json();
+              return { ok: res.ok, status: res.status, data };
+            }
+
+            async function runKaram12Text(systemInstruction, apiContents) {
+              const messages = [];
+              if (systemInstruction && String(systemInstruction).trim()) {
+                messages.push({
+                  role: "system",
+                  content: String(systemInstruction).slice(0, 4000)
+                });
+              }
+
+              (Array.isArray(apiContents) ? apiContents : []).forEach((item) => {
+                const role = item.role === "model" ? "assistant" : "user";
+                const text = (item.parts || [])
+                  .map((p) => p.text || "")
+                  .filter(Boolean)
+                  .join("\\n")
+                  .trim();
+                if (text) messages.push({ role, content: text });
+              });
+
+              if (messages.length === 0) {
+                messages.push({ role: "user", content: "مرحباً" });
+              }
+
+              let lastErr = null;
+              for (const model of TEXT_MODELS) {
+                try {
+                  const url = "https://api.cloudflare.com/client/v4/accounts/" + CF_ACCOUNT_ID + "/ai/run/" + model;
+                  const { ok, status, data } = await nativeOrFetchPost(
+                    url,
+                    {
+                      "Authorization": "Bearer " + CF_API_TOKEN,
+                      "Content-Type": "application/json"
+                    },
+                    {
+                      messages,
+                      max_tokens: 1800,
+                      temperature: 0.65
+                    }
+                  );
+
+                  const reply =
+                    data?.result?.response ||
+                    data?.result?.choices?.[0]?.message?.content ||
+                    "";
+
+                  if (ok && data?.success !== false && reply) {
+                    return {
+                      candidates: [
+                        {
+                          content: {
+                            parts: [{ text: String(reply).trim() }]
+                          }
+                        }
+                      ],
+                      provider: "Karam12_Ai (" + model.split("/").pop() + ")"
+                    };
+                  }
+                  lastErr = new Error(data?.errors?.[0]?.message || "Workers AI HTTP " + status);
+                } catch (err) {
+                  lastErr = err;
+                }
+              }
+
+              throw lastErr || new Error("تعذر الاتصال بـ Karam12_Ai.");
+            }
+
+            // الاتصال بالـ Worker الحالي (Workشغالcloudاخير_4.js) بنفس صيغته دون أي تعديل عليه
+            async function runExistingMediaWorker(type, prompt, options) {
+              if (!EXISTING_WORKER_URL) return null;
+              const opts = options || {};
+              let payload = { prompt: String(prompt || "").trim() };
+
+              if (Array.isArray(opts.framesBase64) && opts.framesBase64.length > 0) {
+                payload.action = "edit_video";
+                payload.framesBase64 = opts.framesBase64;
+                if (opts.strength) payload.strength = opts.strength;
+              } else if (opts.imageBase64) {
+                payload.action = "edit";
+                payload.imageBase64 = opts.imageBase64;
+                if (opts.strength) payload.strength = opts.strength;
+              } else if (type === "video") {
+                payload.action = "video";
+                if (opts.title) payload.title = opts.title;
+              } else {
+                payload.action = "image";
+                payload.width = opts.width || 768;
+                payload.height = opts.height || 768;
+              }
+
+              const res = await fetch(EXISTING_WORKER_URL, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+              });
+              const data = await res.json();
+              if (res.ok && data && data.ok) {
+                return {
+                  mediaWorkerResult: true,
+                  mediaType: payload.action,
+                  prompt,
+                  data
+                };
+              }
+              return null;
+            }
+
+            async function runKaram12Image(prompt) {
+              let lastErr = null;
+              for (const model of IMAGE_MODELS) {
+                try {
+                  const url = "https://api.cloudflare.com/client/v4/accounts/" + CF_ACCOUNT_ID + "/ai/run/" + model;
+                  const { ok, status, data } = await nativeOrFetchPost(
+                    url,
+                    {
+                      "Authorization": "Bearer " + CF_API_TOKEN,
+                      "Content-Type": "application/json"
+                    },
+                    { prompt: String(prompt || "").trim(), steps: 4 }
+                  );
+
+                  const imgB64 = data?.result?.image || data?.result?.images?.[0] || "";
+                  if (ok && data?.success !== false && imgB64) {
+                    const dataUrl = imgB64.startsWith("data:")
+                      ? imgB64
+                      : "data:image/jpeg;base64," + imgB64;
+                    return {
+                      mediaWorkerResult: true,
+                      mediaType: "image",
+                      prompt,
+                      data: {
+                        ok: true,
+                        provider: "Karam12_Ai (" + model.split("/").pop() + ")",
+                        imageBase64: imgB64,
+                        imageUrl: dataUrl,
+                        dataUrl
+                      }
+                    };
+                  }
+                  lastErr = new Error(data?.errors?.[0]?.message || "Image AI HTTP " + status);
+                } catch (err) {
+                  lastErr = err;
+                }
+              }
+              return {
+                status: "error",
+                message: lastErr?.message || "تعذر توليد الصورة عبر Karam12_Ai."
+              };
+            }
+
+            window.Karam12AI = {
+              enabled: Boolean(CF_ACCOUNT_ID && CF_API_TOKEN),
+              runText: runKaram12Text,
+              runImage: runKaram12Image
+            };
+
+            function attachToKaramAssistant() {
+              const assistant = window.KaramAI;
+              if (!assistant || assistant.__karam12Attached) return Boolean(assistant);
+              assistant.__karam12Attached = true;
+
+              // مسار احتياطي تلقائي للمحادثة النصية
+              if (typeof assistant.requestModelWithFallback === "function") {
+                const origReq = assistant.requestModelWithFallback.bind(assistant);
+                assistant.requestModelWithFallback = async function (primaryModel, systemInstruction, apiContents, timeoutMs) {
+                  try {
+                    return await origReq(primaryModel, systemInstruction, apiContents, timeoutMs);
+                  } catch (primaryErr) {
+                    if (primaryErr?.name === "AbortError") throw primaryErr;
+                    return await runKaram12Text(systemInstruction, apiContents);
+                  }
+                };
+              }
+
+              // مسار احتياطي تلقائي للوسائط دون المساس بالـ Worker الحالي
+              if (typeof assistant.generateCloudflareMedia === "function") {
+                const origMedia = assistant.generateCloudflareMedia.bind(assistant);
+                assistant.generateCloudflareMedia = async function (type, prompt, options) {
+                  const res = await origMedia(type, prompt, options);
+                  if (!res || res.status === "error") {
+                    try {
+                      const workerFallback = await runExistingMediaWorker(type, prompt, options);
+                      if (workerFallback) return workerFallback;
+                    } catch {}
+                    if (type !== "video" && !options?.imageBase64 && !options?.framesBase64) {
+                      return await runKaram12Image(prompt);
+                    }
+                  }
+                  return res;
+                };
+              }
+
+              return true;
+            }
+
+            if (!attachToKaramAssistant()) {
+              document.addEventListener("DOMContentLoaded", attachToKaramAssistant);
+              let tries = 0;
+              const timer = setInterval(() => {
+                tries++;
+                if (attachToKaramAssistant() || tries > 100) clearInterval(timer);
+              }, 40);
+            }
+          })();
+          `;
+
+          fs.writeFileSync("www/karam12-ai.js", karam12Module, "utf8");
+
+          const indexPath = "www/index.html";
+          if (fs.existsSync(indexPath)) {
+            let html = fs.readFileSync(indexPath, "utf8");
+            if (!html.includes("karam12-ai.js")) {
+              if (html.includes("</body>")) {
+                html = html.replace("</body>", '  <script src="karam12-ai.js"></script>\n</body>');
+              } else {
+                html += '\n<script src="karam12-ai.js"></script>';
+              }
+              fs.writeFileSync(indexPath, html, "utf8");
+            }
+          }
+          EOF
+
+          RESOLVED_ACCOUNT_ID="$RESOLVED_ACCOUNT_ID" node /tmp/build_karam12_addon.cjs
+          rm -f /tmp/build_karam12_addon.cjs
+
+          # حقن جسر الصوت والتعرف الصوتي والمشاركة الأصلي في <head>
+          cat << 'EOF' > /tmp/inject_native_bridge.cjs
+          const fs = require("fs");
+          const path = require("path");
+
+          const nativeMediaBridge = `<script>
+          (function() {
+            var lastSpeakTime = 0;
+            var lastSpokenHash = "";
+            var activeUtterance = null;
+
+            if (typeof window.SpeechSynthesisUtterance === "undefined") {
+              window.SpeechSynthesisUtterance = function(text) {
+                this.text = text || "";
+                this.lang = "ar-EG";
+                this.rate = 1.0;
+                this.pitch = 1.0;
+                this.volume = 1.0;
+                this.voice = null;
+                this.onstart = null;
+                this.onend = null;
+                this.onerror = null;
+              };
+            }
+
+            function callNativeSpeak(text, lang, rate, pitch, utt) {
+              if (!text || !text.trim()) return;
+              var clean = text.trim();
+              var now = Date.now();
+              if (clean === lastSpokenHash && (now - lastSpeakTime) < 2000) return;
+
+              lastSpeakTime = now;
+              lastSpokenHash = clean;
+              activeUtterance = utt || null;
+              synthState.speaking = true;
+              synthState.paused = false;
+
+              function tryInvoke(attempt) {
+                var nativeTTS = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeTTS;
+                if (nativeTTS) {
+                  if (activeUtterance && typeof activeUtterance.onstart === "function") {
+                    try { activeUtterance.onstart(); } catch (e) {}
+                  }
+                  nativeTTS.speak({
+                    text: clean,
+                    lang: lang || "ar-EG",
+                    rate: rate || 1.0,
+                    pitch: pitch || 1.0
+                  }).catch(function() {
+                    synthState.speaking = false;
+                  });
+                } else if (attempt < 25) {
+                  setTimeout(function() { tryInvoke(attempt + 1); }, 150);
+                }
+              }
+              tryInvoke(0);
+            }
+
+            function callNativeStop() {
+              synthState.speaking = false;
+              synthState.paused = false;
+              var nativeTTS = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeTTS;
+              if (nativeTTS) {
+                nativeTTS.stop().catch(function() {});
+              }
+              if (activeUtterance && typeof activeUtterance.onend === "function") {
+                try { activeUtterance.onend(); } catch (e) {}
+              }
+              activeUtterance = null;
+            }
+
+            var synthState = {
+              speaking: false,
+              paused: false,
+              pending: false,
+              onvoiceschanged: null,
+              getVoices: function() {
+                return [{
+                  name: "Arabic Egypt (Google)",
+                  lang: "ar-EG",
+                  default: true,
+                  localService: true,
+                  voiceURI: "ar-EG"
+                }];
+              },
+              speak: function(utterance) {
+                var text = (typeof utterance === "string") ? utterance : (utterance && utterance.text ? utterance.text : "");
+                var lang = (utterance && utterance.lang) ? utterance.lang : "ar-EG";
+                var rate = (utterance && utterance.rate) ? utterance.rate : 1.0;
+                var pitch = (utterance && utterance.pitch) ? utterance.pitch : 1.0;
+                callNativeSpeak(text, lang, rate, pitch, (typeof utterance === "object") ? utterance : null);
+              },
+              cancel: function() { callNativeStop(); },
+              pause: function() { callNativeStop(); },
+              resume: function() {}
+            };
+
+            try {
+              Object.defineProperty(window, "speechSynthesis", {
+                value: synthState,
+                writable: true,
+                configurable: true
+              });
+            } catch (e) {
+              window.speechSynthesis = synthState;
+            }
+
+            var activeRecognizer = null;
+            var sttListenersBound = false;
+
+            function bindNativeSttListeners() {
+              if (sttListenersBound) return;
+              var nativeSTT = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeSTT;
+              if (!nativeSTT || typeof nativeSTT.addListener !== "function") {
+                setTimeout(bindNativeSttListeners, 300);
+                return;
+              }
+              sttListenersBound = true;
+
+              nativeSTT.addListener("sttStart", function() {
+                if (activeRecognizer && typeof activeRecognizer.onstart === "function") {
+                  try { activeRecognizer.onstart(); } catch (e) {}
+                }
+              });
+
+              nativeSTT.addListener("sttPartial", function(data) {
+                if (activeRecognizer && typeof activeRecognizer.onresult === "function" && data && data.text) {
+                  var item = [{ transcript: data.text, confidence: 0.85 }];
+                  item.isFinal = false;
+                  try { activeRecognizer.onresult({ resultIndex: 0, results: [item] }); } catch (e) {}
+                }
+              });
+
+              nativeSTT.addListener("sttResult", function(data) {
+                if (activeRecognizer && typeof activeRecognizer.onresult === "function" && data && data.text) {
+                  var item = [{ transcript: data.text, confidence: 0.95 }];
+                  item.isFinal = true;
+                  try { activeRecognizer.onresult({ resultIndex: 0, results: [item] }); } catch (e) {}
+                }
+              });
+
+              nativeSTT.addListener("sttError", function(data) {
+                if (activeRecognizer && typeof activeRecognizer.onerror === "function") {
+                  try { activeRecognizer.onerror({ error: (data && data.error) ? data.error : "no-speech" }); } catch (e) {}
+                }
+              });
+
+              nativeSTT.addListener("sttEnd", function() {
+                var rec = activeRecognizer;
+                activeRecognizer = null;
+                if (rec && typeof rec.onend === "function") {
+                  try { rec.onend(); } catch (e) {}
+                }
+              });
+            }
+            bindNativeSttListeners();
+
+            function NativeSpeechRecognition() {
+              this.lang = "ar-EG";
+              this.continuous = false;
+              this.interimResults = true;
+              this.onstart = null;
+              this.onresult = null;
+              this.onerror = null;
+              this.onend = null;
+            }
+
+            NativeSpeechRecognition.prototype.start = function() {
+              var self = this;
+              activeRecognizer = self;
+              bindNativeSttListeners();
+              function tryStart(attempt) {
+                var nativeSTT = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeSTT;
+                if (nativeSTT) {
+                  nativeSTT.start({ lang: self.lang || "ar-EG" }).catch(function() {
+                    if (typeof self.onerror === "function") self.onerror({ error: "not-allowed" });
+                    if (typeof self.onend === "function") self.onend();
+                  });
+                } else if (attempt < 20) {
+                  setTimeout(function() { tryStart(attempt + 1); }, 150);
+                }
+              }
+              tryStart(0);
+            };
+
+            NativeSpeechRecognition.prototype.stop = function() {
+              var nativeSTT = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeSTT;
+              if (nativeSTT) nativeSTT.stop().catch(function() {});
+            };
+
+            NativeSpeechRecognition.prototype.abort = function() {
+              var nativeSTT = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeSTT;
+              if (nativeSTT) nativeSTT.cancel().catch(function() {});
+            };
+
+            window.SpeechRecognition = NativeSpeechRecognition;
+            window.webkitSpeechRecognition = NativeSpeechRecognition;
+
+            window.KaramNativeShare = function(opts) {
+              var title = (opts && opts.title) ? String(opts.title) : "Karam AI";
+              var text = (opts && opts.text) ? String(opts.text) : "";
+              var url = (opts && opts.url) ? String(opts.url) : "";
+              var dialogTitle = (opts && opts.dialogTitle) ? String(opts.dialogTitle) : "مشاركة عبر";
+              var capShare = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Share;
+              if (capShare && typeof capShare.share === "function") {
+                var payload = { title: title, text: text, dialogTitle: dialogTitle };
+                if (url) payload.url = url;
+                return capShare.share(payload);
+              }
+              if (navigator.share) {
+                var webPayload = { title: title, text: text };
+                if (url) webPayload.url = url;
+                return navigator.share(webPayload);
+              }
+              return Promise.reject(new Error("المشاركة غير مدعومة على هذا الجهاز"));
+            };
+          })();
+          </script>`;
+
+          const htmlFiles = fs.readdirSync("www").filter(f => f.endsWith(".html"));
+          for (const file of htmlFiles) {
+            const filePath = path.join("www", file);
+            let html = fs.readFileSync(filePath, "utf8");
+            if (html.includes("<head>")) {
+              html = html.replace("<head>", "<head>\n" + nativeMediaBridge);
+            } else {
+              html = nativeMediaBridge + "\n" + html;
+            }
+            fs.writeFileSync(filePath, html, "utf8");
+          }
+          EOF
+
+          node /tmp/inject_native_bridge.cjs
+          rm -f /tmp/inject_native_bridge.cjs
+
+          if [ ! -f "package.json" ]; then
+            npm init -y
+          fi
+
+          npm install @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0 @capacitor-firebase/authentication@6.3.1 @capacitor/filesystem@^6.0.0 @capacitor/share@^6.0.0
+
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "io.github.karamegy.ai",
+            "appName": "Karam AI",
+            "webDir": "www",
+            "bundledWebRuntime": false,
+            "server": {
+              "androidScheme": "https",
+              "cleartext": true,
+              "allowNavigation": [
+                "karamegy.github.io",
+                "karam-b32b3.firebaseapp.com",
+                "karam-b32b3.web.app",
+                "*.firebasestorage.app",
+                "script.google.com",
+                "script.googleusercontent.com",
+                "*.firebaseapp.com",
+                "*.googleapis.com",
+                "accounts.google.com",
+                "api.cloudflare.com",
+                "*.workers.dev"
+              ]
+            },
+            "plugins": {
+              "FirebaseAuthentication": {
+                "skipNativeAuth": false,
+                "providers": ["google.com"]
+              }
+            },
+            "android": {
+              "backgroundColor": "#0A0A0A",
+              "webContentsDebuggingEnabled": false,
+              "allowMixedContent": true
+            }
+          }
+          EOF
+
+      - name: 2. Configure Android Project (SDK 36) & Native Bridges
+        run: |
+          export CI=true
+          rm -rf android
+          npx cap add android
+
+          if [ ! -f "google-services.json" ]; then
+            echo "❌ خطأ: ملف google-services.json غير موجود في المسار الرئيسي للمستودع!"
+            exit 1
+          fi
+
+          cp google-services.json android/app/google-services.json
+          npx cap sync android
+
+          node -e '
+            const fs = require("fs");
+            let vars = fs.readFileSync("android/variables.gradle", "utf8");
+            vars = vars
+              .replace(/minSdkVersion\s*=\s*\d+/, "minSdkVersion = 24")
+              .replace(/compileSdkVersion\s*=\s*\d+/, "compileSdkVersion = 36")
+              .replace(/targetSdkVersion\s*=\s*\d+/, "targetSdkVersion = 36");
+            fs.writeFileSync("android/variables.gradle", vars);
+
+            let appGradle = fs.readFileSync("android/app/build.gradle", "utf8");
+            appGradle = appGradle
+              .replace(/compileSdk(?:Version)?\s+[^\r\n]+/, "compileSdkVersion 36")
+              .replace(/minSdk(?:Version)?\s+[^\r\n]+/, "minSdkVersion 24")
+              .replace(/targetSdk(?:Version)?\s+[^\r\n]+/, "targetSdkVersion 36")
+              .replace(/versionCode\s+\d+/, "versionCode 2")
+              .replace(/versionName\s+"[^"]*"/, "versionName \"1.1.0\"");
+            fs.writeFileSync("android/app/build.gradle", appGradle);
+          '
+
+          cat << 'EOF' >> android/app/build.gradle
+
+          dependencies {
+              implementation 'com.google.android.gms:play-services-auth:21.2.0'
+          }
+          EOF
+
+          JAVA_DIR="android/app/src/main/java/io/github/karamegy/ai"
+          mkdir -p "$JAVA_DIR"
+          cat << 'EOF' > "$JAVA_DIR/MainActivity.java"
+          package io.github.karamegy.ai;
+
+          import android.Manifest;
+          import android.content.ActivityNotFoundException;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.media.AudioAttributes;
+          import android.media.AudioManager;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.speech.RecognitionListener;
+          import android.speech.RecognizerIntent;
+          import android.speech.SpeechRecognizer;
+          import android.speech.tts.TextToSpeech;
+          import android.speech.tts.UtteranceProgressListener;
+          import android.webkit.PermissionRequest;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
+          import com.getcapacitor.BridgeActivity;
+          import com.getcapacitor.BridgeWebChromeClient;
+          import com.getcapacitor.BridgeWebViewClient;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.PermissionState;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import com.getcapacitor.annotation.Permission;
+          import com.getcapacitor.annotation.PermissionCallback;
+          import java.net.URISyntaxException;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Locale;
+
+          public class MainActivity extends BridgeActivity {
+              private PermissionRequest pendingWebPermissionRequest = null;
+
+              private boolean handleExternalOrIntentUri(Uri uri) {
+                  if (uri == null) return false;
+                  String url = uri.toString();
+                  String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+
+                  if ("intent".equals(scheme)) {
+                      try {
+                          Intent intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+                          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                          try {
+                              startActivity(intent);
+                          } catch (ActivityNotFoundException notFound) {
+                              String fallbackUrl = intent.getStringExtra("browser_fallback_url");
+                              if (fallbackUrl != null && !fallbackUrl.isEmpty()) {
+                                  Intent fallbackIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl));
+                                  fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                  startActivity(fallbackIntent);
+                              } else if (intent.getData() != null) {
+                                  Intent dataIntent = new Intent(Intent.ACTION_VIEW, intent.getData());
+                                  dataIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                  startActivity(dataIntent);
+                              }
+                          }
+                      } catch (URISyntaxException | ActivityNotFoundException ignored) {}
+                      return true;
+                  }
+
+                  if (("http".equals(scheme) || "https".equals(scheme)) && !url.contains("output=embed")) {
+                      String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+                      String path = uri.getPath() != null ? uri.getPath().toLowerCase(Locale.ROOT) : "";
+                      if (host.equals("maps.app.goo.gl") ||
+                          host.equals("maps.google.com") ||
+                          ((host.equals("www.google.com") || host.equals("google.com")) && path.startsWith("/maps"))) {
+                          try {
+                              Intent mapIntent = new Intent(Intent.ACTION_VIEW, uri);
+                              mapIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                              startActivity(mapIntent);
+                              return true;
+                          } catch (ActivityNotFoundException ignored) {}
+                      }
+                  }
+
+                  if (!"http".equals(scheme) && !"https".equals(scheme) && !"file".equals(scheme)
+                          && !"about".equals(scheme) && !"data".equals(scheme) && !"blob".equals(scheme)) {
+                      try {
+                          Intent extIntent = new Intent(Intent.ACTION_VIEW, uri);
+                          extIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                          startActivity(extIntent);
+                      } catch (ActivityNotFoundException ignored) {}
+                      return true;
+                  }
+                  return false;
+              }
+
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(NativeTTSPlugin.class);
+                  registerPlugin(NativeSTTPlugin.class);
+                  super.onCreate(savedInstanceState);
+
+                  if (this.bridge != null && this.bridge.getWebView() != null) {
+                      WebSettings settings = this.bridge.getWebView().getSettings();
+                      settings.setMediaPlaybackRequiresUserGesture(false);
+
+                      this.bridge.getWebView().setWebViewClient(new BridgeWebViewClient(this.bridge) {
+                          @Override
+                          public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                              if (request != null && handleExternalOrIntentUri(request.getUrl())) return true;
+                              return super.shouldOverrideUrlLoading(view, request);
+                          }
+
+                          @Override
+                          @SuppressWarnings("deprecation")
+                          public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                              if (url != null && handleExternalOrIntentUri(Uri.parse(url))) return true;
+                              return super.shouldOverrideUrlLoading(view, url);
+                          }
+                      });
+
+                      this.bridge.getWebView().setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
+                          @Override
+                          public void onPermissionRequest(final PermissionRequest request) {
+                              runOnUiThread(() -> {
+                                  List<String> needed = new ArrayList<>();
+                                  for (String res : request.getResources()) {
+                                      if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res) &&
+                                          ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                                          needed.add(Manifest.permission.CAMERA);
+                                      }
+                                      if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res) &&
+                                          ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                          needed.add(Manifest.permission.RECORD_AUDIO);
+                                      }
+                                  }
+                                  if (needed.isEmpty()) {
+                                      request.grant(request.getResources());
+                                  } else {
+                                      pendingWebPermissionRequest = request;
+                                      ActivityCompat.requestPermissions(MainActivity.this, needed.toArray(new String[0]), 2026);
+                                  }
+                              });
+                          }
+                      });
+                  }
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+                  if (requestCode == 2026 && pendingWebPermissionRequest != null) {
+                      PermissionRequest req = pendingWebPermissionRequest;
+                      pendingWebPermissionRequest = null;
+                      boolean allGranted = grantResults.length > 0;
+                      for (int res : grantResults) {
+                          if (res != PackageManager.PERMISSION_GRANTED) {
+                              allGranted = false;
+                              break;
+                          }
+                      }
+                      if (allGranted) req.grant(req.getResources());
+                      else req.deny();
+                  }
+              }
+
+              @CapacitorPlugin(name = "NativeTTS")
+              public static class NativeTTSPlugin extends Plugin implements TextToSpeech.OnInitListener {
+                  private TextToSpeech tts;
+                  private boolean isReady = false;
+                  private int initAttempts = 0;
+                  private String pendingText = null;
+                  private float pendingRate = 1.0f;
+                  private float pendingPitch = 1.0f;
+                  private String pendingLang = "ar-EG";
+                  private String lastUtteranceId = "";
+
+                  @Override
+                  public void load() {
+                      initAttempts = 0;
+                      initTTS(true);
+                  }
+
+                  private void initTTS(boolean preferGoogle) {
+                      isReady = false;
+                      initAttempts++;
+                      if (tts != null) {
+                          try { tts.stop(); tts.shutdown(); } catch (Exception ignored) {}
+                          tts = null;
+                      }
+                      tts = preferGoogle
+                          ? new TextToSpeech(getContext(), this, "com.google.android.tts")
+                          : new TextToSpeech(getContext(), this);
+                  }
+
+                  @Override
+                  public void onInit(int status) {
+                      if (status == TextToSpeech.SUCCESS && tts != null) {
+                          AudioAttributes attrs = new AudioAttributes.Builder()
+                              .setUsage(AudioAttributes.USAGE_MEDIA)
+                              .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                              .build();
+                          tts.setAudioAttributes(attrs);
+
+                          tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                              @Override public void onStart(String utteranceId) {}
+                              @Override public void onDone(String utteranceId) {
+                                  if (utteranceId != null && utteranceId.equals(lastUtteranceId)) {
+                                      notifyListeners("ttsDone", new JSObject());
+                                  }
+                              }
+                              @Override public void onError(String utteranceId) {
+                                  notifyListeners("ttsDone", new JSObject());
+                              }
+                          });
+
+                          int langRes = applyLanguage(pendingLang);
+                          if ((langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) && initAttempts < 2) {
+                              initTTS(false);
+                              return;
+                          }
+
+                          isReady = true;
+                          if (pendingText != null && !pendingText.trim().isEmpty()) {
+                              String textToSpeak = pendingText;
+                              pendingText = null;
+                              speakInternal(textToSpeak, pendingRate, pendingPitch, pendingLang);
+                          }
+                      } else if (initAttempts < 2) {
+                          initTTS(false);
+                      }
+                  }
+
+                  private int applyLanguage(String lang) {
+                      if (tts == null) return TextToSpeech.LANG_NOT_SUPPORTED;
+                      Locale locale = (lang != null && lang.contains("-"))
+                          ? new Locale(lang.split("-")[0], lang.split("-")[1])
+                          : new Locale(lang != null ? lang : "ar");
+                      int res = tts.setLanguage(locale);
+                      if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                          res = tts.setLanguage(new Locale("ar"));
+                      }
+                      if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                          res = tts.setLanguage(Locale.US);
+                      }
+                      return res;
+                  }
+
+                  private void speakInternal(String rawText, float rate, float pitch, String lang) {
+                      if (tts == null) return;
+                      try {
+                          AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+                          if (am != null) {
+                              am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+                          }
+                      } catch (Exception ignored) {}
+
+                      applyLanguage(lang);
+                      tts.setSpeechRate(rate);
+                      tts.setPitch(pitch);
+
+                      String cleanText = rawText.replaceAll("[*#`_~]", " ").trim();
+                      if (cleanText.isEmpty()) return;
+
+                      int maxLen = 3500;
+                      List<String> chunks = new ArrayList<>();
+                      int idx = 0;
+                      while (idx < cleanText.length()) {
+                          int end = Math.min(idx + maxLen, cleanText.length());
+                          if (end < cleanText.length()) {
+                              int lastSpace = cleanText.lastIndexOf(' ', end);
+                              if (lastSpace > idx) end = lastSpace;
+                          }
+                          chunks.add(cleanText.substring(idx, end).trim());
+                          idx = end;
+                      }
+
+                      for (int i = 0; i < chunks.size(); i++) {
+                          String chunk = chunks.get(i);
+                          if (chunk.isEmpty()) continue;
+                          int queueMode = (i == 0) ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
+                          String uId = "karam_tts_" + System.currentTimeMillis() + "_" + i;
+                          if (i == chunks.size() - 1) lastUtteranceId = uId;
+                          Bundle params = new Bundle();
+                          params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
+                          tts.speak(chunk, queueMode, params, uId);
+                      }
+                  }
+
+                  @PluginMethod
+                  public void speak(PluginCall call) {
+                      String text = call.getString("text", "");
+                      Float rateObj = call.getFloat("rate", 1.0f);
+                      Float pitchObj = call.getFloat("pitch", 1.0f);
+                      String lang = call.getString("lang", "ar-EG");
+
+                      float rate = rateObj != null ? rateObj : 1.0f;
+                      float pitch = pitchObj != null ? pitchObj : 1.0f;
+
+                      if (text == null || text.trim().isEmpty()) {
+                          call.resolve();
+                          return;
+                      }
+
+                      if (!isReady || tts == null) {
+                          pendingText = text;
+                          pendingRate = rate;
+                          pendingPitch = pitch;
+                          pendingLang = lang;
+                          if (tts == null) {
+                              initAttempts = 0;
+                              initTTS(true);
+                          }
+                          call.resolve();
+                          return;
+                      }
+
+                      speakInternal(text, rate, pitch, lang);
+                      call.resolve();
+                  }
+
+                  @PluginMethod
+                  public void stop(PluginCall call) {
+                      pendingText = null;
+                      if (tts != null) {
+                          try { tts.stop(); } catch (Exception ignored) {}
+                      }
+                      call.resolve();
+                  }
+
+                  @Override
+                  protected void handleOnDestroy() {
+                      if (tts != null) {
+                          try { tts.stop(); tts.shutdown(); } catch (Exception ignored) {}
+                      }
+                      super.handleOnDestroy();
+                  }
+              }
+
+              @CapacitorPlugin(
+                  name = "NativeSTT",
+                  permissions = {
+                      @Permission(alias = "microphone", strings = { Manifest.permission.RECORD_AUDIO })
+                  }
+              )
+              public static class NativeSTTPlugin extends Plugin {
+                  private SpeechRecognizer speechRecognizer;
+
+                  @PluginMethod
+                  public void start(PluginCall call) {
+                      if (getPermissionState("microphone") != PermissionState.GRANTED) {
+                          requestPermissionForAlias("microphone", call, "micPermsCallback");
+                          return;
+                      }
+                      startListeningInternal(call);
+                  }
+
+                  @PermissionCallback
+                  private void micPermsCallback(PluginCall call) {
+                      if (getPermissionState("microphone") == PermissionState.GRANTED) {
+                          startListeningInternal(call);
+                      } else {
+                          JSObject err = new JSObject();
+                          err.put("error", "not-allowed");
+                          notifyListeners("sttError", err);
+                          notifyListeners("sttEnd", new JSObject());
+                          call.reject("Microphone permission denied");
+                      }
+                  }
+
+                  private void startListeningInternal(PluginCall call) {
+                      final String lang = call.getString("lang", "ar-EG");
+                      getActivity().runOnUiThread(() -> {
+                          try {
+                              if (speechRecognizer != null) {
+                                  try { speechRecognizer.destroy(); } catch (Exception ignored) {}
+                                  speechRecognizer = null;
+                              }
+
+                              speechRecognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
+                              speechRecognizer.setRecognitionListener(new RecognitionListener() {
+                                  @Override public void onReadyForSpeech(Bundle params) { notifyListeners("sttStart", new JSObject()); }
+                                  @Override public void onBeginningOfSpeech() {}
+                                  @Override public void onRmsChanged(float rmsdB) {}
+                                  @Override public void onBufferReceived(byte[] buffer) {}
+                                  @Override public void onEndOfSpeech() {}
+                                  @Override public void onEvent(int eventType, Bundle params) {}
+
+                                  @Override
+                                  public void onError(int error) {
+                                      String errName = "no-speech";
+                                      if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) errName = "not-allowed";
+                                      else if (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) errName = "network";
+                                      else if (error == SpeechRecognizer.ERROR_CLIENT) errName = "aborted";
+                                      JSObject errObj = new JSObject();
+                                      errObj.put("error", errName);
+                                      notifyListeners("sttError", errObj);
+                                      notifyListeners("sttEnd", new JSObject());
+                                  }
+
+                                  @Override
+                                  public void onResults(Bundle results) {
+                                      ArrayList<String> matches = results != null
+                                          ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                          : null;
+                                      if (matches != null && !matches.isEmpty()) {
+                                          JSObject resObj = new JSObject();
+                                          resObj.put("text", matches.get(0));
+                                          notifyListeners("sttResult", resObj);
+                                      }
+                                      notifyListeners("sttEnd", new JSObject());
+                                  }
+
+                                  @Override
+                                  public void onPartialResults(Bundle partialResults) {
+                                      ArrayList<String> partial = partialResults != null
+                                          ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                          : null;
+                                      if (partial != null && !partial.isEmpty()) {
+                                          JSObject partObj = new JSObject();
+                                          partObj.put("text", partial.get(0));
+                                          notifyListeners("sttPartial", partObj);
+                                      }
+                                  }
+                              });
+
+                              Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                              intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                              intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
+                              intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang);
+                              intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+                              intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+
+                              speechRecognizer.startListening(intent);
+                              call.resolve();
+                          } catch (Exception e) {
+                              JSObject errObj = new JSObject();
+                              errObj.put("error", "audio-capture");
+                              notifyListeners("sttError", errObj);
+                              notifyListeners("sttEnd", new JSObject());
+                              call.reject(e.getMessage());
+                          }
+                      });
+                  }
+
+                  @PluginMethod
+                  public void stop(PluginCall call) {
+                      getActivity().runOnUiThread(() -> {
+                          if (speechRecognizer != null) {
+                              try { speechRecognizer.stopListening(); } catch (Exception ignored) {}
+                          }
+                          call.resolve();
+                      });
+                  }
+
+                  @PluginMethod
+                  public void cancel(PluginCall call) {
+                      getActivity().runOnUiThread(() -> {
+                          if (speechRecognizer != null) {
+                              try { speechRecognizer.cancel(); } catch (Exception ignored) {}
+                          }
+                          notifyListeners("sttEnd", new JSObject());
+                          call.resolve();
+                      });
+                  }
+
+                  @Override
+                  protected void handleOnDestroy() {
+                      if (speechRecognizer != null) {
+                          try { speechRecognizer.destroy(); } catch (Exception ignored) {}
+                          speechRecognizer = null;
+                      }
+                      super.handleOnDestroy();
+                  }
+              }
+          }
+          EOF
+
+          echo "-keep class io.github.karamegy.ai.** { *; }" >> android/app/proguard-rules.pro
+
+          node -e '
+            const fs = require("fs");
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(manifestPath, "utf8");
+            xml = xml.replace(/(<manifest\b[^>]*?)\s+package="[^"]*"/g, "$1");
+
+            const perms = [
+              `<uses-permission android:name="android.permission.RECORD_AUDIO" />`,
+              `<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />`,
+              `<uses-permission android:name="android.permission.CAMERA" />`,
+              `<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />`,
+              `<uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />`,
+              `<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />`,
+              `<uses-feature android:name="android.hardware.camera" android:required="false" />`,
+              `<uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />`
+            ];
+
+            const tags = perms
+              .filter((tag) => {
+                const match = tag.match(/android:name="([^"]+)"/);
+                return match && !xml.includes(match[1]);
+              })
+              .join("\n    ");
+
+            if (tags) {
+              xml = xml.replace("<application", `    ${tags}\n\n    <application`);
+            }
+
+            if (!xml.includes("com.google.android.tts")) {
+              const serviceQueries = `    <queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n        <intent>\n            <action android:name="android.speech.RecognitionService" />\n        </intent>\n        <package android:name="com.google.android.tts" />\n        <package android:name="com.google.android.apps.maps" />\n    </queries>\n\n`;
+              xml = xml.replace("<application", `${serviceQueries}    <application`);
+            }
+
+            fs.writeFileSync(manifestPath, xml, "utf8");
+          '
+
+          xmllint --noout android/app/src/main/AndroidManifest.xml
+
+          ICON_SOURCE=""
+          for img in "logo.png" "icon512.png" "icon-512.png" "icon192.png" "icon-192.png" "icon.png"; do
+            if [ -f "$img" ]; then
+              ICON_SOURCE="$img"
+              break
+            fi
+          done
+
+          if [ -n "$ICON_SOURCE" ]; then
+            RES_DIR="android/app/src/main/res"
+            rm -rf $RES_DIR/mipmap-anydpi-v26
+            mkdir -p $RES_DIR/mipmap-mdpi $RES_DIR/mipmap-hdpi $RES_DIR/mipmap-xhdpi $RES_DIR/mipmap-xxhdpi $RES_DIR/mipmap-xxxhdpi
+            for size_dir in "48:mdpi" "72:hdpi" "96:xhdpi" "144:xxhdpi" "192:xxxhdpi"; do
+              sz="${size_dir%%:*}"
+              dp="${size_dir##*:}"
+              convert "$ICON_SOURCE" -resize "${sz}x${sz}" "$RES_DIR/mipmap-${dp}/ic_launcher.png"
+              convert "$ICON_SOURCE" -resize "${sz}x${sz}" "$RES_DIR/mipmap-${dp}/ic_launcher_round.png"
+            done
+          fi
+
+          cat << 'EOF' >> android/gradle.properties
+          android.lint.checkReleaseBuilds=false
+          android.lint.abortOnError=false
+          android.enableJetifier=true
+          android.useAndroidX=true
+          android.suppressUnsupportedCompileSdk=36
+          EOF
+
+      - name: 3. Sign & Build APK and AAB
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          cd android
+          mkdir -p /tmp/generated_keys
+          KEY_VALID=false
+
+          if [ -n "$RELEASE_KEY" ]; then
+            printf "%s" "$RELEASE_KEY" | base64 --decode > app/signing.keystore 2>/dev/null || true
+            ACTUAL_STORE_PASS="${KEYSTORE_PASSWORD:-karam_secret_pass_123}"
+            ACTUAL_ALIAS="${KEY_ALIAS:-karam_key_alias}"
+            ACTUAL_KEY_PASS="${KEY_PASSWORD:-$ACTUAL_STORE_PASS}"
+
+            if keytool -list -keystore app/signing.keystore -alias "$ACTUAL_ALIAS" -storepass "$ACTUAL_STORE_PASS" >/dev/null 2>&1; then
+              KEY_VALID=true
+            else
+              rm -f app/signing.keystore
+            fi
+          fi
+
+          if [ "$KEY_VALID" = "false" ]; then
+            ACTUAL_STORE_PASS="karam_secret_pass_123"
+            ACTUAL_ALIAS="karam_key_alias"
+            ACTUAL_KEY_PASS="karam_secret_pass_123"
+
+            keytool -genkeypair -v -keystore app/signing.keystore \
+              -alias "$ACTUAL_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$ACTUAL_STORE_PASS" -keypass "$ACTUAL_KEY_PASS" \
+              -dname "CN=Karam AI, OU=App, O=KaramEgy, L=Giza, ST=Giza, C=EG"
+          fi
+
+          cp app/signing.keystore /tmp/generated_keys/release.keystore
+          base64 -w 0 app/signing.keystore > /tmp/generated_keys/KEYSTORE_BASE64.txt
+
+          chmod +x gradlew
+          export GRADLE_OPTS="-Dfile.encoding=UTF-8"
+
+          ./gradlew assembleRelease bundleRelease \
+            -Pandroid.injected.signing.store.file="$(pwd)/app/signing.keystore" \
+            -Pandroid.injected.signing.store.password="$ACTUAL_STORE_PASS" \
+            -Pandroid.injected.signing.key.alias="$ACTUAL_ALIAS" \
+            -Pandroid.injected.signing.key.password="$ACTUAL_KEY_PASS" \
+            -x lint -x test --no-daemon
+
+          rm -f app/signing.keystore
+
+      - name: Upload APK Package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Karam12-AI-APK-DirectInstall
+          path: android/app/build/outputs/apk/release/*.apk
+
+      - name: Upload AAB Package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Karam12-AI-AAB-GooglePlay
+          path: android/app/build/outputs/bundle/release/*.aab
