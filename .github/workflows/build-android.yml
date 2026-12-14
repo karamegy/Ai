@@ -38,6 +38,9 @@ jobs:
       - name: 1. Setup Web Assets & Capacitor Configuration
         env:
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          KARAM12_AI_TOKEN: ${{ secrets.KARAM12_AI_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          KARAM12_WORKER_URL: ${{ secrets.KARAM12_WORKER_URL }}
         run: |
           rm -rf www
           mkdir -p www
@@ -68,6 +71,495 @@ jobs:
               }
               injectKey("www");
             '
+          fi
+
+          # حقن إضافة Karam12_Ai (نصوص + توليد صور + تعديل صور) من أسرار GitHub Actions داخل مجلد www وقت البناء فقط
+          if [ -n "$KARAM12_AI_TOKEN" ]; then
+            export RESOLVED_ACCOUNT_ID=$(printf "%s" "${CF_ACCOUNT_ID:-7cb71137a17cbbfa9a15053b869d599f}" | tr -d '[:space:]')
+            cat << 'EOF' > /tmp/build_karam12_addon.cjs
+          const fs = require("fs");
+
+          (async () => {
+            const cfToken = (process.env.KARAM12_AI_TOKEN || "").trim();
+            let cfAccountId = (process.env.RESOLVED_ACCOUNT_ID || "").trim();
+            const workerUrl = (process.env.KARAM12_WORKER_URL || "").trim();
+
+            try {
+              const verifyRes = await fetch("https://api.cloudflare.com/client/v4/user/tokens/verify", {
+                headers: {
+                  "Authorization": "Bearer " + cfToken,
+                  "Content-Type": "application/json"
+                }
+              });
+              const verifyData = await verifyRes.json();
+              if (verifyData?.result?.status === "active") {
+                console.log("✅ تم التحقق من صلاحية توكن Karam12_Ai بنجاح.");
+              } else {
+                console.log("⚠️ تنبيه فحص توكن Karam12_Ai:", JSON.stringify(verifyData));
+              }
+            } catch (e) {
+              console.log("⚠️ تعذر فحص التوكن عبر الشبكة:", e.message);
+            }
+
+            if (!cfAccountId) {
+              try {
+                const accRes = await fetch("https://api.cloudflare.com/client/v4/accounts?page=1&per_page=1", {
+                  headers: {
+                    "Authorization": "Bearer " + cfToken,
+                    "Content-Type": "application/json"
+                  }
+                });
+                const accData = await accRes.json();
+                cfAccountId = (accData?.result?.[0]?.id || "").trim();
+              } catch {}
+            }
+
+            if (!cfAccountId) {
+              console.error("❌ تعذر تحديد Cloudflare Account ID.");
+              process.exit(1);
+            }
+
+            console.log("✅ تم ربط حساب Karam12_Ai بنجاح: " + cfAccountId.slice(0, 6) + "******");
+
+            const karam12Module = `/**
+           * karam12-ai.js
+           * إضافة Karam12_Ai المولدة تلقائياً عبر GitHub Actions وقت البناء
+           */
+          (function () {
+            "use strict";
+
+            const CF_ACCOUNT_ID = ${JSON.stringify(cfAccountId)};
+            const CF_API_TOKEN = ${JSON.stringify(cfToken)};
+            const EXISTING_WORKER_URL = ${JSON.stringify(workerUrl)};
+
+            const TEXT_MODELS = [
+              "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+              "@cf/google/gemma-3-12b-it",
+              "@cf/meta/llama-3.1-8b-instruct"
+            ];
+
+            const IMAGE_MODELS = [
+              "@cf/black-forest-labs/flux-1-schnell",
+              "@cf/leonardo/lucid-origin"
+            ];
+
+            const IMAGE_EDIT_MODELS = [
+              "@cf/runwayml/stable-diffusion-v1-5-img2img"
+            ];
+
+            function arrayBufferToBase64(buffer) {
+              const bytes = new Uint8Array(buffer);
+              const chunkSize = 0x8000;
+              let binary = "";
+              for (let i = 0; i < bytes.length; i += chunkSize) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+              }
+              return btoa(binary);
+            }
+
+            async function prepareImageByteArray(imageInput) {
+              let raw = String(imageInput || "").trim();
+              if (!raw) throw new Error("لا توجد صورة صالحة للتعديل.");
+
+              const dataUrl = raw.startsWith("data:")
+                ? raw
+                : "data:image/jpeg;base64," + raw;
+
+              let cleanBase64 = dataUrl.replace(/^data:image\\/[a-zA-Z0-9+.-]+;base64,/i, "").replace(/\\s+/g, "");
+
+              try {
+                if (typeof document !== "undefined" && typeof Image !== "undefined") {
+                  const resizedBase64 = await new Promise((resolve) => {
+                    const img = new Image();
+                    img.onload = function () {
+                      const maxDim = 768;
+                      let w = img.naturalWidth || img.width || 512;
+                      let h = img.naturalHeight || img.height || 512;
+                      if (w > maxDim || h > maxDim) {
+                        const scale = Math.min(maxDim / w, maxDim / h);
+                        w = Math.max(64, Math.round(w * scale));
+                        h = Math.max(64, Math.round(h * scale));
+                      }
+                      const canvas = document.createElement("canvas");
+                      canvas.width = w;
+                      canvas.height = h;
+                      const ctx = canvas.getContext("2d");
+                      if (!ctx) return resolve(cleanBase64);
+                      ctx.drawImage(img, 0, 0, w, h);
+                      const out = canvas.toDataURL("image/jpeg", 0.88);
+                      resolve(out.replace(/^data:image\\/[a-zA-Z0-9+.-]+;base64,/i, ""));
+                    };
+                    img.onerror = function () {
+                      resolve(cleanBase64);
+                    };
+                    img.src = dataUrl;
+                  });
+                  if (resizedBase64) cleanBase64 = resizedBase64;
+                }
+              } catch {}
+
+              const binary = atob(cleanBase64);
+              const byteArray = new Array(binary.length);
+              for (let i = 0; i < binary.length; i++) {
+                byteArray[i] = binary.charCodeAt(i);
+              }
+              return byteArray;
+            }
+
+            async function nativeOrFetchPost(url, headers, payload) {
+              const capHttp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorHttp;
+              if (capHttp && typeof capHttp.post === "function") {
+                const res = await capHttp.post({
+                  url,
+                  headers,
+                  data: payload
+                });
+                return {
+                  ok: res.status >= 200 && res.status < 300,
+                  status: res.status,
+                  data: typeof res.data === "string" ? JSON.parse(res.data) : res.data
+                };
+              }
+
+              const res = await fetch(url, {
+                method: "POST",
+                headers,
+                body: JSON.stringify(payload)
+              });
+              const data = await res.json();
+              return { ok: res.ok, status: res.status, data };
+            }
+
+            async function nativeOrFetchBinaryImagePost(url, headers, payload) {
+              try {
+                const res = await fetch(url, {
+                  method: "POST",
+                  headers,
+                  body: JSON.stringify(payload)
+                });
+                const contentType = (res.headers.get("content-type") || "").toLowerCase();
+
+                if (contentType.includes("application/json")) {
+                  const data = await res.json();
+                  const imgB64 = data?.result?.image || data?.result?.images?.[0] || "";
+                  if (res.ok && data?.success !== false && imgB64) {
+                    const cleanB64 = imgB64.replace(/^data:image\\/[a-zA-Z0-9+.-]+;base64,/i, "");
+                    return { ok: true, base64: cleanB64, mime: "image/png" };
+                  }
+                  throw new Error(data?.errors?.[0]?.message || "Workers AI HTTP " + res.status);
+                }
+
+                if (!res.ok) {
+                  const errTxt = await res.text().catch(() => "");
+                  throw new Error(errTxt || "Workers AI Image Edit HTTP " + res.status);
+                }
+
+                const buf = await res.arrayBuffer();
+                const base64 = arrayBufferToBase64(buf);
+                if (!base64) throw new Error("استجابة صورة فارغة من الخادم.");
+                return {
+                  ok: true,
+                  base64,
+                  mime: contentType.startsWith("image/") ? contentType.split(";")[0] : "image/png"
+                };
+              } catch (fetchErr) {
+                const capHttp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorHttp;
+                if (capHttp && typeof capHttp.post === "function") {
+                  const res = await capHttp.post({
+                    url,
+                    headers,
+                    data: payload,
+                    responseType: "arraybuffer"
+                  });
+                  if (res.status >= 200 && res.status < 300 && typeof res.data === "string" && res.data.length > 64) {
+                    const cleanB64 = res.data.replace(/^data:image\\/[a-zA-Z0-9+.-]+;base64,/i, "");
+                    return { ok: true, base64: cleanB64, mime: "image/png" };
+                  }
+                }
+                throw fetchErr;
+              }
+            }
+
+            async function runKaram12Text(systemInstruction, apiContents) {
+              const messages = [];
+              if (systemInstruction && String(systemInstruction).trim()) {
+                messages.push({
+                  role: "system",
+                  content: String(systemInstruction).slice(0, 4000)
+                });
+              }
+
+              (Array.isArray(apiContents) ? apiContents : []).forEach((item) => {
+                const role = item.role === "model" ? "assistant" : "user";
+                const text = (item.parts || [])
+                  .map((p) => p.text || "")
+                  .filter(Boolean)
+                  .join("\\n")
+                  .trim();
+                if (text) messages.push({ role, content: text });
+              });
+
+              if (messages.length === 0) {
+                messages.push({ role: "user", content: "مرحباً" });
+              }
+
+              let lastErr = null;
+              for (const model of TEXT_MODELS) {
+                try {
+                  const url = "https://api.cloudflare.com/client/v4/accounts/" + CF_ACCOUNT_ID + "/ai/run/" + model;
+                  const { ok, status, data } = await nativeOrFetchPost(
+                    url,
+                    {
+                      "Authorization": "Bearer " + CF_API_TOKEN,
+                      "Content-Type": "application/json"
+                    },
+                    {
+                      messages,
+                      max_tokens: 1800,
+                      temperature: 0.65
+                    }
+                  );
+
+                  const reply =
+                    data?.result?.response ||
+                    data?.result?.choices?.[0]?.message?.content ||
+                    "";
+
+                  if (ok && data?.success !== false && reply) {
+                    return {
+                      candidates: [
+                        {
+                          content: {
+                            parts: [{ text: String(reply).trim() }]
+                          }
+                        }
+                      ],
+                      provider: "Karam12_Ai (" + model.split("/").pop() + ")"
+                    };
+                  }
+                  lastErr = new Error(data?.errors?.[0]?.message || "Workers AI HTTP " + status);
+                } catch (err) {
+                  lastErr = err;
+                }
+              }
+
+              throw lastErr || new Error("تعذر الاتصال بـ Karam12_Ai.");
+            }
+
+            async function runExistingMediaWorker(type, prompt, options) {
+              if (!EXISTING_WORKER_URL) return null;
+              const opts = options || {};
+              let payload = { prompt: String(prompt || "").trim() };
+
+              if (Array.isArray(opts.framesBase64) && opts.framesBase64.length > 0) {
+                payload.action = "edit_video";
+                payload.framesBase64 = opts.framesBase64;
+                if (opts.strength) payload.strength = opts.strength;
+              } else if (opts.imageBase64) {
+                payload.action = "edit";
+                payload.imageBase64 = opts.imageBase64;
+                if (opts.strength) payload.strength = opts.strength;
+              } else if (type === "video") {
+                payload.action = "video";
+                if (opts.title) payload.title = opts.title;
+              } else {
+                payload.action = "image";
+                payload.width = opts.width || 768;
+                payload.height = opts.height || 768;
+              }
+
+              const res = await fetch(EXISTING_WORKER_URL, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+              });
+              const data = await res.json();
+              if (res.ok && data && data.ok) {
+                return {
+                  mediaWorkerResult: true,
+                  mediaType: payload.action,
+                  prompt,
+                  data
+                };
+              }
+              return null;
+            }
+
+            async function runKaram12Image(prompt) {
+              let lastErr = null;
+              for (const model of IMAGE_MODELS) {
+                try {
+                  const url = "https://api.cloudflare.com/client/v4/accounts/" + CF_ACCOUNT_ID + "/ai/run/" + model;
+                  const { ok, status, data } = await nativeOrFetchPost(
+                    url,
+                    {
+                      "Authorization": "Bearer " + CF_API_TOKEN,
+                      "Content-Type": "application/json"
+                    },
+                    { prompt: String(prompt || "").trim(), steps: 4 }
+                  );
+
+                  const imgB64 = data?.result?.image || data?.result?.images?.[0] || "";
+                  if (ok && data?.success !== false && imgB64) {
+                    const dataUrl = imgB64.startsWith("data:")
+                      ? imgB64
+                      : "data:image/jpeg;base64," + imgB64;
+                    return {
+                      mediaWorkerResult: true,
+                      mediaType: "image",
+                      prompt,
+                      data: {
+                        ok: true,
+                        provider: "Karam12_Ai (" + model.split("/").pop() + ")",
+                        imageBase64: imgB64,
+                        imageUrl: dataUrl,
+                        dataUrl
+                      }
+                    };
+                  }
+                  lastErr = new Error(data?.errors?.[0]?.message || "Image AI HTTP " + status);
+                } catch (err) {
+                  lastErr = err;
+                }
+              }
+              return {
+                status: "error",
+                message: lastErr?.message || "تعذر توليد الصورة عبر Karam12_Ai."
+              };
+            }
+
+            async function runKaram12ImageEdit(prompt, options) {
+              const opts = options || {};
+              let lastErr = null;
+              try {
+                const byteArray = await prepareImageByteArray(opts.imageBase64);
+                const rawStrength = Number(opts.strength);
+                const strength = Number.isFinite(rawStrength)
+                  ? Math.min(0.85, Math.max(0.15, rawStrength))
+                  : 0.55;
+
+                for (const model of IMAGE_EDIT_MODELS) {
+                  try {
+                    const url = "https://api.cloudflare.com/client/v4/accounts/" + CF_ACCOUNT_ID + "/ai/run/" + model;
+                    const edited = await nativeOrFetchBinaryImagePost(
+                      url,
+                      {
+                        "Authorization": "Bearer " + CF_API_TOKEN,
+                        "Content-Type": "application/json"
+                      },
+                      {
+                        prompt: String(prompt || "enhance image").trim(),
+                        image: byteArray,
+                        strength: strength,
+                        num_steps: 20
+                      }
+                    );
+
+                    if (edited && edited.ok && edited.base64) {
+                      const dataUrl = "data:" + (edited.mime || "image/png") + ";base64," + edited.base64;
+                      return {
+                        mediaWorkerResult: true,
+                        mediaType: "edit",
+                        prompt,
+                        data: {
+                          ok: true,
+                          provider: "Karam12_Ai (" + model.split("/").pop() + ")",
+                          imageBase64: edited.base64,
+                          imageUrl: dataUrl,
+                          dataUrl
+                        }
+                      };
+                    }
+                  } catch (err) {
+                    lastErr = err;
+                  }
+                }
+              } catch (prepErr) {
+                lastErr = prepErr;
+              }
+
+              return {
+                status: "error",
+                message: lastErr?.message || "تعذر تعديل الصورة عبر Karam12_Ai."
+              };
+            }
+
+            window.Karam12AI = {
+              enabled: Boolean(CF_ACCOUNT_ID && CF_API_TOKEN),
+              runText: runKaram12Text,
+              runImage: runKaram12Image,
+              runImageEdit: runKaram12ImageEdit
+            };
+
+            function attachToKaramAssistant() {
+              const assistant = window.KaramAI;
+              if (!assistant || assistant.__karam12Attached) return Boolean(assistant);
+              assistant.__karam12Attached = true;
+
+              if (typeof assistant.requestModelWithFallback === "function") {
+                const origReq = assistant.requestModelWithFallback.bind(assistant);
+                assistant.requestModelWithFallback = async function (primaryModel, systemInstruction, apiContents, timeoutMs) {
+                  try {
+                    return await origReq(primaryModel, systemInstruction, apiContents, timeoutMs);
+                  } catch (primaryErr) {
+                    if (primaryErr?.name === "AbortError") throw primaryErr;
+                    return await runKaram12Text(systemInstruction, apiContents);
+                  }
+                };
+              }
+
+              if (typeof assistant.generateCloudflareMedia === "function") {
+                const origMedia = assistant.generateCloudflareMedia.bind(assistant);
+                assistant.generateCloudflareMedia = async function (type, prompt, options) {
+                  const res = await origMedia(type, prompt, options);
+                  if (!res || res.status === "error") {
+                    try {
+                      const workerFallback = await runExistingMediaWorker(type, prompt, options);
+                      if (workerFallback) return workerFallback;
+                    } catch {}
+                    if (options?.imageBase64 && !options?.framesBase64) {
+                      return await runKaram12ImageEdit(prompt, options);
+                    }
+                    if (type !== "video" && !options?.framesBase64) {
+                      return await runKaram12Image(prompt);
+                    }
+                  }
+                  return res;
+                };
+              }
+
+              return true;
+            }
+
+            if (!attachToKaramAssistant()) {
+              document.addEventListener("DOMContentLoaded", attachToKaramAssistant);
+              let tries = 0;
+              const timer = setInterval(() => {
+                tries++;
+                if (attachToKaramAssistant() || tries > 100) clearInterval(timer);
+              }, 40);
+            }
+          })();
+          `;
+
+            fs.writeFileSync("www/karam12-ai.js", karam12Module, "utf8");
+
+            const indexPath = "www/index.html";
+            if (fs.existsSync(indexPath)) {
+              let html = fs.readFileSync(indexPath, "utf8");
+              if (!html.includes("karam12-ai.js")) {
+                if (html.includes("</body>")) {
+                  html = html.replace("</body>", '  <script src="karam12-ai.js"></script>\n</body>');
+                } else {
+                  html += '\n<script src="karam12-ai.js"></script>';
+                }
+                fs.writeFileSync(indexPath, html, "utf8");
+              }
+            }
+          })();
+          EOF
+            node /tmp/build_karam12_addon.cjs
+            rm -f /tmp/build_karam12_addon.cjs
           fi
 
           # حقن جسر الصوت والتعرف الصوتي والمشاركة الكامل في <head> لربط التطبيق بمحركات الأندرويد الأصلية
@@ -439,7 +931,9 @@ jobs:
                 "script.googleusercontent.com",
                 "*.firebaseapp.com",
                 "*.googleapis.com",
-                "accounts.google.com"
+                "accounts.google.com",
+                "api.cloudflare.com",
+                "*.workers.dev"
               ]
             },
             "plugins": {
