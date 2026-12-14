@@ -351,89 +351,68 @@
   </div>
 
   <!-- ================= واجهة Karam Live (صوت وكاميرا حية) ================= -->
-  <div id="liveOverlay" class="live-overlay state-listening" style="display: none;">
-    <!-- الشريط العلوي -->
-    <div class="live-topbar">
+  <div id="live-overlay" class="live-overlay" style="display: none;">
+    <header class="live-topbar">
+      <div class="live-badge">
+        <span class="live-dot"></span>
+        <span>Karam Live</span>
+      </div>
       <div class="live-top-controls">
-        <button id="liveSpeakerBtn" class="live-top-btn active" title="كتم/تشغيل الصوت">
+        <button type="button" id="live-captions-btn" class="live-top-btn active" title="إظهار/إخفاء النص">
+          <i class="fa-regular fa-closed-captioning"></i>
+        </button>
+        <button type="button" id="live-mute-btn" class="live-top-btn" title="كتم صوت المساعد">
           <i class="fa-solid fa-volume-high"></i>
         </button>
-        <button id="liveCcBtn" class="live-top-btn active" title="إظهار/إخفاء النص">
-          <i class="fa-solid fa-closed-captioning"></i>
-        </button>
       </div>
+    </header>
 
-      <div class="live-badge">
-        <span>Karam Live</span>
-        <span class="live-dot"></span>
-      </div>
-    </div>
-
-    <!-- المسرح المركزي -->
     <div class="live-center-stage">
-      <!-- مرحلة الكاميرا الحية (تظهر عند تفعيل الفيديو) -->
-      <div id="liveCameraStage" class="live-camera-stage" style="display: none;">
-        <video id="liveVideoPreview" autoplay playsinline muted></video>
+      <!-- الكاميرا الحية -->
+      <div id="live-camera-stage" class="live-camera-stage" style="display: none;">
+        <video id="live-video" autoplay playsinline muted></video>
         <div class="live-cam-hud">
-          <span class="live-cam-tag"><i class="fa-solid fa-eye"></i> رؤية مباشرة</span>
-          <button id="liveFlipCamBtn" class="live-flip-btn" title="تبديل الكاميرا">
+          <span class="live-cam-tag"><i class="fa-solid fa-eye"></i> الكاميرا مُشاركة مع النموذج</span>
+          <button type="button" id="live-flip-cam-btn" class="live-flip-btn" title="تبديل الكاميرا">
             <i class="fa-solid fa-camera-rotate"></i>
           </button>
         </div>
       </div>
 
-      <!-- النجمة المركزية والتحية والحالة -->
-      <div id="liveOrbStage" class="live-orb-stage">
-        <div class="live-spark-emblem" aria-hidden="true">
-          <svg viewBox="0 0 48 48" fill="none">
-            <defs>
-              <linearGradient id="karamLiveGrad" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#38bdf8"/>
-                <stop offset="50%" stop-color="#5b9cf6"/>
-                <stop offset="100%" stop-color="#34d399"/>
-              </linearGradient>
-            </defs>
-            <path d="M24 2C25.5 14.5 33.5 22.5 46 24C33.5 25.5 25.5 33.5 24 46C22.5 33.5 14.5 25.5 2 24C14.5 22.5 22.5 14.5 24 2Z" fill="url(#karamLiveGrad)"/>
-          </svg>
+      <!-- المؤشر الموجي الصوتي -->
+      <div id="live-orb-stage" class="live-orb-stage">
+        <div id="live-orb" class="live-orb listening">
+          <div class="orb-ring"></div>
+          <div class="orb-core"></div>
         </div>
-        <h2 id="liveGreetingTitle" class="live-greeting-title">مرحبًا كرم، لِنبدأ</h2>
-        <p id="liveStatusText" class="live-status-text">تحدث الآن، أنا أستمع إليك...</p>
       </div>
 
-      <!-- صندوق الترجمة الحية (يختفي تلقائياً عندما يكون فارغاً) -->
-      <div id="liveCaptionBox" class="live-caption-box"></div>
-    </div>
+      <div id="live-status-text" class="live-status-text">تحدث الآن، أنا أستمع إليك...</div>
 
-    <!-- الكبسولة الزجاجية العائمة السفلية -->
-    <div class="live-bottom-bar">
-      <div class="live-floating-dock">
-        <button id="liveCloseBtn" class="live-ctrl-btn danger" title="إنهاء المحادثة المباشرة">
-          <i class="fa-solid fa-xmark"></i>
-        </button>
-
-        <button id="liveMicBtn" class="live-ctrl-btn active" title="كتم / تشغيل المايك">
-          <i class="fa-solid fa-microphone"></i>
-        </button>
-
-        <button id="liveInterruptBtn" class="live-action-pill" title="انقر للمقاطعة أو الإرسال الفوري">
-          <span class="live-wave-bars">
-            <span></span><span></span><span></span><span></span><span></span>
-          </span>
-          <span id="liveDockLabel">أستمع إليك...</span>
-        </button>
-
-        <button id="liveCamBtn" class="live-ctrl-btn" title="مشاركة الكاميرا">
-          <i class="fa-solid fa-video"></i>
-        </button>
-
-        <button id="liveSendNowBtn" class="live-ctrl-btn" title="إرسال فوري">
-          <i class="fa-solid fa-plus"></i>
-        </button>
+      <!-- الترجمة الفورية للحوار -->
+      <div id="live-caption-box" class="live-caption-box">
+        <div id="live-user-transcript" class="live-transcript user"></div>
+        <div id="live-model-transcript" class="live-transcript model"></div>
       </div>
     </div>
 
-    <!-- التوهج الموجي السفلي المتفاعل -->
-    <div class="live-bottom-aurora"></div>
+    <footer class="live-bottom-bar">
+      <button type="button" id="live-close-btn" class="live-ctrl-btn danger" title="إنهاء المحادثة الحية">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+
+      <button type="button" id="live-mic-btn" class="live-ctrl-btn active" title="الميكروفون">
+        <i class="fa-solid fa-microphone"></i>
+      </button>
+
+      <button type="button" id="live-action-pill" class="live-action-pill" title="إرسال فوري أو مقاطعة">
+        <span id="live-action-label">تحدث الآن</span>
+      </button>
+
+      <button type="button" id="live-cam-btn" class="live-ctrl-btn" title="مشاركة الكاميرا مع النموذج">
+        <i class="fa-solid fa-video"></i>
+      </button>
+    </footer>
   </div>
 
   <!-- عارض تكبير الصور -->
