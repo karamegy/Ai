@@ -7,6 +7,8 @@
       "namespace": "android_app",
       "package_name": "io.github.karamegy.ai",
       "sha256_cert_fingerprints": [
+        "E1:88:3C:8B:57:50:07:A9:67:C4:66:3F:7C:03:B7:12:E8:4B:13:E6:D6:4C:8F:37:98:E4:24:A8:C2:0D:7B:6F",
+        "ED:A1:F5:5A:4E:E3:4C:4D:4B:A3:1A:4B:76:DA:6E:59:22:82:D1:FF:F9:AA:19:5A:BC:52:13:DD:4A:0C:CF:B5",
         "F6:25:68:72:63:F6:36:92:93:34:CF:17:A7:1C:E5:F8:16:D3:C8:64:88:EB:61:72:FD:D3:31:EE:E7:74:F9:BC"
       ]
     }
