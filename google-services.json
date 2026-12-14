@@ -59,6 +59,14 @@
           }
         },
         {
+          "client_id": "238809165647-l9dg4k7gck1o7gvbvtcer73mq68nohca.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "io.github.karamegy.ai",
+            "certificate_hash": "0a323fce928cbd7fe22aece6cc59fd81be49c046"
+          }
+        },
+        {
           "client_id": "238809165647-3a7gg4vg5ir81kt5vvme9qrhbaf8akv5.apps.googleusercontent.com",
           "client_type": 3
         }
