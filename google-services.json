@@ -51,6 +51,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "238809165647-cp8875lt9o0cl7jb4rikfurl832sbkqf.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "io.github.karamegy.ai",
+            "certificate_hash": "1fd2b2c70964248eafeef4f41165d751c61d81ab"
+          }
+        },
+        {
           "client_id": "238809165647-gfglvfd07qplou6siahdq4qs296mlgh2.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
@@ -64,6 +72,14 @@
           "android_info": {
             "package_name": "io.github.karamegy.ai",
             "certificate_hash": "0a323fce928cbd7fe22aece6cc59fd81be49c046"
+          }
+        },
+        {
+          "client_id": "238809165647-obe307269bqd73iulh20ld7d7h0e1mhd.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "io.github.karamegy.ai",
+            "certificate_hash": "124e9168fae0ae6f926888befa8afa51b6dd4a6d"
           }
         },
         {
