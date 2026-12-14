@@ -1772,3 +1772,14 @@ button, select, input, textarea {
   text-align: left;
   unicode-bidi: isolate;
 }
+.live-bottom-aurora {
+  height: 260px;
+  bottom: -45px;
+  background: radial-gradient(
+    ellipse 75% 85% at 50% 100%,
+    rgba(66, 133, 244, 0.72) 0%,
+    rgba(91, 156, 246, 0.34) 45%,
+    rgba(52, 211, 153, 0.1) 70%,
+    transparent 100%
+  );
+}
