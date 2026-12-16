@@ -233,12 +233,15 @@
   // 1. محرك تصنيف النوايا وتوسعة الكلمات المفتاحية (مناقشات / بحث / مشاهدة / خرائط)
   // =========================================================================
 
-  // أولاً: توليد الصور أو الفيديو بالذكاء الاصطناعي
+  // أولاً: توليد أو تعديل الصور أو الفيديو بالذكاء الاصطناعي
   function hasExplicitAiArtIntent(text) {
     const q = String(text || "").trim();
+    if (!q) return false;
     return (
-      /(?:ارسم|ارسملي|صمم|صمملي|ولد|أنشئ|انشئ|ابتكر|تخيل)\s+(?:لي\s+)?(?:صورة|صوره|صور|لوجو|شعار|بوستر|إعلان|اعلان|رسمة|غلاف|أيقونة|ايقونة|فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)/i.test(q) ||
-      /(?:صورة\s+بالذكاء\s+الاصطناعي|فيديو\s+بالذكاء\s+الاصطناعي|ستوري\s+بورد|storyboard)/i.test(q)
+      /(?:ارسم|ارسملي|صمم|صمملي|ولد|أنشئ|انشئ|اعمل|اعملي|انتج|أنتج|ابتكر|تخيل)\s+(?:لي\s+)?(?:صورة|صوره|صور|لوجو|شعار|بوستر|إعلان|اعلان|رسمة|تصميم|غلاف|أيقونة|ايقونة|خلفي[ةه]|فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)/i.test(q) ||
+      /^(?:اكتب)\s+(?:لي\s+)?(?:اسم|كلمة|عبارة|نص|على\s+صورة|فوق\s+صورة|\S+\s+(?:بالعربي|بالعربية|بلعربي|بالإنجليزية|بالانجليزي))/i.test(q) ||
+      /(?:صورة\s+بالذكاء\s+الاصطناعي|توليد\s+صورة|فيديو\s+بالذكاء\s+الاصطناعي|ستوري\s+بورد|storyboard)/i.test(q) ||
+      /^(?:draw|paint|design|illustrate|generate|create|make|produce)\s+(?:an?\s+)?(?:ai\s+)?(?:image|picture|photo|logo|poster|banner|art|wallpaper|video|animation|storyboard)\b/i.test(q)
     );
   }
 
@@ -350,25 +353,20 @@
     let q = String(text || "").trim();
     if (!q) return "";
 
-    // إزالة روابط الخرائط المباشرة
     q = q.replace(/https?:\/\/(?:www\.)?(?:google\.com\/maps|maps\.google\.|maps\.app\.goo\.gl)\S*/gi, " ");
 
-    // إزالة عبارات الاستهلال والأمر في بداية الجملة فقط
     q = q.replace(
       /^(?:(?:من\s*فضلك|لو\s*سمحت|يا\s*صديقي|صديقي|ممكن|اريد|أريد|عايز|عاوز|محتاج|ابغي|أبغي|ودي)\s*)*(?:ال)?(?:بحث|ابحث|دور|هات|هاتلي|اعرض|وريني|طلع|جيب|جيبلي|فين|أين|اين|ازاي\s+اروح|إزاي\s+أروح|كيف\s+أصل|الطريق\s+إلى|الطريق\s+الى|اتجاهات)\s*(?:لي\s*)?(?:عن|على|علي|في|من|لـ|ل|إلى|الى)?\s*/gi,
       ""
     );
 
-    // إزالة عبارة "في خرائط جوجل / على جوجل ماب" في البداية
     q = q.replace(
       /^(?:في|على|علي|من|بـ|ب|لـ|ل|عن)?\s*(?:(?:جوجل|قوقل)\s*ماب|(?:ال)?(?:خرائط|خرايط|خريطة|خريطه)(?:\s*(?:جوجل|قوقل))?|google\s*maps?)\s*(?:عن|على|علي|في|لـ|ل)?\s*/gi,
       ""
     );
 
-    // إزالة كلمة "مكان / موقع / لوكيشن / عنوان" فقط إذا سبقت اسماً واضحاً
     q = q.replace(/^(?:مكان|موقع|لوكيشن|location|عنوان|إحداثيات|احداثيات)\s+(?=\S{2,})/gi, "");
 
-    // إزالة لواحق الطلب في نهاية الجملة
     q = q.replace(
       /\s*(?:و\s*)?(?:اعرض\s*البحث|اعرض\s*النتائج|اعرضها|وريني\s*المكان|(?:في|على|علي|من|بـ|ب|لـ|ل|عن)?\s*(?:(?:جوجل|قوقل)\s*ماب|(?:ال)?(?:خرائط|خرايط|خريطة|خريطه)(?:\s*(?:جوجل|قوقل))?|google\s*maps?))\s*$/gi,
       ""
@@ -653,7 +651,6 @@
       }));
     };
 
-    // تشغيل المحركات بالتوازي لتسريع النتيجة في أقل من 2-5 ثوانٍ
     const settled = await Promise.allSettled([
       fetchArcGis(secondaryQuery),
       fetchArcGis(primaryQuery),
@@ -732,7 +729,6 @@
     pivot.appendChild(markersLayer);
     viewport.appendChild(pivot);
 
-    // زر البوصلة (أعلى اليسار)
     const compassBtn = document.createElement("button");
     compassBtn.type = "button";
     compassBtn.title = "إعادة توجيه الشمال";
@@ -767,7 +763,6 @@
     compassBtn.appendChild(compassNeedle);
     viewport.appendChild(compassBtn);
 
-    // أزرار التكبير/التصغير وموقعي (أعلى اليمين)
     const zoomControlsCol = document.createElement("div");
     zoomControlsCol.style.cssText = [
       "position:absolute",
@@ -814,7 +809,6 @@
     zoomControlsCol.appendChild(myLocBtn);
     viewport.appendChild(zoomControlsCol);
 
-    // شريط معلومات المكان السفلي
     const infoBar = document.createElement("div");
     infoBar.style.cssText = [
       "position:absolute",
@@ -1535,7 +1529,6 @@
       const today = new Date().toISOString().split("T")[0];
       const hasUrl = /https?:\/\/[^\s]+/i.test(normalizedQuery);
 
-      // استخدام النموذج المخصص لكل أداة مع بديل gemini-2.5-flash المضمون لـ Vertex AQ.
       const attempts = isMaps
         ? [
             { model: CORE_MAPS_MODEL, tools: [{ google_maps: {} }] },
@@ -1790,7 +1783,6 @@
       this._lastTurnWasMaps = true;
       this._lastMapsPlaceQuery = placeQ;
 
-      // تشغيل Gemini Maps Grounding + محركات الإحداثيات بالتوازي الكامل
       const [apiSettled, geoSettled] = await Promise.allSettled([
         this.hasApiKey()
           ? this.searchWithGoogleApiKey(placeQ, { forceMaps: true })
@@ -1807,7 +1799,6 @@
       const mergedItems = [];
       const seenTitles = new Set();
 
-      // 1) دمج نتائج Google Maps Grounding وتصحيح أي عنصر ينقصه إحداثيات حقيقية
       if (mapRes?.status === "success" && Array.isArray(mapRes.items)) {
         for (let i = 0; i < mapRes.items.length; i++) {
           const item = { ...mapRes.items[i] };
@@ -1846,7 +1837,6 @@
         }
       }
 
-      // 2) إضافة نتائج الإحداثيات المباشرة الدقيقة (ArcGIS / Photon / Nominatim)
       for (const g of geoList) {
         const key = (g.name || "").toLowerCase();
         if (key && !seenTitles.has(key)) {
@@ -1869,7 +1859,6 @@
         }
       }
 
-      // 3) إذا لم يكن للعنصر الأول إحداثيات صالحة، نحاول محاولة أخيرة باسم المكان الصافي
       if (mergedItems.length > 0 && !isValidCoord(mergedItems[0].lat, mergedItems[0].lng)) {
         const retryGeo = await geocodePlaceExact(mergedItems[0].title || placeQ, userCoords);
         if (retryGeo) {
@@ -1884,7 +1873,6 @@
         }
       }
 
-      // 4) إذا تعذر العثور على أي نتيجة، نجهز رابط بحث مباشر لخرائط جوجل باسم المكان الصحيح
       if (mergedItems.length === 0) {
         const directUrl = buildGoogleMapsUrl(placeQ, "", userCoords);
         mergedItems.push({
@@ -2208,7 +2196,6 @@
       const modelsToTry = Array.from(
         new Set([primaryModel, CORE_LITE_MODEL, CORE_FLASH_MODEL, CORE_MAPS_MODEL].filter(Boolean))
       );
-      // إذا تم جلب نتائج الخرائط أو البحث مسبقاً في هذا الدور، لا نعيد تفعيل أدوات بطيئة
       const toolConfigs = alreadySearchedThisTurn
         ? [[]]
         : this._lastTurnWasMaps
@@ -2291,16 +2278,26 @@
         };
       }
 
-      // 2) تصفير حالة الدور وتوجيه طلبات الوسائط المولدة بالذكاء الاصطناعي بدقة
+      // 2) تصفير حالة الدور وتوجيه طلبات توليد وتعديل الوسائط بدقة دون إسقاط المرفقات
       if (typeof assistant.detectAiMediaGenerationRequest === "function") {
         const origDetectAiGen = assistant.detectAiMediaGenerationRequest.bind(assistant);
-        assistant.detectAiMediaGenerationRequest = function (text) {
+        assistant.detectAiMediaGenerationRequest = function (text, hasImageAttachment = false, ...args) {
           core.resetTurnState();
+          const hasSessionMedia = Boolean(
+            hasImageAttachment ||
+            assistant.pendingAttachment?.type === "video" ||
+            assistant.lastImageBase64 ||
+            window.KaramMediaStudio?.hasActiveSessionImage?.(assistant) ||
+            window.KaramMediaStudio?.hasActiveSessionVideo?.(assistant)
+          );
+          if (hasSessionMedia) {
+            return origDetectAiGen(text, hasImageAttachment, ...args);
+          }
           const intent = classifyUserIntent(text);
           if (intent.mode !== "ai_media") {
             return null;
           }
-          return origDetectAiGen(text);
+          return origDetectAiGen(text, hasImageAttachment, ...args);
         };
       }
 
@@ -2315,9 +2312,18 @@
         };
       }
 
-      // 4) التوجيه الصارم للخرائط أو البحث الحي في الويب (وترك المناقشات لـ Gemini)
+      // 4) التوجيه الصارم للخرائط أو البحث الحي في الويب (وترك المناقشات وتعديل الوسائط لمساراتها)
       if (typeof assistant.isRealTimeQuery === "function") {
         assistant.isRealTimeQuery = function (text) {
+          if (
+            assistant.looksLikeSourceCode?.(text) ||
+            window.KaramMediaStudio?.isImageEditIntent?.(text) ||
+            window.KaramMediaStudio?.isVideoEditIntent?.(text)
+          ) {
+            core._lastTurnWasMaps = false;
+            core._lastMapsPlaceQuery = "";
+            return false;
+          }
           const intent = classifyUserIntent(text);
           if (intent.mode === "maps") {
             core._lastTurnWasMaps = true;
@@ -2387,7 +2393,6 @@
 
           core._turnSearchExecutedAt = Date.now();
 
-          // البحث عبر GAS doGet (karamGoogleSearch) أولاً
           const gasRes = await origSearchGoogleWeb(cleanQ, "web");
           const gasItems = Array.isArray(gasRes?.items)
             ? gasRes.items
@@ -2417,7 +2422,6 @@
             };
           }
 
-          // احتياطي: البحث عبر Gemini Grounding
           if (core.hasApiKey()) {
             const apiRes = await core.searchWithGoogleApiKey(cleanQ);
             if (Array.isArray(apiRes?.items) && apiRes.items.length > 0) {
