@@ -226,17 +226,47 @@ class KaramAiAssistant {
       return null;
     }
 
-    if (hasImageAttachment) {
-      const isDirectImageEdit =
-        /(?:حسن|تحسين|عدل\s+(?:على\s+)?(?:الصورة|الصوره|الإضاءة|الألوان|الخلفية)|تعديل\s+(?:الصورة|الصوره)|ظبط|تظبيط|غير\s+(?:الخلفية|خلفية|لون|ألوان|ملابس)|أضف|اضف|احذف|إزالة|ازالة|رمم|ترميم|لون|تلوين|خلفية|جودة|ملامح|اكتب\s+عليها|enhance|edit\s+(?:the\s+)?(?:image|photo)|upscale|restore|remove|change\s+background|retouch)/i.test(clean);
-      if (isDirectImageEdit) {
+    const hasActiveVideo =
+      this.pendingAttachment?.type === "video" ||
+      Boolean(window.KaramMediaStudio?.hasActiveSessionVideo?.(this));
+
+    if (hasActiveVideo) {
+      const isDirectVideoEdit =
+        /(?:تعديل|عدل|عدّل|عدلي|منتج|مونتاج|غير|غيّر|بدل|بدّل|حول|حوّل|شيل|احذف|امسح|اضف|أضف|حط|اجعل|خلي|خلّي|خلفيته|الخلفية|الخلفيه|جودته|إضاءته|اضاءته|ألوانه|الوانه|قصه|تدويره|قلبه|فلتر|نقي|وضح|حسن|حسّن|تحسين|اقلب|اعكس|دور|دوّر|ابيض\s*واسود|أبيض\s*وأسود|كرتون|انمي|أنمي|سينمائي|ذهبي|اكتب\s+(?:عليه|فوقه|على|فوق|اسم|كلمة|عبارة|نص)|\b(?:edit|modify|change|replace|convert|transform|remove|enhance|upscale|crop|rotate|flip)\b)/i.test(clean);
+      if (isDirectVideoEdit) {
         return {
-          type: "image",
+          type: "video",
           isEdit: true,
           prompt: clean
         };
       }
-      return null;
+      if (this.pendingAttachment?.type === "video") {
+        return null;
+      }
+    }
+
+    const hasActiveImage =
+      Boolean(hasImageAttachment) ||
+      Boolean(this.lastImageBase64) ||
+      Boolean(window.KaramMediaStudio?.hasActiveSessionImage?.(this));
+
+    if (hasActiveImage) {
+      const explicitNewGen =
+        /(?:صورة\s+جديدة|صوره\s+جديده|ارسم\s+لي|ارسملي|تخيل\s+لي|ولد\s+صورة|أنشئ\s+صورة|انشئ\s+صورة)/i.test(clean);
+      if (!explicitNewGen) {
+        const isDirectImageEdit =
+          /(?:تعديل|عدل|عدّل|عدلي|غير|غيّر|بدل|بدّل|حول|حوّل|شيل|احذف|امسح|إزالة|ازالة|أضف|اضف|حط|لبس|لبّس|اجعل|خلي|خلّي|خلفيتها|الخلفية|الخلفيه|جودتها|إضاءتها|اضاءتها|ألوانها|الوانها|قصها|تدويرها|قلبها|فلتر|عزل|نقي|وضح|حسن|حسّن|تحسين|ظبط|تظبيط|رمم|ترميم|لون|تلوين|اقلب|اعكس|دور|دوّر|ابيض\s*واسود|أبيض\s*وأسود|كرتون|انمي|أنمي|رسمة|جودة|ملامح|اكتب\s+(?:عليها|فوقها|على|فوق|اسم|كلمة|عبارة|نص)|\b(?:edit|modify|change|replace|convert|transform|remove|delete|erase|add|enhance|upscale|restore|sharpen|retouch|crop|rotate|flip)\b)/i.test(clean);
+        if (isDirectImageEdit) {
+          return {
+            type: "image",
+            isEdit: true,
+            prompt: clean
+          };
+        }
+      }
+      if (hasImageAttachment) {
+        return null;
+      }
     }
 
     const isAiVideoGen =
@@ -254,13 +284,6 @@ class KaramAiAssistant {
         .trim() || clean;
 
       return { type: "video", isEdit: false, prompt: topic };
-    }
-
-    if (
-      this.lastImageBase64 &&
-      /(?:صورتي|الصورة\s+السابقة|عدل\s+(?:على\s+)?الصورة|حسن\s+(?:جودة\s+)?الصورة|غير\s+خلفية\s+الصورة|edit\s+(?:the\s+)?image|enhance\s+(?:the\s+)?image)/i.test(clean)
-    ) {
-      return { type: "image", isEdit: true, prompt: clean };
     }
 
     const isAiImageGen =
@@ -397,14 +420,13 @@ class KaramAiAssistant {
               title: String(options.title || "").trim()
             }
           : {
-              action: hasSourceImage ? "edit_image" : "image",
+              action: hasSourceImage ? "edit" : "image",
               prompt: cleanPrompt,
-              ...(hasSourceImage ? { imageBase64: options.imageBase64 } : {}),
+              ...(hasSourceImage ? { imageBase64: options.imageBase64, strength: 0.65 } : {}),
               width: options.width || 1024,
               height: options.height || 1024
             };
 
-      // استخدام text/plain يتجنب فشل CORS Preflight في WebView مع بقاء request.json() يعمل في Worker
       const res = await fetch(this.mediaWorkerUrl, {
         method: "POST",
         signal: controller.signal,
@@ -416,7 +438,6 @@ class KaramAiAssistant {
 
       const contentType = (res.headers.get("content-type") || "").toLowerCase();
 
-      // في حال أعاد الـ Worker ملف الصورة مباشرة كـ Binary Blob
       if (res.ok && contentType.startsWith("image/")) {
         const imgBlob = await res.blob();
         const directDataUrl = await this.blobToDataUrl(imgBlob);
@@ -434,7 +455,6 @@ class KaramAiAssistant {
       try {
         data = JSON.parse(rawText);
       } catch (_) {
-        // محاولة استخراج Data URL أو رابط صورة إذا عاد كنص خام
         const dataUrlMatch = rawText.match(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/);
         if (res.ok && dataUrlMatch) {
           data = { dataUrl: dataUrlMatch[0] };
@@ -997,7 +1017,6 @@ class KaramAiAssistant {
         const candidateIdx = workingReply.indexOf(marker, searchPos);
         if (candidateIdx === -1) break;
 
-        // التأكد من أن الوسم ليس داخل كتلة كود ```
         const fenceCount = (workingReply.slice(0, candidateIdx).match(/^\s*```/gm) || []).length;
         if (fenceCount % 2 === 0) {
           startIdx = candidateIdx;
@@ -1054,7 +1073,6 @@ class KaramAiAssistant {
         ? workingReply.slice(jsonStart, jsonEnd + 1)
         : "";
 
-      // حذف الوسم الحالي من النص والمتابعة للوسم التالي
       workingReply = workingReply.slice(0, startIdx) + workingReply.slice(endIdx);
 
       if (userSentCode || !rawJsonStr) continue;
@@ -1084,11 +1102,18 @@ class KaramAiAssistant {
                 params.prompt || ""
               ));
 
-          res = await this.generateCloudflareMedia("image", params.prompt || params.query || "", {
-            width: params.width,
-            height: params.height,
-            imageBase64: shouldAttachOriginal ? this.lastImageBase64 : ""
-          });
+          if (shouldAttachOriginal && typeof window.KaramMediaStudio?.executeEditTool === "function") {
+            res = await window.KaramMediaStudio.executeEditTool(
+              { editPrompt: params.prompt || params.query || "" },
+              this
+            );
+          } else {
+            res = await this.generateCloudflareMedia("image", params.prompt || params.query || "", {
+              width: params.width,
+              height: params.height,
+              imageBase64: shouldAttachOriginal ? this.lastImageBase64 : ""
+            });
+          }
           if (/(?:أعتذر|لا أستطيع|لا يمكنني|مساعد ذكي نصي)/i.test(workingReply)) {
             workingReply = "";
           }
@@ -1503,25 +1528,34 @@ class KaramAiAssistant {
 
       // [المسار 2]: توليد وتعديل الصور والفيديو بالذكاء الاصطناعي via Cloudflare Worker
       const hasImageAttachment = currentAttachment?.type === "image" && Boolean(currentAttachment.data);
-      const isTextOrImageInput = !currentAttachment || hasImageAttachment;
-      if (!userSentCode && isTextOrImageInput && text) {
+      const hasVideoAttachment = currentAttachment?.type === "video";
+      const isSupportedMediaInput = !currentAttachment || hasImageAttachment || hasVideoAttachment;
+      if (!userSentCode && isSupportedMediaInput && text) {
         const aiGenReq = this.detectAiMediaGenerationRequest(text, hasImageAttachment);
         if (aiGenReq) {
           typingNode = this.renderTypingIndicator();
-          const sourceBase64 = hasImageAttachment ? currentAttachment.data : this.lastImageBase64;
+          let mediaRes = null;
 
-          const mediaOptions =
-            aiGenReq.type === "video"
-              ? { title: aiGenReq.prompt }
-              : aiGenReq.isEdit && sourceBase64
-                ? { imageBase64: sourceBase64 }
-                : {};
+          if (aiGenReq.isEdit && aiGenReq.type === "video" && typeof window.KaramMediaStudio?.executeVideoEditTool === "function") {
+            mediaRes = await window.KaramMediaStudio.executeVideoEditTool({ editPrompt: aiGenReq.prompt }, this);
+          } else if (aiGenReq.isEdit && aiGenReq.type === "image" && typeof window.KaramMediaStudio?.executeEditTool === "function") {
+            mediaRes = await window.KaramMediaStudio.executeEditTool({ editPrompt: aiGenReq.prompt }, this);
+          } else {
+            const sourceBase64 = hasImageAttachment ? currentAttachment.data : this.lastImageBase64;
+            const mediaOptions =
+              aiGenReq.type === "video"
+                ? { title: aiGenReq.prompt }
+                : aiGenReq.isEdit && sourceBase64
+                  ? { imageBase64: sourceBase64 }
+                  : {};
 
-          const mediaRes = await this.generateCloudflareMedia(
-            aiGenReq.type,
-            aiGenReq.prompt,
-            mediaOptions
-          );
+            mediaRes = await this.generateCloudflareMedia(
+              aiGenReq.type,
+              aiGenReq.prompt,
+              mediaOptions
+            );
+          }
+
           typingNode?.remove();
           typingNode = null;
 
@@ -1540,7 +1574,7 @@ class KaramAiAssistant {
             const speakMsg =
               aiGenReq.type === "video"
                 ? "تم تجهيز الفيديو المطلوب بنجاح."
-                : "تم تصميم الصورة المطلوبة بنجاح.";
+                : "تم تجهيز الصورة المطلوبة بنجاح.";
             const modelCap = document.getElementById("live-model-transcript");
             if (modelCap) modelCap.textContent = speakMsg;
             this.speakArabic(speakMsg, true, () => {
