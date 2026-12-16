@@ -8,7 +8,7 @@
 
   if (window.KaramMediaStudio) return;
 
-  const FALLBACK_WORKER_URL = "[https://karam-media.eelkady188.workers.dev/](https://karam-media.eelkady188.workers.dev/)";
+  const FALLBACK_WORKER_URL = "https://karam-media.eelkady188.workers.dev/";
 
   const FILTER_PRESETS = {
     none: { b: 100, c: 100, s: 100, extra: "" },
@@ -1268,13 +1268,18 @@
           if (self.looksLikeSourceCode(text)) {
             return null;
           }
-          if (
-            (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) ||
-            (self.isVideoEditIntent(text) && self.hasActiveSessionVideo(ai))
-          ) {
+          const hasImg = Boolean(hasImageAttachment || self.hasActiveSessionImage(ai));
+          if (hasImg && self.isImageEditIntent(text)) {
+            return {
+              type: "image",
+              isEdit: true,
+              prompt: String(text || "").trim()
+            };
+          }
+          if (self.isVideoEditIntent(text) && self.hasActiveSessionVideo(ai)) {
             return null;
           }
-          return origDetectAiMedia(text, hasImageAttachment, ...args);
+          return origDetectAiMedia(text, hasImg, ...args);
         };
 
         if (typeof ai.detectDirectMediaRequest === "function") {
@@ -1355,6 +1360,22 @@
             self.activeTurnVideoUrl = "";
           }
         };
+
+        if (typeof ai.generateCloudflareMedia === "function") {
+          const origGenerateCloudflareMedia = ai.generateCloudflareMedia.bind(ai);
+          ai.generateCloudflareMedia = async function (type, prompt, options = {}) {
+            if (type !== "video" && (options?.imageBase64 || (self.hasActiveSessionImage(ai) && self.isImageEditIntent(prompt)))) {
+              if (options?.imageBase64 && !self.hasActiveSessionImage(ai)) {
+                const rawB64 = String(options.imageBase64).trim();
+                self.activeTurnImageUrl = rawB64.startsWith("data:")
+                  ? rawB64
+                  : `data:image/jpeg;base64,${rawB64}`;
+              }
+              return await self.executeEditTool({ editPrompt: prompt }, ai);
+            }
+            return await origGenerateCloudflareMedia(type, prompt, options);
+          };
+        }
 
         const origProcessDirectives = ai.processWorkspaceDirectives.bind(ai);
         ai.processWorkspaceDirectives = async function (rawReply, userSentCode = false, ...args) {
