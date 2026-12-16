@@ -8,7 +8,7 @@
 
   if (window.KaramMediaStudio) return;
 
-  const FALLBACK_WORKER_URL = "[https://karam-media.eelkady188.workers.dev/](https://karam-media.eelkady188.workers.dev/)";
+  const FALLBACK_WORKER_URL = "https://karam-media.eelkady188.workers.dev/";
 
   const FILTER_PRESETS = {
     none: { b: 100, c: 100, s: 100, extra: "" },
@@ -96,11 +96,13 @@
     }
 
     getWorkerUrl(aiInstance = null) {
-      return (
+      const rawUrl = String(
         aiInstance?.mediaWorkerUrl ||
         window.KaramAI?.mediaWorkerUrl ||
         FALLBACK_WORKER_URL
       ).trim();
+      const mdMatch = rawUrl.match(/\((https?:\/\/[^)]+)\)/);
+      return mdMatch ? mdMatch[1].trim() : rawUrl;
     }
 
     // ================= التقاط الصورة أو الفيديو المرفق بأعلى جودة =================
@@ -274,10 +276,71 @@
       );
     }
 
+    // استخراج معاملات التعديل المحلية (كتابة نص / تدوير / قلب / قص / فلتر) مباشرة دون الاعتماد على Gemini
+    parseLocalMediaEditParams(rawText) {
+      const clean = String(rawText || "").trim();
+      const params = {};
+      if (!clean) return params;
+
+      const textOverlayMatch = clean.match(
+        /(?:اكتب|أكتب|ضع\s+نص|أضف\s+نص|اضف\s+نص)\s+(?:عليها|عليه|فوقها|فوقه|فيها|فيه|على\s+(?:الصورة|الصوره|الفيديو)|فوق\s+(?:الصورة|الصوره|الفيديو))?\s*[:«"']?\s*([^\n،.؟!«»"']+)/i
+      );
+      if (textOverlayMatch?.[1]) {
+        const extracted = textOverlayMatch[1]
+          .replace(/^(?:اسم|كلمة|عبارة|نص)\s+/i, "")
+          .replace(/\s*(?:بالعربي|بالعربية|بلعربي|بالإنجليزية|بالانجليزي|بخط\s+\S+)\s*$/i, "")
+          .trim();
+        if (extracted) {
+          params.overlayText = extracted;
+        }
+      }
+
+      if (/(?:دور|دوّر|تدوير|لف)\s*(?:الصورة|الصوره|الفيديو)?/i.test(clean)) {
+        if (/180/.test(clean)) params.rotate = 180;
+        else if (/270/.test(clean)) params.rotate = 270;
+        else params.rotate = 90;
+      }
+
+      if (/(?:اقلب|اعكس|flip)/i.test(clean)) {
+        if (/(?:رأسي|راسي|عمودي|vertical)/i.test(clean)) params.flipV = true;
+        else params.flipH = true;
+      }
+
+      if (this.isExplicitCropRequest(clean)) {
+        if (/9:16|ستوري|طولي/i.test(clean)) params.aspect = "9:16";
+        else if (/16:9|عرضي/i.test(clean)) params.aspect = "16:9";
+        else if (/4:5/i.test(clean)) params.aspect = "4:5";
+        else if (/1:1|مربع/i.test(clean)) params.aspect = "1:1";
+      }
+
+      if (/(?:ابيض\s*واسود|أبيض\s*وأسود|black\s*and\s*white|noir|grayscale)/i.test(clean)) {
+        params.filter = "noir";
+      } else if (/(?:سينمائي|cinematic)/i.test(clean)) {
+        params.filter = "cinematic";
+      } else if (/(?:ذهبي|دافئ|golden)/i.test(clean)) {
+        params.filter = "golden";
+      } else if (/(?:ألوان\s*زاهية|الوان\s*زاهيه|vivid)/i.test(clean)) {
+        params.filter = "vivid";
+      }
+
+      const strippedLocalOnly = clean
+        .replace(/(?:اكتب|أكتب|ضع\s+نص|أضف\s+نص|اضف\s+نص)\s+(?:عليها|عليه|فوقها|فوقه|فيها|فيه|على\s+(?:الصورة|الصوره|الفيديو)|فوق\s+(?:الصورة|الصوره|الفيديو))?\s*[:«"']?\s*[^\n،.؟!«»"']+/gi, "")
+        .replace(/(?:دور|دوّر|تدوير|لف|اقلب|اعكس|قص|اقطع)\s*(?:الصورة|الصوره|الفيديو)?\s*(?:90|180|270|درجة|أفقي|افقي|رأسي|راسي|مربع|ستوري|عرضي|طولي|1:1|4:5|16:9|9:16)?/gi, "")
+        .replace(/(?:فلتر\s*)?(?:ابيض\s*واسود|أبيض\s*وأسود|سينمائي|ذهبي|ألوان\s*زاهية|الوان\s*زاهيه)/gi, "")
+        .replace(/[،,.!؟\s]+/g, " ")
+        .trim();
+
+      if (strippedLocalOnly.length >= 2) {
+        params.editPrompt = clean;
+      }
+
+      return params;
+    }
+
     // تمييز طلبات تعديل الصورة الحقيقية عن السؤال العادي أو الرسائل الطويلة والأكواد
     isImageEditIntent(text) {
       const clean = String(text || "").trim();
-      if (!clean || clean.length > 260 || this.looksLikeSourceCode(clean)) return false;
+      if (!clean || clean.length > 350 || this.looksLikeSourceCode(clean)) return false;
 
       if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|\bapi\b|\bgs\b|\bjs\b|\bcss\b|\bhtml\b|github|worker|وركر)/i.test(clean)) {
         return false;
@@ -289,10 +352,10 @@
 
       const isQuestionOnly =
         /^(?:ما|ماذا|مين|من|هل|كم|كيف|أين|فين|اشرح|صف|حلل|اقرأ|استخرج|لخص|ترجم)\b/i.test(clean) &&
-        !/(?:عدل|عدّل|غير|غيّر|بدل|بدّل|حول|حوّل|شيل|احذف|امسح|اضف|أضف|حط|لبس|لبّس|اجعل|خلي|خلّي|حسن|حسّن|قص|دور|اقلب|اكتب)/i.test(clean);
+        !/(?:عدل|عدّل|تعديل|غير|غيّر|بدل|بدّل|حول|حوّل|شيل|احذف|امسح|اضف|أضف|حط|لبس|لبّس|اجعل|خلي|خلّي|حسن|حسّن|تحسين|ظبط|تظبيط|رمم|ترميم|لون|تلوين|قص|دور|اقلب|اعكس|اكتب)/i.test(clean);
       if (isQuestionOnly) return false;
 
-      return /(?:تعديل|عدل|عدّل|عدلي|غير|غيّر|بدل|بدّل|حول|حوّل|شيل|احذف|امسح|اضف|أضف|حط|لبس|لبّس|اجعل|خلي|خلّي|خلفيتها|الخلفية|الخلفيه|جودتها|إضاءتها|اضاءتها|ألوانها|الوانها|قصها|تدويرها|قلبها|فلتر|عزل|نقي|وضح|حسن|حسّن|اقلب|دور|دوّر|ابيض\s*واسود|أبيض\s*وأسود|كرتون|انمي|أنمي|رسمة|اكتب\s+(?:عليها|فوقها|على|فوق|اسم|كلمة|عبارة|نص))/i.test(
+      return /(?:تعديل|عدل|عدّل|عدلي|غير|غيّر|بدل|بدّل|حول|حوّل|شيل|احذف|امسح|إزالة|ازالة|اضف|أضف|حط|لبس|لبّس|اجعل|خلي|خلّي|خلفيتها|الخلفية|الخلفيه|جودتها|إضاءتها|اضاءتها|ألوانها|الوانها|قصها|تدويرها|قلبها|فلتر|عزل|نقي|وضح|حسن|حسّن|تحسين|ظبط|تظبيط|رمم|ترميم|لون|تلوين|اقلب|اعكس|دور|دوّر|ابيض\s*واسود|أبيض\s*وأسود|كرتون|انمي|أنمي|رسمة|اكتب\s+(?:عليها|فوقها|على|فوق|اسم|كلمة|عبارة|نص)|\b(?:edit|modify|change|replace|convert|transform|remove|delete|erase|add|enhance|upscale|restore|sharpen|retouch|crop|rotate|flip)\b)/i.test(
         clean
       );
     }
@@ -300,7 +363,7 @@
     // تمييز طلبات تعديل الفيديو المرفق عن السؤال عنه أو الرسائل الطويلة والأكواد
     isVideoEditIntent(text) {
       const clean = String(text || "").trim();
-      if (!clean || clean.length > 260 || this.looksLikeSourceCode(clean)) return false;
+      if (!clean || clean.length > 350 || this.looksLikeSourceCode(clean)) return false;
 
       if (/(?:كود|اكواد|أكواد|ملف|برمجة|سكريبت|سكربت|خطأ|مشكلة|\bapi\b|\bgs\b|\bjs\b|\bcss\b|\bhtml\b|github|worker|وركر)/i.test(clean)) {
         return false;
@@ -308,10 +371,10 @@
 
       const isQuestionOnly =
         /^(?:ما|ماذا|مين|من|هل|كم|كيف|أين|فين|اشرح|صف|حلل|لخص|ترجم)\b/i.test(clean) &&
-        !/(?:عدل|عدّل|غير|غيّر|بدل|بدّل|حول|حوّل|شيل|احذف|اضف|أضف|حط|اجعل|خلي|خلّي|حسن|حسّن|قص|دور|اقلب|اكتب|منتج)/i.test(clean);
+        !/(?:عدل|عدّل|تعديل|غير|غيّر|بدل|بدّل|حول|حوّل|شيل|احذف|امسح|اضف|أضف|حط|اجعل|خلي|خلّي|حسن|حسّن|تحسين|قص|دور|اقلب|اعكس|اكتب|منتج)/i.test(clean);
       if (isQuestionOnly) return false;
 
-      return /(?:تعديل|عدل|عدّل|عدلي|منتج|مونتاج|غير|غيّر|بدل|بدّل|حول|حوّل|شيل|احذف|اضف|أضف|حط|اجعل|خلي|خلّي|خلفيته|الخلفية|الخلفيه|جودته|إضاءته|اضاءته|ألوانه|الوانه|قصه|تدويره|قلبه|فلتر|نقي|وضح|حسن|حسّن|اقلب|دور|دوّر|ابيض\s*واسود|أبيض\s*وأسود|كرتون|انمي|أنمي|سينمائي|ذهبي|اكتب\s+(?:عليه|فوقه|على|فوق|اسم|كلمة|عبارة|نص))/i.test(
+      return /(?:تعديل|عدل|عدّل|عدلي|منتج|مونتاج|غير|غيّر|بدل|بدّل|حول|حوّل|شيل|احذف|امسح|اضف|أضف|حط|اجعل|خلي|خلّي|خلفيته|الخلفية|الخلفيه|جودته|إضاءته|اضاءته|ألوانه|الوانه|قصه|تدويره|قلبه|فلتر|نقي|وضح|حسن|حسّن|تحسين|اقلب|اعكس|دور|دوّر|ابيض\s*واسود|أبيض\s*وأسود|كرتون|انمي|أنمي|سينمائي|ذهبي|اكتب\s+(?:عليه|فوقه|على|فوق|اسم|كلمة|عبارة|نص)|\b(?:edit|modify|change|replace|convert|transform|remove|enhance|upscale|crop|rotate|flip)\b)/i.test(
         clean
       );
     }
@@ -339,7 +402,7 @@
 
       if (!hasLocalOp) return false;
 
-      if (/(?:خلفية|خلفيه|ملابس|بدلة|قميص|شعر|نظارة|ابتسامة|كرتون|انمي|أنمي|شخص|مكان|بحر|قمر|ليل|سيارة|حول|حوّل|غير|غيّر|بدل|بدّل|اضف|أضف|شيل|احذف|امسح|اجعل|خلي)/i.test(userText)) {
+      if (/(?:خلفية|خلفيه|ملابس|بدلة|قميص|شعر|نظارة|ابتسامة|كرتون|انمي|أنمي|شخص|مكان|شقة|شقه|منزل|بيت|بحر|قمر|ليل|سيارة|حول|حوّل|غير|غيّر|بدل|بدّل|اضف|أضف|شيل|احذف|امسح|اجعل|خلي)/i.test(userText)) {
         return false;
       }
 
@@ -1099,12 +1162,22 @@
         };
       }
 
+      const rawUserOrParamText = String(params.editPrompt || params.bgPrompt || this.lastUserPrompt || "").trim();
+      const parsedLocal = this.parseLocalMediaEditParams(rawUserOrParamText);
+      const mergedParams = { ...parsedLocal, ...params };
+      if (!params.overlayText && parsedLocal.overlayText) {
+        mergedParams.overlayText = parsedLocal.overlayText;
+      }
+      if (!parsedLocal.editPrompt && params.editPrompt === rawUserOrParamText) {
+        delete mergedParams.editPrompt;
+      }
+
       const instruction =
-        String(params.editPrompt || params.bgPrompt || this.lastUserPrompt || "").trim();
+        String(mergedParams.editPrompt || mergedParams.bgPrompt || this.lastUserPrompt || "").trim();
 
       let currentResultUrl = sourceUrl;
 
-      if (!this.isPureLocalTransform(params, this.lastUserPrompt)) {
+      if (!this.isPureLocalTransform(mergedParams, this.lastUserPrompt || rawUserOrParamText)) {
         const cfEditRes = await this.editImageWithCloudflareAI(sourceUrl, instruction, ai);
         if (!cfEditRes.ok || !cfEditRes.dataUrl) {
           return {
@@ -1113,23 +1186,23 @@
           };
         }
         currentResultUrl = cfEditRes.dataUrl;
-        if (!params.overlayText && cfEditRes.overlayText) {
-          params.overlayText = cfEditRes.overlayText;
+        if (!mergedParams.overlayText && cfEditRes.overlayText) {
+          mergedParams.overlayText = cfEditRes.overlayText;
         }
       }
 
       const needsPostLocal = Boolean(
-        params.rotate ||
-        params.flipH ||
-        params.flipV ||
-        params.aspect ||
-        params.overlayText ||
-        (params.filter && params.filter !== "none") ||
-        (this.isPureLocalTransform(params, this.lastUserPrompt) && params.enhance)
+        mergedParams.rotate ||
+        mergedParams.flipH ||
+        mergedParams.flipV ||
+        mergedParams.aspect ||
+        mergedParams.overlayText ||
+        (mergedParams.filter && mergedParams.filter !== "none") ||
+        (this.isPureLocalTransform(mergedParams, this.lastUserPrompt || rawUserOrParamText) && mergedParams.enhance)
       );
 
       if (needsPostLocal) {
-        currentResultUrl = await this.applyLocalPostEdits(currentResultUrl, params);
+        currentResultUrl = await this.applyLocalPostEdits(currentResultUrl, mergedParams);
       }
 
       this.activeTurnImageUrl = currentResultUrl;
@@ -1144,7 +1217,7 @@
       return {
         mediaWorkerResult: true,
         mediaType: "image",
-        prompt: params.overlayText || instruction || "صورة معدلة بالذكاء الاصطناعي",
+        prompt: mergedParams.overlayText || instruction || "صورة معدلة بالذكاء الاصطناعي",
         data: { dataUrl: currentResultUrl }
       };
     }
@@ -1161,8 +1234,18 @@
         };
       }
 
+      const rawUserOrParamText = String(params.editPrompt || params.bgPrompt || this.lastUserPrompt || "").trim();
+      const parsedLocal = this.parseLocalMediaEditParams(rawUserOrParamText);
+      const mergedParams = { ...parsedLocal, ...params };
+      if (!params.overlayText && parsedLocal.overlayText) {
+        mergedParams.overlayText = parsedLocal.overlayText;
+      }
+      if (!parsedLocal.editPrompt && params.editPrompt === rawUserOrParamText) {
+        delete mergedParams.editPrompt;
+      }
+
       const instruction =
-        String(params.editPrompt || params.bgPrompt || this.lastUserPrompt || "").trim();
+        String(mergedParams.editPrompt || mergedParams.bgPrompt || this.lastUserPrompt || "").trim();
 
       const extracted = await this.extractVideoKeyframes(sourceVideoUrl, 4, 768);
       if (!extracted.frames || extracted.frames.length === 0) {
@@ -1175,7 +1258,7 @@
       let finalFrames = extracted.frames;
       let providerLabel = "Cloudflare + Hugging Face";
 
-      if (!this.isPureLocalTransform(params, this.lastUserPrompt)) {
+      if (!this.isPureLocalTransform(mergedParams, this.lastUserPrompt || rawUserOrParamText)) {
         const cfVidRes = await this.editVideoFramesWithCloudflareAI(
           extracted.frames,
           instruction,
@@ -1189,12 +1272,12 @@
         }
         finalFrames = cfVidRes.editedFrames;
         providerLabel = cfVidRes.provider || providerLabel;
-        if (!params.overlayText && cfVidRes.overlayText) {
-          params.overlayText = cfVidRes.overlayText;
+        if (!mergedParams.overlayText && cfVidRes.overlayText) {
+          mergedParams.overlayText = cfVidRes.overlayText;
         }
       }
 
-      const compiledVideoUrl = await this.compileFramesToVideoBlobUrl(finalFrames, params);
+      const compiledVideoUrl = await this.compileFramesToVideoBlobUrl(finalFrames, mergedParams);
       const sid = ai?.activeSessionId;
 
       if (compiledVideoUrl) {
@@ -1206,7 +1289,7 @@
         return {
           mediaWorkerResult: true,
           mediaType: "edited_video",
-          prompt: params.overlayText || instruction || "فيديو معدل بالذكاء الاصطناعي",
+          prompt: mergedParams.overlayText || instruction || "فيديو معدل بالذكاء الاصطناعي",
           data: {
             videoUrl: compiledVideoUrl,
             provider: providerLabel,
@@ -1218,12 +1301,12 @@
       return {
         mediaWorkerResult: true,
         mediaType: "video",
-        prompt: params.overlayText || instruction || "فيديو معدل بالذكاء الاصطناعي",
+        prompt: mergedParams.overlayText || instruction || "فيديو معدل بالذكاء الاصطناعي",
         data: {
-          title: params.overlayText || instruction || "فيديو معدل بالذكاء الاصطناعي",
+          title: mergedParams.overlayText || instruction || "فيديو معدل بالذكاء الاصطناعي",
           scenes: finalFrames.map((imgUrl, idx) => ({
             sceneNumber: idx + 1,
-            narration: params.overlayText || `مشهد معدل ${idx + 1}`,
+            narration: mergedParams.overlayText || `مشهد معدل ${idx + 1}`,
             durationSec: 3,
             imageDataUrl: imgUrl
           }))
@@ -1263,17 +1346,32 @@
           return base;
         };
 
+        // المسار المباشر: توجيه تعديلات الصور والفيديوهات المرفقة فوراً إلى Cloudflare Worker دون المرور على Gemini النصي
         const origDetectAiMedia = ai.detectAiMediaGenerationRequest.bind(ai);
         ai.detectAiMediaGenerationRequest = function (text, hasImageAttachment = false, ...args) {
           if (self.looksLikeSourceCode(text)) {
             return null;
           }
-          if (
-            (self.isImageEditIntent(text) && self.hasActiveSessionImage(ai)) ||
-            (self.isVideoEditIntent(text) && self.hasActiveSessionVideo(ai))
-          ) {
-            return null;
+          const clean = String(text || "").trim();
+          const hasImg = Boolean(hasImageAttachment) || self.hasActiveSessionImage(ai);
+          const hasVid = Boolean(ai.pendingAttachment?.type === "video") || self.hasActiveSessionVideo(ai);
+
+          if (hasImg && self.isImageEditIntent(clean)) {
+            return {
+              type: "image",
+              isEdit: true,
+              prompt: clean
+            };
           }
+
+          if (hasVid && self.isVideoEditIntent(clean)) {
+            return {
+              type: "video",
+              isEdit: true,
+              prompt: clean
+            };
+          }
+
           return origDetectAiMedia(text, hasImageAttachment, ...args);
         };
 
@@ -1363,7 +1461,6 @@
             return await origProcessDirectives(rawReply, true, ...args);
           }
 
-          // تجاهل أي وسوم أو أسماء أدوات وردت داخل مربعات الكود في رد النموذج
           const replyOutsideCode =
             typeof rawReply === "string" ? self.stripFencedCodeBlocks(rawReply) : "";
 
