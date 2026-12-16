@@ -238,8 +238,7 @@
     const q = String(text || "").trim();
     return (
       /(?:ارسم|ارسملي|صمم|صمملي|ولد|أنشئ|انشئ|ابتكر|تخيل)\s+(?:لي\s+)?(?:صورة|صوره|صور|لوجو|شعار|بوستر|إعلان|اعلان|رسمة|غلاف|أيقونة|ايقونة|فيديو|مقطع|قصة\s+مصورة|ستوري\s+بورد)/i.test(q) ||
-      /(?:صورة\s+بالذكاء\s+الاصطناعي|فيديو\s+بالذكاء\s+الاصطناعي|ستوري\s+بورد|storyboard)/i.test(q) ||
-      /(?:عدل|عدّل|عدلي|تعديل|حسن|حسّن|تحسين|ظبط|تظبيط|غير|غيّر|بدل|بدّل|حول|حوّل|شيل|احذف|امسح|اضف|أضف|رمم|ترميم|لون|تلوين|اكتب\s+(?:عليها|فوقها|على|فوق))\s*(?:على\s+|في\s+)?(?:الصورة|الصوره|صورتي|الخلفية|الخلفيه|الإضاءة|الألوان|الجودة|الملامح)?/i.test(q)
+      /(?:صورة\s+بالذكاء\s+الاصطناعي|فيديو\s+بالذكاء\s+الاصطناعي|ستوري\s+بورد|storyboard)/i.test(q)
     );
   }
 
@@ -2292,24 +2291,16 @@
         };
       }
 
-      // 2) تصفير حالة الدور وتوجيه طلبات الوسائط المولدة والمعدلة بالذكاء الاصطناعي بدقة
+      // 2) تصفير حالة الدور وتوجيه طلبات الوسائط المولدة بالذكاء الاصطناعي بدقة
       if (typeof assistant.detectAiMediaGenerationRequest === "function") {
         const origDetectAiGen = assistant.detectAiMediaGenerationRequest.bind(assistant);
-        assistant.detectAiMediaGenerationRequest = function (text, hasImageAttachment = false, ...args) {
+        assistant.detectAiMediaGenerationRequest = function (text) {
           core.resetTurnState();
-          const hasSessionImage = Boolean(
-            hasImageAttachment ||
-            assistant.lastImageBase64 ||
-            window.KaramMediaStudio?.hasActiveSessionImage?.(assistant)
-          );
-          if (hasSessionImage && window.KaramMediaStudio?.isImageEditIntent?.(text)) {
-            return origDetectAiGen(text, true, ...args);
-          }
           const intent = classifyUserIntent(text);
-          if (intent.mode !== "ai_media" && !hasSessionImage) {
+          if (intent.mode !== "ai_media") {
             return null;
           }
-          return origDetectAiGen(text, hasImageAttachment, ...args);
+          return origDetectAiGen(text);
         };
       }
 
@@ -2532,7 +2523,7 @@
                 .trim();
             }
           }
-          return await origProcessDirectives(rawReply, ...arguments);
+          return await origProcessDirectives(rawReply);
         };
       }
 
