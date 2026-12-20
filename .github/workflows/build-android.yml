@@ -1,4 +1,4 @@
-name: Build Android Native APK & AAB (Karam AI v1.0.0)
+name: Build Android Native APK & AAB (Karam AI v1.0.1)
 
 on:
   workflow_dispatch:
@@ -36,8 +36,6 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null 2>&1 || true
 
       - name: 1. Setup Web Assets & Capacitor Configuration
-        env:
-          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
         run: |
           rm -rf www
           mkdir -p www
@@ -45,30 +43,6 @@ jobs:
           # نسخ ملفات تطبيق Karam AI للعمل بدون إنترنت (Offline-First)
           cp -r *.html *.js *.css manifest.json *.png *.svg *.ico *.webp .well-known assets icons www/ 2>/dev/null || true
           rm -f www/package.json www/package-lock.json www/capacitor.config.json www/google-services.json
-
-          # حقن مفتاح API من أسرار GitHub Actions داخل مجلد www وقت البناء فقط دون كشفه في المستودع
-          if [ -n "$GOOGLE_API_KEY" ]; then
-            node -e '
-              const fs = require("fs");
-              const path = require("path");
-              const apiKey = process.env.GOOGLE_API_KEY;
-              function injectKey(dir) {
-                for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-                  const fullPath = path.join(dir, entry.name);
-                  if (entry.isDirectory()) {
-                    injectKey(fullPath);
-                  } else if (entry.name.endsWith(".js") || entry.name.endsWith(".html")) {
-                    let content = fs.readFileSync(fullPath, "utf8");
-                    if (content.includes("__GOOGLE_API_KEY__")) {
-                      content = content.split("__GOOGLE_API_KEY__").join(apiKey);
-                      fs.writeFileSync(fullPath, content, "utf8");
-                    }
-                  }
-                }
-              }
-              injectKey("www");
-            '
-          fi
 
           # حقن جسر الصوت والتعرف الصوتي والمشاركة الكامل في <head> لربط التطبيق بمحركات الأندرويد الأصلية
           node -e '
@@ -418,8 +392,8 @@ jobs:
             npm init -y
           fi
 
-          # تثبيت نفس حزم Capacitor المعتمدة التي نجحت في البناء
-          npm install @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0 @capacitor-firebase/authentication@6.3.1 @capacitor/filesystem@^6.0.0 @capacitor/share@^6.0.0
+          # تثبيت إصدارات Capacitor 6 المتوافقة بدقة لتجنب تعارضات Gradle
+          npm install @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0 @capacitor-firebase/authentication@6.3.1 @capacitor/filesystem@6.0.1 @capacitor/share@6.0.1
 
           cat << 'EOF' > capacitor.config.json
           {
@@ -429,7 +403,7 @@ jobs:
             "bundledWebRuntime": false,
             "server": {
               "androidScheme": "https",
-              "cleartext": true,
+              "cleartext": false,
               "allowNavigation": [
                 "karamegy.github.io",
                 "karam-b32b3.firebaseapp.com",
@@ -451,12 +425,14 @@ jobs:
             "android": {
               "backgroundColor": "#0A0A0A",
               "webContentsDebuggingEnabled": false,
-              "allowMixedContent": true
+              "allowMixedContent": false
             }
           }
           EOF
 
-      - name: 2. Configure Android Project (SDK 36), Permissions, Native TTS & Native STT
+      - name: 2. Configure Android Project (SDK 36), Permissions, Edge-to-Edge, Native TTS & Native STT
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           export CI=true
 
@@ -474,12 +450,21 @@ jobs:
             cp -rf /tmp/custom_android_backup/* android/app/src/main/
           fi
 
-          if [ ! -f "google-services.json" ]; then
-            echo "❌ خطأ: ملف google-services.json غير موجود في المسار الرئيسي للمستودع!"
+          # قراءة google-services.json من GitHub Secrets أولاً (الأكثر أماناً)، أو من الجذر مؤقتاً
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if printf "%s" "$GOOGLE_SERVICES_JSON" | grep -q '"project_info"'; then
+              printf "%s" "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            else
+              printf "%s" "$GOOGLE_SERVICES_JSON" | tr -d '\n\r ' | base64 --decode > android/app/google-services.json
+            fi
+            echo "✅ تم تحميل google-services.json بأمان من GitHub Secrets."
+          elif [ -f "google-services.json" ]; then
+            cp google-services.json android/app/google-services.json
+            echo "⚠️ تنبيه: يُفضل نقل google-services.json إلى GitHub Secrets باسم GOOGLE_SERVICES_JSON وحذفه من المستودع العام."
+          else
+            echo "❌ خطأ: ملف google-services.json غير موجود لا في Secrets ولا في جذر المستودع!"
             exit 1
           fi
-
-          cp google-services.json android/app/google-services.json
 
           if ! grep -q '"karam-b32b3"' android/app/google-services.json; then
             echo "❌ خطأ: ملف google-services.json لا يخص مشروع karam-b32b3!"
@@ -530,8 +515,8 @@ jobs:
               .replace(/compileSdk(?:Version)?\s+[^\r\n]+/, "compileSdkVersion 36")
               .replace(/minSdk(?:Version)?\s+[^\r\n]+/, "minSdkVersion 24")
               .replace(/targetSdk(?:Version)?\s+[^\r\n]+/, "targetSdkVersion 36")
-              .replace(/versionCode\s+\d+/, "versionCode 1")
-              .replace(/versionName\s+"[^"]*"/, "versionName \"1.0.0\"");
+              .replace(/versionCode\s+\d+/, "versionCode 2")
+              .replace(/versionName\s+"[^"]*"/, "versionName \"1.0.1\"");
             fs.writeFileSync("android/app/build.gradle", appGradle);
           '
 
@@ -542,7 +527,7 @@ jobs:
           }
           EOF
 
-          # كتابة MainActivity.java مع محرك النطق الصوتي المدمج، والتعرف الصوتي، وأذونات الكاميرا الحية، ومعالجة روابط الخرائط و intent://
+          # كتابة MainActivity.java مع دعم Edge-to-Edge لـ SDK 36 ومحرك النطق الصوتي والتعرف الصوتي وأذونات الكاميرا ومعالجة الروابط
           rm -rf android/app/src/main/java/io/github/karamegy/Karam
           JAVA_DIR="android/app/src/main/java/io/github/karamegy/ai"
           mkdir -p "$JAVA_DIR"
@@ -554,6 +539,7 @@ jobs:
           import android.content.Context;
           import android.content.Intent;
           import android.content.pm.PackageManager;
+          import android.graphics.Color;
           import android.media.AudioAttributes;
           import android.media.AudioManager;
           import android.net.Uri;
@@ -563,12 +549,18 @@ jobs:
           import android.speech.SpeechRecognizer;
           import android.speech.tts.TextToSpeech;
           import android.speech.tts.UtteranceProgressListener;
+          import android.view.View;
           import android.webkit.PermissionRequest;
           import android.webkit.WebResourceRequest;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
+          import androidx.core.graphics.Insets;
+          import androidx.core.view.ViewCompat;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
           import com.getcapacitor.BridgeActivity;
           import com.getcapacitor.BridgeWebChromeClient;
           import com.getcapacitor.BridgeWebViewClient;
@@ -587,6 +579,39 @@ jobs:
 
           public class MainActivity extends BridgeActivity {
               private PermissionRequest pendingWebPermissionRequest = null;
+
+              @SuppressWarnings("deprecation")
+              private void applyEdgeToEdgeInsets() {
+                  WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+                  getWindow().setStatusBarColor(Color.parseColor("#0A0A0A"));
+                  getWindow().setNavigationBarColor(Color.parseColor("#0A0A0A"));
+
+                  WindowInsetsControllerCompat controller =
+                          WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                  if (controller != null) {
+                      controller.setAppearanceLightStatusBars(false);
+                      controller.setAppearanceLightNavigationBars(false);
+                  }
+
+                  View content = findViewById(android.R.id.content);
+                  if (content != null) {
+                      content.setBackgroundColor(Color.parseColor("#0A0A0A"));
+                      ViewCompat.setOnApplyWindowInsetsListener(content, (v, windowInsets) -> {
+                          Insets sysBars = windowInsets.getInsets(
+                                  WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                          );
+                          Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+                          v.setPadding(
+                                  sysBars.left,
+                                  sysBars.top,
+                                  sysBars.right,
+                                  Math.max(sysBars.bottom, ime.bottom)
+                          );
+                          return WindowInsetsCompat.CONSUMED;
+                      });
+                      ViewCompat.requestApplyInsets(content);
+                  }
+              }
 
               private boolean handleExternalOrIntentUri(Uri uri) {
                   if (uri == null) return false;
@@ -651,6 +676,7 @@ jobs:
                   registerPlugin(NativeTTSPlugin.class);
                   registerPlugin(NativeSTTPlugin.class);
                   super.onCreate(savedInstanceState);
+                  applyEdgeToEdgeInsets();
 
                   if (this.bridge != null && this.bridge.getWebView() != null) {
                       WebSettings settings = this.bridge.getWebView().getSettings();
@@ -1150,7 +1176,7 @@ jobs:
           android.suppressUnsupportedCompileSdk=36
           EOF
 
-      - name: 3. Create Key & Build Signed Packages
+      - name: 3. Verify Upload Key & Build Signed Packages
         env:
           RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -1158,57 +1184,58 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd android
-          mkdir -p /tmp/generated_keys
+          mkdir -p /tmp/public_certs
 
-          KEY_VALID=false
+          EXPECTED_SHA1="04:8A:90:7B:02:37:5F:F8:0F:49:43:C6:E6:50:4D:54:C6:21:76:39"
+          EXPECTED_SHA256="F6:25:68:72:63:F6:36:92:93:34:CF:17:A7:1C:E5:F8:16:D3:C8:64:88:EB:61:72:FD:D3:31:EE:E7:74:F9:BC"
 
-          if [ -n "$RELEASE_KEY" ]; then
-            echo "محاولة استخدام المفتاح المرفوع في Secrets..."
-            printf "%s" "$RELEASE_KEY" | base64 --decode > app/signing.keystore 2>/dev/null || true
-            ACTUAL_STORE_PASS="${KEYSTORE_PASSWORD:-karam_secret_pass_123}"
-            ACTUAL_ALIAS="${KEY_ALIAS:-karam_key_alias}"
-            ACTUAL_KEY_PASS="${KEY_PASSWORD:-$ACTUAL_STORE_PASS}"
-
-            if keytool -list -keystore app/signing.keystore -alias "$ACTUAL_ALIAS" -storepass "$ACTUAL_STORE_PASS" >/dev/null 2>&1; then
-              echo "✅ تم التحقق من صحة المفتاح المرفوع في Secrets بنجاح!"
-              KEY_VALID=true
-            else
-              echo "⚠️ المفتاح المرفوع غير صالح أو كلمة السر خاطئة. سيتم توليد مفتاح جديد..."
-              rm -f app/signing.keystore
-            fi
+          if [ -z "$RELEASE_KEY" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "❌ خطأ: أسرار التوقيع (RELEASE_KEY / KEYSTORE_PASSWORD / KEY_ALIAS) غير مكتملة في GitHub Secrets!"
+            exit 1
           fi
 
-          if [ "$KEY_VALID" = "false" ]; then
-            echo "توليد مفتاح جديد أوتوماتيكياً..."
-            ACTUAL_STORE_PASS="karam_secret_pass_123"
-            ACTUAL_ALIAS="karam_key_alias"
-            ACTUAL_KEY_PASS="karam_secret_pass_123"
+          ACTUAL_STORE_PASS="$KEYSTORE_PASSWORD"
+          ACTUAL_ALIAS="$KEY_ALIAS"
+          ACTUAL_KEY_PASS="${KEY_PASSWORD:-$ACTUAL_STORE_PASS}"
 
-            keytool -genkeypair -v -keystore app/signing.keystore \
-              -alias "$ACTUAL_ALIAS" \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$ACTUAL_STORE_PASS" -keypass "$ACTUAL_KEY_PASS" \
-              -dname "CN=Karam AI, OU=App, O=KaramEgy, L=Giza, ST=Giza, C=EG"
+          printf "%s" "$RELEASE_KEY" | tr -d '\n\r ' | base64 --decode > app/signing.keystore
+
+          KEY_INFO=$(keytool -list -v -keystore app/signing.keystore -alias "$ACTUAL_ALIAS" -storepass "$ACTUAL_STORE_PASS" -keypass "$ACTUAL_KEY_PASS")
+          SHA1_FINGERPRINT=$(echo "$KEY_INFO" | grep "SHA1:" | head -n 1 | awk '{print $2}')
+          SHA256_FINGERPRINT=$(echo "$KEY_INFO" | grep "SHA256:" | head -n 1 | awk '{print $2}')
+
+          if [ "$SHA1_FINGERPRINT" != "$EXPECTED_SHA1" ] || [ "$SHA256_FINGERPRINT" != "$EXPECTED_SHA256" ]; then
+            echo "❌ فشل التحقق: شهادة التوقيع في Secrets لا تطابق بصمة مفتاح التحميل المعتمدة!"
+            echo "المتوقع SHA-256: $EXPECTED_SHA256"
+            echo "الفعلي  SHA-256: $SHA256_FINGERPRINT"
+            rm -f app/signing.keystore
+            exit 1
           fi
 
-          SHA1_FINGERPRINT=$(keytool -list -v -keystore app/signing.keystore -alias "$ACTUAL_ALIAS" -storepass "$ACTUAL_STORE_PASS" -keypass "$ACTUAL_KEY_PASS" | grep "SHA1:" | awk '{print $2}')
-          SHA256_FINGERPRINT=$(keytool -list -v -keystore app/signing.keystore -alias "$ACTUAL_ALIAS" -storepass "$ACTUAL_STORE_PASS" -keypass "$ACTUAL_KEY_PASS" | grep "SHA256:" | awk '{print $2}')
+          echo "✅ تم التحقق من مطابقة مفتاح التحميل المعتمد لـ Karam AI بنجاح!"
 
-          cp app/signing.keystore /tmp/generated_keys/release.keystore
-          base64 -w 0 app/signing.keystore > /tmp/generated_keys/KEYSTORE_BASE64.txt
+          # تصدير الشهادات العامة والبصمات فقط (دون أي مفاتيح خاصة أو كلمات سر)
+          keytool -exportcert -rfc \
+            -keystore app/signing.keystore \
+            -alias "$ACTUAL_ALIAS" \
+            -storepass "$ACTUAL_STORE_PASS" \
+            -file /tmp/public_certs/upload_cert.pem
 
-          cat << EOF > /tmp/generated_keys/SECRETS_INFO.txt
+          keytool -exportcert \
+            -keystore app/signing.keystore \
+            -alias "$ACTUAL_ALIAS" \
+            -storepass "$ACTUAL_STORE_PASS" \
+            -file /tmp/public_certs/upload_cert.der
+
+          cat << EOF > /tmp/public_certs/VERIFIED_FINGERPRINTS.txt
           ==================================================
-          بيانات الأسرار والمفاتيح لتطبيق Karam AI
+          بصمات مفتاح التحميل المعتمدة - Karam AI
           ==================================================
           Firebase Project: karam-b32b3
           Package ID: io.github.karamegy.ai
-          Web Client ID: 238809165647-3a7gg4vg5ir81kt5vvme9qrhbaf8akv5.apps.googleusercontent.com
+          Version: 1.0.1 (versionCode 2)
           SHA1 Fingerprint: $SHA1_FINGERPRINT
           SHA256 Fingerprint: $SHA256_FINGERPRINT
-          KEYSTORE_PASSWORD: $ACTUAL_STORE_PASS
-          KEY_ALIAS: $ACTUAL_ALIAS
-          KEY_PASSWORD: $ACTUAL_KEY_PASS
           ==================================================
           EOF
 
@@ -1236,8 +1263,8 @@ jobs:
           name: Karam-AI-AAB-GooglePlay
           path: android/app/build/outputs/bundle/release/*.aab
 
-      - name: Upload Keys, Fingerprint & Secrets Artifacts
+      - name: Upload Public Certificates & Verified Fingerprints Only
         uses: actions/upload-artifact@v4
         with:
-          name: Karam-AI-Keys-And-Secrets
-          path: /tmp/generated_keys/*
+          name: Karam-AI-Public-Certs-And-Fingerprints
+          path: /tmp/public_certs/*
