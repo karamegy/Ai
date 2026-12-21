@@ -1,6 +1,6 @@
 /**
  * ai-engine.js
- * محرك Karam AI الكامل (يدعم الصور + الكتابة العربية المتصلة والإنجليزية + الفيديو الحقيقي + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي + Cloudflare Media Worker)
+ * محرك Karam AI الكامل (يدعم الصور + الكتابة العربية المتصلة والإنجليزية + الفيديو الحقيقي MP4 + الكاميرا + Karam Live + Google Workspace + YouTube + البحث الحي + Cloudflare Media Worker)
  */
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyqy1lsQ98qXetXpyHldTGrFOEMoADgwwH17SDvwS0B1JxuACZK6z0DBlJ3UiwQM8wj/exec";
 const LEGACY_GAS_URLS = [
@@ -380,6 +380,29 @@ class KaramAiAssistant {
     });
   }
 
+  base64ToBlobUrl(base64OrDataUrl, fallbackMime = "video/mp4") {
+    try {
+      const raw = String(base64OrDataUrl || "");
+      let mime = fallbackMime;
+      let b64 = raw;
+      if (raw.startsWith("data:")) {
+        const parts = raw.split(",");
+        mime = (parts[0].match(/:(.*?);/) || [])[1] || fallbackMime;
+        b64 = parts[1] || "";
+      }
+      if (!b64) return "";
+      const binary = atob(b64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: mime });
+      return URL.createObjectURL(blob);
+    } catch (_) {
+      return "";
+    }
+  }
+
   async generateCloudflareMedia(type, prompt, options = {}) {
     const cleanPrompt = String(prompt || "").trim();
     if (!cleanPrompt) {
@@ -387,7 +410,8 @@ class KaramAiAssistant {
     }
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 75000);
+    const timeoutMs = type === "video" ? 120000 : 75000;
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const hasSourceImage = Boolean(options.imageBase64);
@@ -430,6 +454,23 @@ class KaramAiAssistant {
         };
       }
 
+      // في حال أعاد الـ Worker ملف فيديو MP4 مباشرة كـ Binary Blob
+      if (res.ok && contentType.startsWith("video/")) {
+        const vidBlob = await res.blob();
+        const blobVideoUrl = URL.createObjectURL(vidBlob);
+        return {
+          mediaWorkerResult: true,
+          mediaType: "video",
+          prompt: cleanPrompt,
+          data: {
+            type: "real_video",
+            title: String(options.title || cleanPrompt),
+            videoUrl: blobVideoUrl,
+            provider: "Cloudflare Media Worker (MP4)"
+          }
+        };
+      }
+
       const rawText = await res.text();
       let data = null;
 
@@ -460,6 +501,18 @@ class KaramAiAssistant {
             data.error?.message ||
             (typeof data.error === "string" ? data.error : data.message || `خطأ في خادم الوسائط (${res.status})`)
         };
+      }
+
+      // تحويل الفيديو الحقيقي MP4 المرسل كـ Base64 إلى Blob URL خفيف في الذاكرة
+      if (type === "video" && (data.videoBase64 || (typeof data.videoUrl === "string" && data.videoUrl.startsWith("data:video/")))) {
+        const blobUrl = this.base64ToBlobUrl(
+          data.videoUrl || data.videoBase64,
+          data.mimeType || "video/mp4"
+        );
+        if (blobUrl) {
+          data.videoUrl = blobUrl;
+          delete data.videoBase64;
+        }
       }
 
       const textToOverlay = (data.overlayText || data.arabicText || "").trim();
@@ -774,6 +827,12 @@ class KaramAiAssistant {
       }
 
       if (res.mediaType === "video") {
+        // إذا أعاد الخادم فيديو حقيقي بصيغة MP4 مباشرة من ZeroGPU
+        if (typeof data.videoUrl === "string" && data.videoUrl) {
+          const safeTitle = (data.title || res.prompt || "فيديو بالذكاء الاصطناعي").replace(/[\[\]]/g, "");
+          return `[[EDITED_VIDEO:${encodeURIComponent(JSON.stringify({ title: safeTitle, videoUrl: data.videoUrl, provider: data.provider || "HF ZeroGPU MP4" }))}]]`;
+        }
+
         const scenes = Array.isArray(data.scenes) ? data.scenes : [];
         if (scenes.length === 0) {
           return "⚠️ لم يتم توليد أي مشاهد للفيديو.";
@@ -1657,7 +1716,7 @@ class KaramAiAssistant {
       const apiContents = session.messages.slice(-5, -1).map((m) => {
         const cleanHistoryText = String(m.text || "")
           .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "[تم إنشاء فيديو بالذكاء الاصطناعي]")
-          .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, "[تم تعديل الفيديو بالذكاء الاصطناعي]")
+          .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, "[تم إنشاء أو تعديل الفيديو بالذكاء الاصطناعي]")
           .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "[تم توليد صورة: $1]")
           .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "")
           .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, "[صورة]")
@@ -1920,11 +1979,17 @@ class KaramAiAssistant {
         });
 
         if (capPlugins.Share && saved?.uri) {
-          await capPlugins.Share.share({
-            title: fileName,
-            url: saved.uri,
-            dialogTitle: "حفظ أو مشاركة الملف"
-          });
+          try {
+            await capPlugins.Share.share({
+              title: fileName,
+              url: saved.uri,
+              dialogTitle: "حفظ أو مشاركة الملف"
+            });
+          } catch (shareErr) {
+            if (!/cancel/i.test(String(shareErr?.message || ""))) {
+              throw shareErr;
+            }
+          }
           return;
         }
       }
@@ -1987,7 +2052,8 @@ class KaramAiAssistant {
     try {
       const res = await fetch(videoUrl);
       const blob = await res.blob();
-      await this.saveMediaFile(blob, `karam-ai-edited-${Date.now()}.webm`);
+      const ext = (blob.type || "").toLowerCase().includes("webm") ? "webm" : "mp4";
+      await this.saveMediaFile(blob, `karam-ai-video-${Date.now()}.${ext}`);
     } finally {
       if (btn) {
         btn.disabled = false;
@@ -2122,9 +2188,12 @@ class KaramAiAssistant {
     const ctx = canvas.getContext("2d");
 
     const mimeCandidates = [
+      "video/mp4;codecs=avc1.42E01E",
+      "video/mp4;codecs=h264",
+      "video/mp4",
+      "video/webm;codecs=vp9",
       "video/webm;codecs=vp8",
-      "video/webm",
-      "video/mp4"
+      "video/webm"
     ];
     const selectedMime = mimeCandidates.find((m) => {
       try {
@@ -2187,8 +2256,8 @@ class KaramAiAssistant {
         return;
       }
 
-      const finalMime = recorder.mimeType || selectedMime || "video/webm";
-      const ext = finalMime.includes("mp4") ? "mp4" : "webm";
+      const finalMime = recorder.mimeType || selectedMime || "video/mp4";
+      const ext = finalMime.toLowerCase().includes("mp4") ? "mp4" : "webm";
       const blob = new Blob(chunks, { type: finalMime });
       if (blob.size < 1000) {
         this.renderInteractiveVideoFallback(hostEl, readyScenes, safeTitle, fullNarration);
@@ -2200,12 +2269,12 @@ class KaramAiAssistant {
       hostEl.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
           <strong style="color:#38bdf8;font-size:0.96rem;">🎬 ${safeTitle}</strong>
-          <span style="font-size:0.75rem;color:#94a3b8;background:rgba(56,189,248,0.12);padding:2px 8px;border-radius:99px;">فيديو AI (${readyScenes.length} مشاهد)</span>
+          <span style="font-size:0.75rem;color:#94a3b8;background:rgba(56,189,248,0.12);padding:2px 8px;border-radius:99px;">فيديو AI (${readyScenes.length} مشاهد • ${ext.toUpperCase()})</span>
         </div>
         <video controls playsinline autoplay muted loop src="${videoUrl}" style="width:100%;border-radius:10px;background:#000;display:block;max-height:360px;"></video>
         <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
           <button type="button" class="msg-mini-btn vid-dl-btn">
-            <i class="fa-solid fa-download"></i> تحميل الفيديو
+            <i class="fa-solid fa-download"></i> تحميل الفيديو (${ext.toUpperCase()})
           </button>
           <button type="button" class="msg-mini-btn vid-speak-btn">
             <i class="fa-solid fa-volume-high"></i> تشغيل التعليق الصوتي
@@ -2467,7 +2536,7 @@ class KaramAiAssistant {
       .replace(/\[\[EDITED_VIDEO:([^\]]+)\]\]/g, (_, encoded) => {
         try {
           const info = JSON.parse(decodeURIComponent(encoded));
-          const safeTitle = this.escapeHtml(info.title || "فيديو معدل بالذكاء الاصطناعي");
+          const safeTitle = this.escapeHtml(info.title || "فيديو بالذكاء الاصطناعي");
           const safeUrl = String(info.videoUrl || "").replace(/"/g, "&quot;");
           return `
             <div style="border:1px solid rgba(56,189,248,0.35);border-radius:14px;padding:10px;background:rgba(15,23,42,0.7);margin-top:6px;">
@@ -2475,10 +2544,10 @@ class KaramAiAssistant {
                 <strong style="color:#38bdf8;font-size:0.94rem;">🎬 ${safeTitle}</strong>
                 <span style="font-size:0.74rem;color:#94a3b8;">${this.escapeHtml(info.provider || "Cloudflare + HF")}</span>
               </div>
-              <video controls playsinline autoplay muted loop src="${safeUrl}" onerror="this.parentElement.innerHTML='🎬 <em>انتهت صلاحية الجلسة المؤقتة لهذا الفيديو المعدل.</em>'" style="width:100%;border-radius:10px;background:#000;display:block;max-height:360px;"></video>
+              <video controls playsinline autoplay muted loop src="${safeUrl}" onerror="this.parentElement.innerHTML='🎬 <em>انتهت صلاحية الجلسة المؤقتة لهذا الفيديو.</em>'" style="width:100%;border-radius:10px;background:#000;display:block;max-height:360px;"></video>
               <div style="margin-top:8px;">
                 <button type="button" class="msg-mini-btn" onclick="window.KaramAI?.downloadBubbleVideo('${safeUrl}', this)">
-                  <i class="fa-solid fa-download"></i> تحميل الفيديو المعدل
+                  <i class="fa-solid fa-download"></i> تحميل الفيديو (MP4)
                 </button>
               </div>
             </div>
@@ -2865,7 +2934,7 @@ class KaramAiAssistant {
     const withoutCode = this.stripFencedCodeBlocks(text || "");
     let clean = withoutCode
       .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم إنشاء الفيديو المطلوب. ")
-      .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, " تم تعديل الفيديو المطلوب بنجاح. ")
+      .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, " تم تجهيز الفيديو المطلوب بنجاح. ")
       .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, " ")
       .replace(/!\[([^\]]*)\]\((?:https?:\/\/[^\s)]+|data:image\/[^)]+)\)/g, " ")
       .replace(/\[video\]\(https?:\/\/[^\s)]+\)/gi, " ")
