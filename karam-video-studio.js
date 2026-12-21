@@ -8,7 +8,7 @@
 
   if (window.KaramMediaStudio) return;
 
-  const FALLBACK_WORKER_URL = "[https://karam-media.eelkady188.workers.dev/](https://karam-media.eelkady188.workers.dev/)";
+  const FALLBACK_WORKER_URL = "https://karam-media.eelkady188.workers.dev/";
 
   const FILTER_PRESETS = {
     none: { b: 100, c: 100, s: 100, extra: "" },
@@ -699,7 +699,14 @@
       document.body.appendChild(canvas);
       const ctx = canvas.getContext("2d");
 
-      const mimeCandidates = ["video/webm;codecs=vp8", "video/webm", "video/mp4"];
+      const mimeCandidates = [
+        "video/mp4;codecs=avc1.42E01E",
+        "video/mp4;codecs=h264",
+        "video/mp4",
+        "video/webm;codecs=vp9",
+        "video/webm;codecs=vp8",
+        "video/webm"
+      ];
       const selectedMime =
         mimeCandidates.find((m) => {
           try {
