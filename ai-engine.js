@@ -75,14 +75,11 @@ class KaramAiAssistant {
     this.lastImageBase64 = "";
     this.isBusy = false;
 
-    // الصوت العربي المصري (TTS & STT - ar-EG)
+    // الصوت العربي (TTS & STT)
     this.arabicVoice = null;
-    this.hasNativeEgyptianVoice = false;
     this.isSpeaking = false;
     this._speechSeq = 0;
     this._speechTimer = null;
-    this.cloudTtsUrl = (localStorage.getItem("karam_ai_tts_url") || "").trim();
-    this.activeAudio = null;
     this.recognition = null;
     this.isListening = false;
     this.sttPrefix = "";
@@ -1544,8 +1541,8 @@ class KaramAiAssistant {
           if (isFromLive && this.isLiveActive) {
             const speakMsg =
               aiGenReq.type === "video"
-                ? "تم تجهيز الفيديو اللي طلبته بنجاح."
-                : "تم تصميم الصورة اللي طلبتها بنجاح.";
+                ? "تم تجهيز الفيديو المطلوب بنجاح."
+                : "تم تصميم الصورة المطلوبة بنجاح.";
             const modelCap = document.getElementById("live-model-transcript");
             if (modelCap) modelCap.textContent = speakMsg;
             this.speakArabic(speakMsg, true, () => {
@@ -1579,7 +1576,7 @@ class KaramAiAssistant {
           }
 
           if (isFromLive && this.isLiveActive) {
-            const speakMsg = "اتفضل، دي نتايج يوتيوب اللي طلبتها.";
+            const speakMsg = "تفضل، هذه نتائج يوتيوب المطلوبة.";
             const modelCap = document.getElementById("live-model-transcript");
             if (modelCap) modelCap.textContent = speakMsg;
             this.speakArabic(speakMsg, true, () => {
@@ -1681,17 +1678,14 @@ class KaramAiAssistant {
         ? "تنبيه: المستخدم لصق كوداً برمجياً للمراجعة أو الإصلاح. أجب بالتحليل والكود المصحح فقط دون إطلاق أي وسم [[WORKSPACE_ACTION:...]]."
         : "";
       const liveInstruction = isFromLive
-        ? "أنت الآن في وضع محادثة صوتية حية (Karam Live). اتكلم بالعامية المصرية الطبيعية السهلة (ar-EG) بأسلوب ودود ومباشر ومختصر يناسب الاستماع الصوتي. ممنوع الفصحى التقيلة أو التنوين أو الإيموجي أو الضحك الطويل (زي ههههههه) أو الرموز المعقدة."
+        ? "أنت الآن في وضع محادثة صوتية حية (Karam Live). أجب باللغة العربية بأسلوب طبيعي ومباشر ومختصر يناسب الاستماع الصوتي، وتجنب الرموز المعقدة أو الأكواد الطويلة إلا إذا طُلبت."
         : "";
 
-      const egyptianDialectGuard =
-        "قاعدة اللهجة والنطق (ar-EG): رد دايماً بالعامية المصرية الطبيعية الواضحة، بدون تنوين فصحى (اكتب: أوي، دايما، طبعا، ماشي، كده، عشان، دلوقتي، معاك)، وتجنب الإيموجي والضحك الممتد (ههههههه) عشان النطق الصوتي يطلع طبيعي ومضبوط.";
-
       const finalSystemInstruction =
-        [baseProfile, customPrompt, workspacePrompt, egyptianDialectGuard, codeReviewHint, liveInstruction]
+        [baseProfile, customPrompt, workspacePrompt, codeReviewHint, liveInstruction]
           .filter(Boolean)
           .join("\n\n---\n") ||
-        "أنت مساعد ذكاء اصطناعي ودود اسمك Karam AI. اتكلم بالعامية المصرية الطبيعية والواضحة (ar-EG) بأسلوب بسيط ومنظم.";
+        "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية بوضوح وتنظيم واحترافية.";
 
       const data = await this.requestModelWithFallback(
         activeModel,
@@ -2850,36 +2844,27 @@ class KaramAiAssistant {
     };
   }
 
-  // ================= الصوت العربي المصري (TTS & STT - ar-EG) =================
+  // ================= الصوت العربي (TTS & STT) =================
   initSpeechSynthesis() {
     if (!("speechSynthesis" in window)) return;
     const loadVoice = () => {
       const voices = window.speechSynthesis.getVoices() || [];
       if (!voices.length) return;
-
-      const isEgyptianVoice = (v) =>
-        /ar[-_]EG/i.test(v.lang || "") ||
-        /(?:egypt|salma|shakir|hoda|مصر)/i.test(v.name || "");
-
-      // أولوية قصوى لأي صوت مصري حقيقي ar-EG قبل أي صوت عربي آخر
       this.arabicVoice =
-        voices.find((v) => isEgyptianVoice(v) && /natural|neural|online|google/i.test(v.name || "")) ||
-        voices.find((v) => isEgyptianVoice(v)) ||
-        voices.find((v) => /^ar[-_]XA$/i.test(v.lang || "")) ||
-        voices.find((v) => /^ar/i.test(v.lang || "")) ||
+        voices.find((v) => /ar[-_]EG/i.test(v.lang)) ||
+        voices.find((v) => /^ar/i.test(v.lang) && /natural|neural|online|google/i.test(v.name || "")) ||
+        voices.find((v) => /ar[-_]SA/i.test(v.lang)) ||
+        voices.find((v) => /^ar/i.test(v.lang)) ||
         null;
-
-      this.hasNativeEgyptianVoice = Boolean(this.arabicVoice && isEgyptianVoice(this.arabicVoice));
     };
     loadVoice();
     window.speechSynthesis.onvoiceschanged = loadVoice;
   }
 
-  // تنظيف وتهيئة النص للنطق بالعامية المصرية بدون إيموجي أو تنوين فصحى أو تكرار
-  prepareEgyptianSpeechText(rawText) {
-    const withoutCode = this.stripFencedCodeBlocks(rawText || "");
+  prepareSpeechText(text) {
+    const withoutCode = this.stripFencedCodeBlocks(text || "");
     let clean = withoutCode
-      .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم تجهيز الفيديو المطلوب. ")
+      .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم إنشاء الفيديو المطلوب. ")
       .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, " تم تعديل الفيديو المطلوب بنجاح. ")
       .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, " ")
       .replace(/!\[([^\]]*)\]\((?:https?:\/\/[^\s)]+|data:image\/[^)]+)\)/g, " ")
@@ -2888,104 +2873,21 @@ class KaramAiAssistant {
       .replace(/https?:\/\/\S+/g, " ")
       .replace(/[*#_`~>|[\]()]/g, " ");
 
-    // إزالة جميع الإيموجي والرموز المصورة لمنع نطق أسمائها مثل "دموع الفرح"
+    // إزالة كل الإيموجي والرموز المصورة لمنع نطقها مثل "دموع الفرح"
     try {
       clean = clean.replace(/\p{Extended_Pictographic}/gu, " ");
     } catch (_) {}
     clean = clean
       .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, " ")
-      .replace(/[\u2600-\u27BF\uFE0E\uFE0F\u200D]/g, " ");
-
-    // إزالة التشكيل والتنوين والمد الزائد الذي يفرض نطق الفصحى
-    clean = clean
+      .replace(/[\u2600-\u27BF\uFE0E\uFE0F\u200D]/g, " ")
+      // إزالة التشكيل والتنوين والمد الزائد
       .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
-      // إزالة الضحك الممتد (ههههههه / خخخخ) لمنع نطق "ها ها" الآلي
+      // إزالة الضحك المكرر (ههههههه / خخخخ) لمنع نطق "هَهَ"
       .replace(/(?:^|\s)(?:ه{3,}|خ{3,}|ها\s*ها(?:\s*ها)*)(?=\s|[.،؟!,]|$)/g, " ")
-      // تحويل الكلمات الفصحى الشائعة التي تُنطق بتنوين ثقيل إلى عامية مصرية طبيعية في الصوت فقط
-      .replace(/(?:^|\s)جدا(?=\s|[.،؟!,]|$)/g, " أوي")
-      .replace(/(?:^|\s)دائما(?=\s|[.،؟!,]|$)/g, " دايما")
-      .replace(/(?:^|\s)أيضا(?=\s|[.،؟!,]|$)/g, " كمان")
-      .replace(/(?:^|\s)حسنا(?=\s|[.،؟!,]|$)/g, " ماشي")
-      .replace(/(?:^|\s)حاليا(?=\s|[.،؟!,]|$)/g, " دلوقتي")
-      .replace(/(?:^|\s)الآن(?=\s|[.،؟!,]|$)/g, " دلوقتي")
-      .replace(/(?:^|\s)قوي(?=(?:\s+(?:دي|ده|كده|يا)|[.،؟!,]|$))/g, " أوي")
-      .replace(/أهلا\s+بك/g, "أهلا بيك")
-      .replace(/أنا\s+معك/g, "أنا معاك")
-      .replace(/هل\s+تحب/g, "تحب")
-      .replace(/يسعدني/g, "بيسعدني")
-      .replace(/لا\s+أستطيع/g, "مش هقدر")
-      .replace(/لا\s+يمكنني/g, "مش هقدر")
-      .replace(/كيف\s+حالك/g, "عامل إيه")
       .replace(/\s+/g, " ")
       .trim();
 
     return clean;
-  }
-
-  // خيار جاهز لتشغيل صوت مصري عصبي (Neural ar-EG مثل ar-EG-ShakirNeural أو SalmaNeural) عند ربطه بالخادم
-  async tryPlayCloudEgyptianTts(cleanText, seq, onComplete) {
-    const endpoint = (this.cloudTtsUrl || "").trim();
-    if (!endpoint) return false;
-
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 12000);
-      const res = await fetch(endpoint, {
-        method: "POST",
-        signal: controller.signal,
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({
-          action: "tts",
-          text: cleanText,
-          lang: "ar-EG",
-          voice: "ar-EG-ShakirNeural",
-          rate: this.voiceRate
-        })
-      });
-      clearTimeout(timeoutId);
-
-      if (!res.ok || seq !== this._speechSeq) return false;
-
-      const cType = (res.headers.get("content-type") || "").toLowerCase();
-      let audioSrc = "";
-      let shouldRevoke = false;
-
-      if (cType.startsWith("audio/")) {
-        const blob = await res.blob();
-        audioSrc = URL.createObjectURL(blob);
-        shouldRevoke = true;
-      } else {
-        const data = await res.json().catch(() => null);
-        audioSrc = data?.audioUrl || data?.dataUrl || (data?.audioBase64 ? `data:audio/mpeg;base64,${data.audioBase64}` : "");
-      }
-
-      if (!audioSrc || seq !== this._speechSeq) {
-        if (shouldRevoke && audioSrc) URL.revokeObjectURL(audioSrc);
-        return false;
-      }
-
-      const audio = new Audio(audioSrc);
-      audio.playbackRate = Math.min(1.5, Math.max(0.75, this.voiceRate || 1.0));
-      this.activeAudio = audio;
-
-      const finish = () => {
-        if (shouldRevoke) {
-          try { URL.revokeObjectURL(audioSrc); } catch (_) {}
-        }
-        if (this.activeAudio === audio) this.activeAudio = null;
-        if (seq === this._speechSeq) {
-          this.isSpeaking = false;
-          if (typeof onComplete === "function") onComplete();
-        }
-      };
-
-      audio.onended = finish;
-      audio.onerror = finish;
-      await audio.play();
-      return true;
-    } catch (_) {
-      return false;
-    }
   }
 
   speakArabic(text, force = false, onComplete = null) {
@@ -2998,37 +2900,36 @@ class KaramAiAssistant {
         if (typeof onComplete === "function") onComplete();
         return;
       }
+      if (!("speechSynthesis" in window)) {
+        if (typeof onComplete === "function") onComplete();
+        return;
+      }
 
       this.stopSpeaking();
       const seq = ++this._speechSeq;
-      const clean = this.prepareEgyptianSpeechText(text || "");
+      const clean = this.prepareSpeechText(text || "");
 
       if (!clean) {
         if (typeof onComplete === "function") onComplete();
         return;
       }
 
+      // تقسيم على نهاية الجمل فقط (وليس عند كل فاصلة) لمنع التقطيع وتكرار أول جملة في Android WebView
+      const chunks = (clean.match(/[^.؟!\n]{1,220}(?:[.؟!\n]|$)/g) || [clean])
+        .map((c) => c.trim())
+        .filter(Boolean);
+
       this.isSpeaking = true;
       if (this.isLiveActive) {
-        this.updateLiveState("speaking", "Karam AI بيتكلم...");
+        this.updateLiveState("speaking", "Karam AI يتحدث...");
       }
 
-      const startBrowserTts = () => {
+      this._speechTimer = setTimeout(() => {
         if (seq !== this._speechSeq || !this.isSpeaking) return;
-        if (!("speechSynthesis" in window)) {
-          this.isSpeaking = false;
-          if (typeof onComplete === "function") onComplete();
-          return;
-        }
 
-        // إعادة فحص الأصوات لو لم تكن قد حُمّلت عند بدء التطبيق (شائع في Android WebView)
         if (!this.arabicVoice) {
           this.initSpeechSynthesis();
         }
-
-        const chunks = (clean.match(/[^.،؟!\n]{1,130}(?:[.،؟!\n]|$)/g) || [clean])
-          .map((c) => c.trim())
-          .filter(Boolean);
 
         let idx = 0;
         const speakNext = () => {
@@ -3039,16 +2940,10 @@ class KaramAiAssistant {
             }
             return;
           }
-
           const u = new SpeechSynthesisUtterance(chunks[idx]);
-          // إجبار اللغة على العامية المصرية ar-EG
-          u.lang = "ar-EG";
-          if (this.arabicVoice) {
-            u.voice = this.arabicVoice;
-          }
+          u.lang = this.arabicVoice?.lang || "ar-EG";
+          if (this.arabicVoice) u.voice = this.arabicVoice;
           u.rate = this.voiceRate;
-          u.pitch = 1.0;
-
           u.onend = () => {
             if (seq !== this._speechSeq) return;
             idx++;
@@ -3061,19 +2956,8 @@ class KaramAiAssistant {
           };
           window.speechSynthesis.speak(u);
         };
-
         speakNext();
-      };
-
-      // تأخير 120ms لمنع تداخل cancel() وتكرار أول جملة في Android WebView
-      this._speechTimer = setTimeout(async () => {
-        if (seq !== this._speechSeq || !this.isSpeaking) return;
-        if (this.cloudTtsUrl) {
-          const playedCloud = await this.tryPlayCloudEgyptianTts(clean, seq, onComplete);
-          if (playedCloud || seq !== this._speechSeq) return;
-        }
-        startBrowserTts();
-      }, 120);
+      }, 150);
     } catch (_) {
       this.isSpeaking = false;
       if (typeof onComplete === "function") onComplete();
@@ -3086,13 +2970,6 @@ class KaramAiAssistant {
     if (this._speechTimer) {
       clearTimeout(this._speechTimer);
       this._speechTimer = null;
-    }
-    if (this.activeAudio) {
-      try {
-        this.activeAudio.pause();
-        this.activeAudio.src = "";
-      } catch (_) {}
-      this.activeAudio = null;
     }
     try { window.speechSynthesis?.cancel(); } catch (_) {}
   }
