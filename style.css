@@ -712,17 +712,16 @@ button, select, input, textarea {
 }
 
 .model-avatar {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-strong);
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 30% 30%, rgba(56, 189, 248, 0.14), rgba(24, 26, 31, 0.92));
+  border: 1px solid rgba(255, 255, 255, 0.11);
   flex-shrink: 0;
   margin-top: 2px;
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: 15px 15px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235b9cf6' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 4v16'/%3E%3Cpath d='M18 4L9 12l9 8'/%3E%3C/svg%3E");
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .model-avatar i {

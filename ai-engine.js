@@ -1978,14 +1978,14 @@ class KaramAiAssistant {
         ? "تنبيه: المستخدم لصق كوداً برمجياً للمراجعة أو الإصلاح. أجب بالتحليل والكود المصحح فقط دون إطلاق أي وسم [[WORKSPACE_ACTION:...]]."
         : "";
       const liveInstruction = isFromLive
-        ? "أنت الآن في وضع محادثة صوتية حية (Karam Live). أجب باللغة العربية بأسلوب طبيعي ومباشر ومختصر يناسب الاستماع الصوتي، وتجنب الرموز المعقدة أو الأكواد الطويلة إلا إذا طُلبت."
+        ? "أنت الآن في وضع محادثة صوتية حية (Karam Live). اسمك هو \"Karam AI\" (كرم إيه آي) فقط. أجب باللغة العربية بأسلوب طبيعي ومباشر ومختصر يناسب الاستماع الصوتي، وتجنب الرموز المعقدة أو الأكواد الطويلة إلا إذا طُلبت."
         : "";
 
       const finalSystemInstruction =
         [baseProfile, customPrompt, workspacePrompt, codeReviewHint, liveInstruction]
           .filter(Boolean)
           .join("\n\n---\n") ||
-        "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI. أجب باللغة العربية بوضوح وتنظيم واحترافية.";
+        "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI (كرم إيه آي). أجب باللغة العربية بوضوح وتنظيم واحترافية.";
 
       const data = await this.requestModelWithFallback(
         activeModel,
@@ -1997,11 +1997,12 @@ class KaramAiAssistant {
       typingNode?.remove();
       typingNode = null;
 
-      const rawReplyText =
+      const rawReplyText = (
         data?.candidates?.[0]?.content?.parts
           ?.map((p) => p.text || "")
           .join("")
-          .trim() || "لم يتم استلام رد من النموذج.";
+          .trim() || "لم يتم استلام رد من النموذج."
+      ).replace(/كرم\s+[إأا]يهاب/g, "Karam AI (كرم إيه آي)");
 
       let replyText = await this.processWorkspaceDirectives(rawReplyText, userSentCode);
       if (liveSearchSourcesBlock && !isFromLive) {
@@ -3476,6 +3477,9 @@ class KaramAiAssistant {
       .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
       // إزالة الضحك المكرر (ههههههه / خخخخ) لمنع نطق "هَهَ"
       .replace(/(?:^|\s)(?:ه{3,}|خ{3,}|ها\s*ها(?:\s*ها)*)(?=\s|[.،؟!,]|$)/g, " ")
+      // ضبط نطق الاسم الرسمي بسلاسة في القراءة الصوتية العربية
+      .replace(/\bKaram\s*AI\b/gi, "كرم إيه آي")
+      .replace(/\bKaram\s*Live\b/gi, "كرم لايف")
       .replace(/\s+/g, " ")
       .trim();
 
