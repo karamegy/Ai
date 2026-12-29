@@ -190,7 +190,14 @@ class KaramAiFirebaseManager {
           ]);
 
           window.dispatchEvent(new CustomEvent("karamAuthStateChanged", {
-            detail: { loggedIn: true, uid: user.uid, email: user.email || "", isOwner: owner, chats }
+            detail: {
+              loggedIn: true,
+              uid: user.uid,
+              email: user.email || "",
+              isOwner: owner,
+              chats,
+              mediaQuota: this.userProfileData?.mediaQuota || null
+            }
           }));
         } catch (syncErr) {
           console.warn("Post-login sync warning:", syncErr?.message);
@@ -510,6 +517,25 @@ class KaramAiFirebaseManager {
       return false;
     }
   }
+
+  async saveMediaQuota(quota) {
+    if (!this.currentUser || !quota || !quota.date) return false;
+    try {
+      const clean = {
+        date: String(quota.date),
+        images: Math.max(0, Number(quota.images) || 0),
+        videos: Math.max(0, Number(quota.videos) || 0),
+        updatedAt: new Date().toISOString()
+      };
+      await setDoc(doc(db, "users", this.currentUser.uid), { mediaQuota: clean }, { merge: true });
+      if (!this.userProfileData) this.userProfileData = {};
+      this.userProfileData.mediaQuota = clean;
+      return true;
+    } catch (err) {
+      console.warn("Save media quota warning:", err.message);
+      return false;
+    }
+  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -517,10 +543,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.KaramFirebase = {
     isLoggedIn: () => Boolean(manager.currentUser),
+    getUserUid: () => manager.currentUser?.uid || "",
     getUserEmail: () => manager.currentUser?.email || "",
     isOwner: () => isOwnerEmail(manager.currentUser?.email),
     getAiSettings: () => manager.userProfileData?.aiSettings || null,
     saveAiSettings: (s) => manager.saveAiSettings(s),
+    getMediaQuota: () => manager.userProfileData?.mediaQuota || null,
+    saveMediaQuota: (q) => manager.saveMediaQuota(q),
     saveChatSession: (c) => manager.saveChatSession(c),
     loadChatSessions: () => manager.loadChatSessions(),
     deleteChatSession: (id) => manager.deleteChatSession(id),

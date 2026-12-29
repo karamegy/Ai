@@ -15,6 +15,8 @@ const MEDIA_WORKER_URL = "https://karam-media.eelkady188.workers.dev/";
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const FLASH_MODEL = "gemini-3-flash-preview";
 const OWNER_EMAIL = "haretg@gmail.com";
+const DAILY_IMAGE_QUOTA = 2;
+const DAILY_VIDEO_QUOTA = 2;
 const CODE_FENCE = "\x60\x60\x60";
 
 function isOwnerEmail(email) {
@@ -98,7 +100,157 @@ class KaramAiAssistant {
   }
 
   isOwnerUser() {
-    return isOwnerEmail(this.userEmail) || Boolean(window.KaramFirebase?.isOwner?.());
+    const id = this.getMediaUserIdentity();
+    return id.isOwner || Boolean(window.KaramFirebase?.isOwner?.());
+  }
+
+  getLocalTodayKey() {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  }
+
+  getMediaUserIdentity() {
+    let email = String(window.KaramFirebase?.getUserEmail?.() || this.userEmail || "").trim();
+    if (!email) {
+      try {
+        const rawNative = localStorage.getItem("shabramant_karam_native_user");
+        if (rawNative) {
+          const parsed = JSON.parse(rawNative);
+          if (parsed && parsed.email) {
+            email = String(parsed.email).trim();
+          }
+        }
+      } catch (_) {}
+    }
+    const cleanEmail = email.toLowerCase();
+    const signedIn = Boolean(cleanEmail) || Boolean(window.KaramFirebase?.isLoggedIn?.());
+    return {
+      signedIn,
+      email: cleanEmail,
+      accountKey: cleanEmail || String(window.KaramFirebase?.getUserUid?.() || "").trim(),
+      isOwner: isOwnerEmail(cleanEmail) || Boolean(window.KaramFirebase?.isOwner?.())
+    };
+  }
+
+  getQuotaStorageKey(accountKey) {
+    return `karam_media_quota_v1_${accountKey || "guest"}`;
+  }
+
+  readDailyMediaQuota(accountKey, cloudQuota = null) {
+    const today = this.getLocalTodayKey();
+    let localObj = { date: today, images: 0, videos: 0 };
+    try {
+      const raw = localStorage.getItem(this.getQuotaStorageKey(accountKey));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.date === today) {
+          localObj = {
+            date: today,
+            images: Math.max(0, Number(parsed.images) || 0),
+            videos: Math.max(0, Number(parsed.videos) || 0)
+          };
+        }
+      }
+    } catch (_) {}
+
+    const cloud = cloudQuota || window.KaramFirebase?.getMediaQuota?.() || null;
+    if (cloud && cloud.date === today) {
+      localObj.images = Math.max(localObj.images, Math.max(0, Number(cloud.images) || 0));
+      localObj.videos = Math.max(localObj.videos, Math.max(0, Number(cloud.videos) || 0));
+    }
+    return localObj;
+  }
+
+  saveLocalMediaQuota(accountKey, quotaObj) {
+    try {
+      localStorage.setItem(this.getQuotaStorageKey(accountKey), JSON.stringify(quotaObj));
+    } catch (_) {}
+  }
+
+  syncCloudMediaQuota(cloudQuota = null) {
+    const id = this.getMediaUserIdentity();
+    if (!id.signedIn || !id.accountKey || id.isOwner) {
+      this.updateSidebarQuotaBadge();
+      return;
+    }
+    const merged = this.readDailyMediaQuota(id.accountKey, cloudQuota);
+    this.saveLocalMediaQuota(id.accountKey, merged);
+    this.updateSidebarQuotaBadge();
+  }
+
+  checkMediaQuota(kind = "image") {
+    const isVideo = kind === "video";
+    const id = this.getMediaUserIdentity();
+
+    if (!id.signedIn) {
+      return {
+        allowed: false,
+        requireLogin: true,
+        message: `🔒 يرجى تسجيل الدخول بحساب جوجل أولاً من القائمة الجانبية (☰ ← المزامنة بحساب جوجل) لاستخدام ميزة توليد وتعديل الصور والفيديو (متاح ${DAILY_IMAGE_QUOTA} صورة و ${DAILY_VIDEO_QUOTA} فيديو يومياً لكل حساب).`
+      };
+    }
+
+    if (id.isOwner) {
+      return { allowed: true, isOwner: true, remaining: Infinity };
+    }
+
+    const quota = this.readDailyMediaQuota(id.accountKey);
+    const used = isVideo ? quota.videos : quota.images;
+    const limit = isVideo ? DAILY_VIDEO_QUOTA : DAILY_IMAGE_QUOTA;
+
+    if (used >= limit) {
+      const label = isVideo ? "توليد وتعديل الفيديو" : "توليد وتعديل الصور";
+      const unit = isVideo ? "فيديو" : "صورة";
+      return {
+        allowed: false,
+        remaining: 0,
+        message: `⏳ لقد استنفدت حصتك اليومية من ${label} (${used} من ${limit} ${unit} اليوم).\nتتجدد حصتك تلقائياً كل 24 ساعة (منتصف الليل)، ويمكنك متابعة المحادثة النصية والبحث وخدمات Google Workspace بشكل طبيعي.`
+      };
+    }
+
+    return {
+      allowed: true,
+      isOwner: false,
+      remaining: Math.max(0, limit - used)
+    };
+  }
+
+  consumeMediaQuota(kind = "image") {
+    const id = this.getMediaUserIdentity();
+    if (!id.signedIn || !id.accountKey || id.isOwner) {
+      this.updateSidebarQuotaBadge();
+      return;
+    }
+    const quota = this.readDailyMediaQuota(id.accountKey);
+    if (kind === "video") {
+      quota.videos = Math.min(DAILY_VIDEO_QUOTA, quota.videos + 1);
+    } else {
+      quota.images = Math.min(DAILY_IMAGE_QUOTA, quota.images + 1);
+    }
+    this.saveLocalMediaQuota(id.accountKey, quota);
+    if (window.KaramFirebase?.saveMediaQuota) {
+      window.KaramFirebase.saveMediaQuota(quota).catch(() => {});
+    }
+    this.updateSidebarQuotaBadge();
+  }
+
+  updateSidebarQuotaBadge() {
+    const statusEl = document.querySelector("#user-profile .sync-status");
+    if (!statusEl) return;
+    const id = this.getMediaUserIdentity();
+    if (!id.signedIn) {
+      statusEl.textContent = "متصل بالسحابة";
+      return;
+    }
+    if (id.isOwner) {
+      statusEl.textContent = "✦ حصة وسائط مفتوحة (أدمن)";
+      return;
+    }
+    const q = this.readDailyMediaQuota(id.accountKey);
+    const remImg = Math.max(0, DAILY_IMAGE_QUOTA - q.images);
+    const remVid = Math.max(0, DAILY_VIDEO_QUOTA - q.videos);
+    statusEl.textContent = `متبقي اليوم: 🖼️ ${remImg}/${DAILY_IMAGE_QUOTA} • 🎬 ${remVid}/${DAILY_VIDEO_QUOTA}`;
   }
 
   init() {
@@ -113,6 +265,7 @@ class KaramAiAssistant {
     if (preloaded) {
       this.applySettings(preloaded);
     }
+    this.syncCloudMediaQuota();
   }
 
   initMobileViewportFix() {
@@ -409,6 +562,12 @@ class KaramAiAssistant {
       return { status: "error", message: "يرجى إدخال وصف الصورة أو الفيديو." };
     }
 
+    const quotaKind = type === "video" ? "video" : "image";
+    const quotaCheck = this.checkMediaQuota(quotaKind);
+    if (!quotaCheck.allowed) {
+      return { status: "error", message: quotaCheck.message };
+    }
+
     const controller = new AbortController();
     const timeoutMs = type === "video" ? 120000 : 75000;
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -446,6 +605,7 @@ class KaramAiAssistant {
       if (res.ok && contentType.startsWith("image/")) {
         const imgBlob = await res.blob();
         const directDataUrl = await this.blobToDataUrl(imgBlob);
+        this.consumeMediaQuota("image");
         return {
           mediaWorkerResult: true,
           mediaType: "image",
@@ -458,6 +618,7 @@ class KaramAiAssistant {
       if (res.ok && contentType.startsWith("video/")) {
         const vidBlob = await res.blob();
         const blobVideoUrl = URL.createObjectURL(vidBlob);
+        this.consumeMediaQuota("video");
         return {
           mediaWorkerResult: true,
           mediaType: "video",
@@ -520,6 +681,7 @@ class KaramAiAssistant {
         data.dataUrl = await this.overlayTextOnImage(data.dataUrl, textToOverlay);
       }
 
+      this.consumeMediaQuota(quotaKind);
       return {
         mediaWorkerResult: true,
         mediaType: type === "video" ? "video" : "image",
@@ -3477,6 +3639,7 @@ class KaramAiAssistant {
       this.model = resolveValidModel(storedModel, owner);
       localStorage.setItem(this.keys.model, this.model);
       this.syncSettingsToInputs();
+      this.syncCloudMediaQuota(e.detail?.mediaQuota || null);
 
       const cloudChats = e.detail?.chats || [];
       if (cloudChats.length > 0) {

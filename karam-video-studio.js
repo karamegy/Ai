@@ -493,6 +493,14 @@
 
     // ================= إرسال الصورة المرفقة إلى Cloudflare Worker + Hugging Face =================
     async editImageWithCloudflareAI(sourceDataUrl, instructionText, aiInstance = null) {
+      const ai = aiInstance || window.KaramAI;
+      if (ai && typeof ai.checkMediaQuota === "function") {
+        const qCheck = ai.checkMediaQuota("image");
+        if (!qCheck.allowed) {
+          return { ok: false, error: qCheck.message };
+        }
+      }
+
       const workerUrl = this.getWorkerUrl(aiInstance);
       if (!workerUrl) {
         return { ok: false, error: "رابط خادم Cloudflare Worker غير مضبوط." };
@@ -531,6 +539,7 @@
         if (res.ok && contentType.startsWith("image/")) {
           const imgBlob = await res.blob();
           const directDataUrl = await this.blobToDataUrl(imgBlob);
+          if (ai && typeof ai.consumeMediaQuota === "function") ai.consumeMediaQuota("image");
           return {
             ok: true,
             dataUrl: directDataUrl,
@@ -578,6 +587,7 @@
           return { ok: false, error: "لم يُرجع خادم Cloudflare الصورة المعدلة." };
         }
 
+        if (ai && typeof ai.consumeMediaQuota === "function") ai.consumeMediaQuota("image");
         return {
           ok: true,
           dataUrl: resultDataUrl,
@@ -598,6 +608,14 @@
 
     // ================= إرسال إطارات الفيديو المرفق إلى Cloudflare + Hugging Face =================
     async editVideoFramesWithCloudflareAI(framesDataUrls, instructionText, aiInstance = null) {
+      const ai = aiInstance || window.KaramAI;
+      if (ai && typeof ai.checkMediaQuota === "function") {
+        const qCheck = ai.checkMediaQuota("video");
+        if (!qCheck.allowed) {
+          return { ok: false, error: qCheck.message };
+        }
+      }
+
       const workerUrl = this.getWorkerUrl(aiInstance);
       if (!workerUrl) {
         return { ok: false, error: "رابط خادم Cloudflare Worker غير مضبوط." };
@@ -654,6 +672,7 @@
           return { ok: false, error: "لم يُرجع خادم Cloudflare إطارات الفيديو المعدلة." };
         }
 
+        if (ai && typeof ai.consumeMediaQuota === "function") ai.consumeMediaQuota("video");
         return {
           ok: true,
           editedFrames,
