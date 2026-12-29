@@ -352,18 +352,67 @@ window.KaramWorkspace = (() => {
   }
 
   // ================= 5. مهام جوجل (Google Tasks) =================
+  function parseTaskDueAndTime(rawDue, explicitTime = "") {
+    const cleanTime = String(explicitTime || "").trim();
+    if (!rawDue) {
+      return { dueIsoUtc: "", dateLabel: "", timeLabel: cleanTime };
+    }
+    const normalized = String(rawDue)
+      .trim()
+      .replace(/[٠-٩]/g, (d) => "0123456789"["٠١٢٣٤٥٦٧٨٩".indexOf(d)]);
+
+    const match = normalized.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{1,2}):(\d{2}))?/);
+    if (match) {
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
+      const hasClock = match[4] !== undefined && match[5] !== undefined;
+      const hour = hasClock ? Number(match[4]) : 12;
+      const minute = hasClock ? Number(match[5]) : 0;
+
+      // Google Tasks API يحفظ التاريخ فقط في حقل due ويتجاهل جزء الساعة؛ نرسل التاريخ المحلي مباشرة كـ UTC منتصف الليل لتجنب ترحيل اليوم
+      const dueIsoUtc = `${match[1]}-${match[2]}-${match[3]}T00:00:00.000Z`;
+      const localDateObj = new Date(year, month - 1, day, hour, minute, 0);
+      const dateLabel = isNaN(localDateObj.getTime())
+        ? `${match[1]}-${match[2]}-${match[3]}`
+        : localDateObj.toLocaleDateString("ar-EG", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+
+      let timeLabel = cleanTime;
+      if (!timeLabel && hasClock && !isNaN(localDateObj.getTime())) {
+        timeLabel = localDateObj.toLocaleTimeString("ar-EG", { hour: "numeric", minute: "2-digit" });
+      }
+      return { dueIsoUtc, dateLabel, timeLabel };
+    }
+
+    const fallbackDate = new Date(normalized);
+    if (isNaN(fallbackDate.getTime())) {
+      return { dueIsoUtc: "", dateLabel: "", timeLabel: cleanTime };
+    }
+    const pad = (n) => String(n).padStart(2, "0");
+    const dueIsoUtc = `${fallbackDate.getFullYear()}-${pad(fallbackDate.getMonth() + 1)}-${pad(fallbackDate.getDate())}T00:00:00.000Z`;
+    const dateLabel = fallbackDate.toLocaleDateString("ar-EG", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+    const timeLabel = cleanTime || fallbackDate.toLocaleTimeString("ar-EG", { hour: "numeric", minute: "2-digit" });
+    return { dueIsoUtc, dateLabel, timeLabel };
+  }
+
   async function createTask(params = {}) {
     const title = params.title;
     if (!title) {
       throw new Error("يرجى تحديد عنوان المهمة.");
     }
     const tasklist = params.tasklist || "@default";
-    const payload = { title: String(title) };
-    if (params.notes) payload.notes = String(params.notes);
-    if (params.due) {
-      const dueDate = new Date(params.due);
-      if (!isNaN(dueDate.getTime())) payload.due = dueDate.toISOString();
+    const { dueIsoUtc, dateLabel, timeLabel } = parseTaskDueAndTime(params.due, params.time);
+
+    const payload = { title: String(title).trim() };
+    let finalNotes = params.notes ? String(params.notes).trim() : "";
+    if (timeLabel) {
+      const timeTag = `⏰ الوقت المحدد: ${timeLabel}`;
+      if (!finalNotes.includes(timeLabel) && !payload.title.includes(timeLabel)) {
+        finalNotes = finalNotes ? `${timeTag}\n${finalNotes}` : timeTag;
+      }
     }
+    if (finalNotes) payload.notes = finalNotes;
+    if (dueIsoUtc) payload.due = dueIsoUtc;
 
     const task = await googleFetch(
       `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(tasklist)}/tasks`,
@@ -371,11 +420,24 @@ window.KaramWorkspace = (() => {
       payload
     );
 
+    const taskUrl = task.webViewLink || "https://tasks.google.com/tasks/";
+    let message = `تمت إضافة المهمة "${task.title}" في مهام جوجل بنجاح.`;
+    if (dateLabel && timeLabel) {
+      message = `تمت إضافة المهمة "${task.title}" في مهام جوجل ليوم ${dateLabel} (⏰ ${timeLabel}) بنجاح.`;
+    } else if (dateLabel) {
+      message = `تمت إضافة المهمة "${task.title}" في مهام جوجل ليوم ${dateLabel} بنجاح.`;
+    } else if (timeLabel) {
+      message = `تمت إضافة المهمة "${task.title}" في مهام جوجل (⏰ ${timeLabel}) بنجاح.`;
+    }
+
     return {
       status: "success",
       service: "Google Tasks",
       taskId: task.id,
-      message: `تمت إضافة المهمة "${task.title}" في مهام جوجل بنجاح.`
+      due: task.due || dueIsoUtc || "",
+      time: timeLabel || "",
+      url: taskUrl,
+      message
     };
   }
 
@@ -392,12 +454,14 @@ window.KaramWorkspace = (() => {
     return {
       status: "success",
       service: "Google Tasks",
+      url: "https://tasks.google.com/tasks/",
       tasks: (data.items || []).map((t) => ({
         id: t.id,
         title: t.title || "مهمة بدون عنوان",
         notes: t.notes || "",
         status: t.status || "needsAction",
-        due: t.due || ""
+        due: t.due || "",
+        url: t.webViewLink || "https://tasks.google.com/tasks/"
       }))
     };
   }
@@ -417,6 +481,7 @@ window.KaramWorkspace = (() => {
       status: "success",
       service: "Google Tasks",
       taskId: task.id,
+      url: task.webViewLink || "https://tasks.google.com/tasks/",
       message: `تم تحديد المهمة "${task.title}" كمكتملة.`
     };
   }

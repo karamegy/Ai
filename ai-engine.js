@@ -783,7 +783,7 @@ class KaramAiAssistant {
         '2) المستندات: [[WORKSPACE_ACTION:{"tool":"createGoogleDoc","params":{"title":"عنوان المستند","content":"المحتوى"}}]] | [[WORKSPACE_ACTION:{"tool":"appendToGoogleDoc","params":{"documentId":"ID","text":"النص"}}]]',
         '3) الجداول: [[WORKSPACE_ACTION:{"tool":"createGoogleSheet","params":{"title":"اسم الجدول","headers":["عمود1","عمود2"],"rows":[["قيمة1","قيمة2"]]}}]] | [[WORKSPACE_ACTION:{"tool":"appendSheetRow","params":{"spreadsheetId":"ID","rowValues":["قيمة1","قيمة2"]}}]] | [[WORKSPACE_ACTION:{"tool":"readSheetRows","params":{"spreadsheetId":"ID","range":"A1:Z50"}}]]',
         '4) درايف: [[WORKSPACE_ACTION:{"tool":"listDriveFiles","params":{"query":"كلمة البحث","pageSize":10}}]] | [[WORKSPACE_ACTION:{"tool":"listDriveActivity","params":{"pageSize":10}}]]',
-        `5) المهام: [[WORKSPACE_ACTION:{"tool":"createTask","params":{"title":"عنوان المهمة","notes":"ملاحظات","due":"${sampleStart}"}}]] | [[WORKSPACE_ACTION:{"tool":"listTasks","params":{"maxResults":10}}]] | [[WORKSPACE_ACTION:{"tool":"completeTask","params":{"taskId":"ID"}}]]`,
+        `5) المهام (ملاحظة: مهام جوجل تعرض رابط الفتح المباشر تلقائياً بعد التنفيذ، وتحفظ اليوم في حقل الاستحقاق والساعة في الملاحظات؛ وإذا طلب المستخدم مهام جوجل تحديداً فلا تستبدلها بالتقويم إلا إذا طلب منبهاً/موعداً بالتقويم أيضاً): [[WORKSPACE_ACTION:{"tool":"createTask","params":{"title":"عنوان المهمة","notes":"ملاحظات وتفاصيل","due":"${sampleStart}","time":"12:00 م"}}]] | [[WORKSPACE_ACTION:{"tool":"listTasks","params":{"maxResults":10}}]] | [[WORKSPACE_ACTION:{"tool":"completeTask","params":{"taskId":"ID"}}]]`,
         '6) العروض التقديمية: [[WORKSPACE_ACTION:{"tool":"createGoogleSlide","params":{"title":"عنوان العرض","firstSlideTitle":"عنوان الشريحة","firstSlideBody":"نص الشريحة"}}]] | [[WORKSPACE_ACTION:{"tool":"addSlidePage","params":{"presentationId":"ID","title":"العنوان","bodyText":"النص"}}]]',
         '7) متجر بلاي وفحص الروابط: [[WORKSPACE_ACTION:{"tool":"listPlayAppReviews","params":{"packageName":"io.github.karamegy.Ton2","maxResults":10}}]] | [[WORKSPACE_ACTION:{"tool":"checkUrlSafety","params":{"uri":"https://..."}}]]'
       );
@@ -918,13 +918,25 @@ class KaramAiAssistant {
 
     if (Array.isArray(res.tasks)) {
       if (res.tasks.length === 0) {
-        return "✅ لا توجد مهام حالية في Google Tasks.";
+        return "✅ لا توجد مهام حالية في Google Tasks.\n[فتح مهام جوجل](https://tasks.google.com/tasks/)";
       }
       const lines = res.tasks.map((t, i) => {
         const done = t.status === "completed" ? "✔️" : "⬜";
-        return `${i + 1}. ${done} **${t.title}**${t.notes ? ` — ${t.notes}` : ""}`;
+        let dueTag = "";
+        if (t.due) {
+          const dm = String(t.due).match(/^(\d{4})-(\d{2})-(\d{2})/);
+          if (dm) {
+            const dObj = new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]));
+            dueTag = !isNaN(dObj.getTime())
+              ? ` (${dObj.toLocaleDateString("ar-EG", { dateStyle: "medium" })})`
+              : ` (${dm[1]}-${dm[2]}-${dm[3]})`;
+          }
+        }
+        const titlePart = t.url ? `[${t.title}](${t.url})` : `**${t.title}**`;
+        const notesPart = t.notes ? ` — ${t.notes.replace(/\s*\n\s*/g, " • ")}` : "";
+        return `${i + 1}. ${done} ${titlePart}${dueTag}${notesPart}`;
       });
-      return `📋 **قائمة مهامك:**\n${lines.join("\n")}`;
+      return `📋 **قائمة مهامك:**\n${lines.join("\n")}\n\n[فتح مهام جوجل](${res.url || "https://tasks.google.com/tasks/"})`;
     }
 
     if (Array.isArray(res.files)) {
@@ -969,7 +981,8 @@ class KaramAiAssistant {
 
     let out = res.message ? `✅ ${res.message}` : JSON.stringify(res, null, 2);
     if (res.url) {
-      out += `\n[فتح في Google Workspace](${res.url})`;
+      const linkLabel = res.service === "Google Tasks" ? "فتح في مهام جوجل" : "فتح في Google Workspace";
+      out += `\n[${linkLabel}](${res.url})`;
     }
     return out;
   }
@@ -1187,11 +1200,18 @@ class KaramAiAssistant {
           }
 
           if (toolName === "createTask" && params.due) {
-            const fixedDue = this.normalizeDateTime(params.due);
-            if (fixedDue) {
-              params.due = fixedDue;
+            const rawDue = String(params.due)
+              .trim()
+              .replace(/[٠-٩]/g, (d) => "0123456789"["٠١٢٣٤٥٦٧٨٩".indexOf(d)]);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(rawDue)) {
+              params.due = rawDue;
             } else {
-              delete params.due;
+              const fixedDue = this.normalizeDateTime(rawDue);
+              if (fixedDue) {
+                params.due = fixedDue;
+              } else {
+                delete params.due;
+              }
             }
           }
 

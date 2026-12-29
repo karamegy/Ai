@@ -131,13 +131,14 @@ window.KaramWorkspaceTools = (() => {
     // --- Tasks ---
     {
       name: "createTask",
-      description: "إضافة مهمة جديدة إلى قائمة مهام جوجل (Google Tasks).",
+      description: "إضافة مهمة جديدة إلى قائمة مهام جوجل (Google Tasks) مع التاريخ والوقت والملاحظات وإرجاع رابط فتح المهمة.",
       parameters: {
         type: "OBJECT",
         properties: {
           title: { type: "STRING", description: "عنوان المهمة" },
-          notes: { type: "STRING", description: "ملاحظات المهمة (اختياري)" },
-          due: { type: "STRING", description: "تاريخ الاستحقاق بصيغة ISO (اختياري)" }
+          notes: { type: "STRING", description: "ملاحظات وتفاصيل المهمة (اختياري)" },
+          due: { type: "STRING", description: "تاريخ ووقت الاستحقاق بصيغة ISO (اختياري)" },
+          time: { type: "STRING", description: "الوقت المحدد للمهمة مثل 12:00 م أو 5:00 م (اختياري)" }
         },
         required: ["title"]
       }
@@ -444,7 +445,11 @@ window.KaramWorkspaceTools = (() => {
     }
     const addTaskMatch = clean.match(/^(?:اضف|أضف|سجل)\s+مهم[ةه]\s+(.+)/i);
     if (addTaskMatch) {
-      return await execute("createTask", { title: addTaskMatch[1].trim() });
+      const body = addTaskMatch[1].trim();
+      const hasDateTimeOrDetails = /(\d{1,2}\s*[:.]\s*\d{2}|الساع[ةه]|صباح|مساء|ظهر|عصر|مغرب|عشاء|غد[ااً]|بكر[ةه]|اليوم|النهارد[ةه]|تفاصيل|ملاحظات|موعد|يوم\s+(?:السبت|الأحد|الاحد|الإثنين|الاثنين|الثلاثاء|الأربعاء|الاربعاء|الخميس|الجمعة))/i.test(body);
+      if (!hasDateTimeOrDetails) {
+        return await execute("createTask", { title: body });
+      }
     }
 
     // عرض المواعيد القادمة
