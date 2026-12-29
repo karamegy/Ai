@@ -1,4 +1,4 @@
-name: Build Android Native APK & AAB (Karam AI v1.0.1)
+name: Build Android Native APK & AAB (Karam AI v1.0.2)
 
 on:
   workflow_dispatch:
@@ -186,9 +186,18 @@ jobs:
               }
               wrapDirectPlugin();
 
-              // جسر التعرف الصوتي الأصلي (SpeechRecognition -> NativeSTT)
+              // جسر التعرف الصوتي الأصلي (SpeechRecognition -> NativeSTT) مع عزل الجلسات وبث مستوى الصوت
               var activeRecognizer = null;
+              var activeSttSeq = 0;
               var sttListenersBound = false;
+
+              function isCurrentSession(data) {
+                if (!activeRecognizer) return false;
+                if (data && typeof data.sessionId === "number" && activeSttSeq > 0) {
+                  return data.sessionId === activeSttSeq;
+                }
+                return true;
+              }
 
               function bindNativeSttListeners() {
                 if (sttListenersBound) return;
@@ -199,13 +208,23 @@ jobs:
                 }
                 sttListenersBound = true;
 
-                nativeSTT.addListener("sttStart", function() {
+                nativeSTT.addListener("sttStart", function(data) {
+                  if (!isCurrentSession(data)) return;
                   if (activeRecognizer && typeof activeRecognizer.onstart === "function") {
                     try { activeRecognizer.onstart(); } catch (e) {}
                   }
                 });
 
+                nativeSTT.addListener("sttRms", function(data) {
+                  if (!isCurrentSession(data)) return;
+                  var level = (data && typeof data.level === "number") ? data.level : 0;
+                  try {
+                    window.dispatchEvent(new CustomEvent("karamLiveRms", { detail: { level: level } }));
+                  } catch (e) {}
+                });
+
                 nativeSTT.addListener("sttPartial", function(data) {
+                  if (!isCurrentSession(data)) return;
                   if (activeRecognizer && typeof activeRecognizer.onresult === "function" && data && data.text) {
                     var item = [{ transcript: data.text, confidence: 0.85 }];
                     item.isFinal = false;
@@ -216,6 +235,7 @@ jobs:
                 });
 
                 nativeSTT.addListener("sttResult", function(data) {
+                  if (!isCurrentSession(data)) return;
                   if (activeRecognizer && typeof activeRecognizer.onresult === "function" && data && data.text) {
                     var item = [{ transcript: data.text, confidence: 0.95 }];
                     item.isFinal = true;
@@ -226,6 +246,7 @@ jobs:
                 });
 
                 nativeSTT.addListener("sttError", function(data) {
+                  if (!isCurrentSession(data)) return;
                   if (activeRecognizer && typeof activeRecognizer.onerror === "function") {
                     try {
                       activeRecognizer.onerror({ error: (data && data.error) ? data.error : "no-speech" });
@@ -233,9 +254,13 @@ jobs:
                   }
                 });
 
-                nativeSTT.addListener("sttEnd", function() {
+                nativeSTT.addListener("sttEnd", function(data) {
+                  if (!isCurrentSession(data)) return;
                   var rec = activeRecognizer;
                   activeRecognizer = null;
+                  try {
+                    window.dispatchEvent(new CustomEvent("karamLiveRms", { detail: { level: 0 } }));
+                  } catch (e) {}
                   if (rec && typeof rec.onend === "function") {
                     try { rec.onend(); } catch (e) {}
                   }
@@ -255,12 +280,16 @@ jobs:
 
               NativeSpeechRecognition.prototype.start = function() {
                 var self = this;
+                var mySeq = ++activeSttSeq;
                 activeRecognizer = self;
                 bindNativeSttListeners();
                 function tryStart(attempt) {
+                  if (mySeq !== activeSttSeq || activeRecognizer !== self) return;
                   var nativeSTT = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeSTT;
                   if (nativeSTT) {
-                    nativeSTT.start({ lang: self.lang || "ar-EG" }).catch(function() {
+                    nativeSTT.start({ lang: self.lang || "ar-EG", sessionId: mySeq, muteBeep: true }).catch(function() {
+                      if (mySeq !== activeSttSeq || activeRecognizer !== self) return;
+                      activeRecognizer = null;
                       if (typeof self.onerror === "function") self.onerror({ error: "not-allowed" });
                       if (typeof self.onend === "function") self.onend();
                     });
@@ -279,6 +308,8 @@ jobs:
               };
 
               NativeSpeechRecognition.prototype.abort = function() {
+                activeSttSeq++;
+                activeRecognizer = null;
                 var nativeSTT = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeSTT;
                 if (nativeSTT) {
                   nativeSTT.cancel().catch(function() {});
@@ -515,8 +546,8 @@ jobs:
               .replace(/compileSdk(?:Version)?\s+[^\r\n]+/, "compileSdkVersion 36")
               .replace(/minSdk(?:Version)?\s+[^\r\n]+/, "minSdkVersion 24")
               .replace(/targetSdk(?:Version)?\s+[^\r\n]+/, "targetSdkVersion 36")
-              .replace(/versionCode\s+\d+/, "versionCode 2")
-              .replace(/versionName\s+"[^"]*"/, "versionName \"1.0.1\"");
+              .replace(/versionCode\s+\d+/, "versionCode 3")
+              .replace(/versionName\s+"[^"]*"/, "versionName \"1.0.2\"");
             fs.writeFileSync("android/app/build.gradle", appGradle);
           '
 
@@ -544,6 +575,9 @@ jobs:
           import android.media.AudioManager;
           import android.net.Uri;
           import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.os.SystemClock;
           import android.speech.RecognitionListener;
           import android.speech.RecognizerIntent;
           import android.speech.SpeechRecognizer;
@@ -579,6 +613,76 @@ jobs:
 
           public class MainActivity extends BridgeActivity {
               private PermissionRequest pendingWebPermissionRequest = null;
+
+              private static final Handler AUDIO_GUARD_HANDLER = new Handler(Looper.getMainLooper());
+              private static boolean sttMutedMusic = false;
+              private static boolean sttMutedNotification = false;
+              private static boolean sttMutedSystem = false;
+
+              static synchronized void muteSttStartBeep(Context ctx) {
+                  if (ctx == null) return;
+                  AUDIO_GUARD_HANDLER.removeCallbacksAndMessages(null);
+                  AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                  if (am == null) return;
+                  try {
+                      if (!sttMutedMusic && !am.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                          am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0);
+                          sttMutedMusic = true;
+                      }
+                  } catch (Exception ignored) {}
+                  try {
+                      if (!sttMutedNotification && !am.isStreamMute(AudioManager.STREAM_NOTIFICATION)) {
+                          am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0);
+                          sttMutedNotification = true;
+                      }
+                  } catch (Exception ignored) {}
+                  try {
+                      if (!sttMutedSystem && !am.isStreamMute(AudioManager.STREAM_SYSTEM)) {
+                          am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0);
+                          sttMutedSystem = true;
+                      }
+                  } catch (Exception ignored) {}
+                  final Context appCtx = ctx.getApplicationContext();
+                  AUDIO_GUARD_HANDLER.postDelayed(() -> restoreSttMutedStreams(appCtx), 700L);
+              }
+
+              static synchronized void scheduleRestoreSttBeep(Context ctx, long delayMs) {
+                  if (ctx == null) return;
+                  if (!sttMutedMusic && !sttMutedNotification && !sttMutedSystem) return;
+                  AUDIO_GUARD_HANDLER.removeCallbacksAndMessages(null);
+                  final Context appCtx = ctx.getApplicationContext();
+                  AUDIO_GUARD_HANDLER.postDelayed(() -> restoreSttMutedStreams(appCtx), Math.max(0L, delayMs));
+              }
+
+              static synchronized void restoreSttMutedStreams(Context ctx) {
+                  AUDIO_GUARD_HANDLER.removeCallbacksAndMessages(null);
+                  if (ctx == null) return;
+                  AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                  if (am == null) {
+                      sttMutedMusic = false;
+                      sttMutedNotification = false;
+                      sttMutedSystem = false;
+                      return;
+                  }
+                  if (sttMutedMusic) {
+                      try { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0); } catch (Exception ignored) {}
+                      sttMutedMusic = false;
+                  }
+                  if (sttMutedNotification) {
+                      try { am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0); } catch (Exception ignored) {}
+                      sttMutedNotification = false;
+                  }
+                  if (sttMutedSystem) {
+                      try { am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0); } catch (Exception ignored) {}
+                      sttMutedSystem = false;
+                  }
+              }
+
+              @Override
+              public void onDestroy() {
+                  restoreSttMutedStreams(this);
+                  super.onDestroy();
+              }
 
               @SuppressWarnings("deprecation")
               private void applyEdgeToEdgeInsets() {
@@ -843,6 +947,7 @@ jobs:
 
                   private void speakInternal(String rawText, float rate, float pitch, String lang) {
                       if (tts == null) return;
+                      MainActivity.restoreSttMutedStreams(getContext());
                       try {
                           AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
                           if (am != null) {
@@ -948,6 +1053,10 @@ jobs:
               )
               public static class NativeSTTPlugin extends Plugin {
                   private SpeechRecognizer speechRecognizer;
+                  private int activeNativeSession = 0;
+                  private boolean isListeningActive = false;
+                  private boolean needsRecreate = false;
+                  private long lastRmsEmitMs = 0L;
 
                   @PluginMethod
                   public void start(PluginCall call) {
@@ -963,35 +1072,71 @@ jobs:
                       if (getPermissionState("microphone") == PermissionState.GRANTED) {
                           startListeningInternal(call);
                       } else {
+                          Integer sid = call.getInt("sessionId", 0);
                           JSObject err = new JSObject();
                           err.put("error", "not-allowed");
+                          if (sid != null && sid > 0) err.put("sessionId", sid);
                           notifyListeners("sttError", err);
-                          notifyListeners("sttEnd", new JSObject());
+                          JSObject endObj = new JSObject();
+                          if (sid != null && sid > 0) endObj.put("sessionId", sid);
+                          notifyListeners("sttEnd", endObj);
                           call.reject("Microphone permission denied");
                       }
                   }
 
                   private void startListeningInternal(PluginCall call) {
                       final String lang = call.getString("lang", "ar-EG");
+                      final Integer reqSession = call.getInt("sessionId", 0);
+                      final Boolean muteBeepOpt = call.getBoolean("muteBeep", true);
+                      final boolean shouldMuteBeep = muteBeepOpt == null || muteBeepOpt;
+
                       getActivity().runOnUiThread(() -> {
+                          final int nativeSession = ++activeNativeSession;
+                          final int clientSessionId = (reqSession != null && reqSession > 0) ? reqSession : nativeSession;
                           try {
-                              if (speechRecognizer != null) {
+                              if (speechRecognizer != null && (needsRecreate || isListeningActive)) {
+                                  try { speechRecognizer.cancel(); } catch (Exception ignored) {}
                                   try { speechRecognizer.destroy(); } catch (Exception ignored) {}
                                   speechRecognizer = null;
                               }
 
-                              speechRecognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
+                              if (speechRecognizer == null) {
+                                  speechRecognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
+                              }
+                              needsRecreate = false;
+                              isListeningActive = true;
+                              lastRmsEmitMs = 0L;
+
                               speechRecognizer.setRecognitionListener(new RecognitionListener() {
                                   @Override
                                   public void onReadyForSpeech(Bundle params) {
-                                      notifyListeners("sttStart", new JSObject());
+                                      if (nativeSession != activeNativeSession) return;
+                                      MainActivity.scheduleRestoreSttBeep(getContext(), 240L);
+                                      JSObject obj = new JSObject();
+                                      obj.put("sessionId", clientSessionId);
+                                      notifyListeners("sttStart", obj);
                                   }
 
                                   @Override
-                                  public void onBeginningOfSpeech() {}
+                                  public void onBeginningOfSpeech() {
+                                      if (nativeSession != activeNativeSession) return;
+                                      MainActivity.restoreSttMutedStreams(getContext());
+                                  }
 
                                   @Override
-                                  public void onRmsChanged(float rmsdB) {}
+                                  public void onRmsChanged(float rmsdB) {
+                                      if (nativeSession != activeNativeSession) return;
+                                      long now = SystemClock.uptimeMillis();
+                                      if (now - lastRmsEmitMs < 75L) return;
+                                      lastRmsEmitMs = now;
+                                      float normalized = (rmsdB + 2.0f) / 12.0f;
+                                      if (normalized < 0f) normalized = 0f;
+                                      if (normalized > 1f) normalized = 1f;
+                                      JSObject rmsObj = new JSObject();
+                                      rmsObj.put("level", Math.round(normalized * 100f) / 100.0);
+                                      rmsObj.put("sessionId", clientSessionId);
+                                      notifyListeners("sttRms", rmsObj);
+                                  }
 
                                   @Override
                                   public void onBufferReceived(byte[] buffer) {}
@@ -1001,41 +1146,63 @@ jobs:
 
                                   @Override
                                   public void onError(int error) {
+                                      if (nativeSession != activeNativeSession) return;
+                                      isListeningActive = false;
+                                      MainActivity.restoreSttMutedStreams(getContext());
+
                                       String errName = "no-speech";
                                       if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                                           errName = "not-allowed";
                                       } else if (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) {
                                           errName = "network";
-                                      } else if (error == SpeechRecognizer.ERROR_CLIENT) {
+                                      } else if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
                                           errName = "aborted";
+                                          needsRecreate = true;
+                                      } else if (error == SpeechRecognizer.ERROR_AUDIO) {
+                                          errName = "audio-capture";
+                                          needsRecreate = true;
                                       }
+
                                       JSObject errObj = new JSObject();
                                       errObj.put("error", errName);
+                                      errObj.put("sessionId", clientSessionId);
                                       notifyListeners("sttError", errObj);
-                                      notifyListeners("sttEnd", new JSObject());
+
+                                      JSObject endObj = new JSObject();
+                                      endObj.put("sessionId", clientSessionId);
+                                      notifyListeners("sttEnd", endObj);
                                   }
 
                                   @Override
                                   public void onResults(Bundle results) {
+                                      if (nativeSession != activeNativeSession) return;
+                                      isListeningActive = false;
+                                      MainActivity.restoreSttMutedStreams(getContext());
+
                                       ArrayList<String> matches = results != null
                                           ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                                           : null;
                                       if (matches != null && !matches.isEmpty()) {
                                           JSObject resObj = new JSObject();
                                           resObj.put("text", matches.get(0));
+                                          resObj.put("sessionId", clientSessionId);
                                           notifyListeners("sttResult", resObj);
                                       }
-                                      notifyListeners("sttEnd", new JSObject());
+                                      JSObject endObj = new JSObject();
+                                      endObj.put("sessionId", clientSessionId);
+                                      notifyListeners("sttEnd", endObj);
                                   }
 
                                   @Override
                                   public void onPartialResults(Bundle partialResults) {
+                                      if (nativeSession != activeNativeSession) return;
                                       ArrayList<String> partial = partialResults != null
                                           ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                                           : null;
                                       if (partial != null && !partial.isEmpty()) {
                                           JSObject partObj = new JSObject();
                                           partObj.put("text", partial.get(0));
+                                          partObj.put("sessionId", clientSessionId);
                                           notifyListeners("sttPartial", partObj);
                                       }
                                   }
@@ -1050,14 +1217,26 @@ jobs:
                               intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang);
                               intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
                               intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                              intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 8000L);
+                              intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2600L);
+                              intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L);
 
+                              if (shouldMuteBeep) {
+                                  MainActivity.muteSttStartBeep(getContext());
+                              }
                               speechRecognizer.startListening(intent);
                               call.resolve();
                           } catch (Exception e) {
+                              isListeningActive = false;
+                              needsRecreate = true;
+                              MainActivity.restoreSttMutedStreams(getContext());
                               JSObject errObj = new JSObject();
                               errObj.put("error", "audio-capture");
+                              errObj.put("sessionId", clientSessionId);
                               notifyListeners("sttError", errObj);
-                              notifyListeners("sttEnd", new JSObject());
+                              JSObject endObj = new JSObject();
+                              endObj.put("sessionId", clientSessionId);
+                              notifyListeners("sttEnd", endObj);
                               call.reject(e.getMessage());
                           }
                       });
@@ -1066,6 +1245,8 @@ jobs:
                   @PluginMethod
                   public void stop(PluginCall call) {
                       getActivity().runOnUiThread(() -> {
+                          isListeningActive = false;
+                          MainActivity.restoreSttMutedStreams(getContext());
                           if (speechRecognizer != null) {
                               try { speechRecognizer.stopListening(); } catch (Exception ignored) {}
                           }
@@ -1076,16 +1257,22 @@ jobs:
                   @PluginMethod
                   public void cancel(PluginCall call) {
                       getActivity().runOnUiThread(() -> {
+                          activeNativeSession++;
+                          isListeningActive = false;
+                          needsRecreate = true;
+                          MainActivity.restoreSttMutedStreams(getContext());
                           if (speechRecognizer != null) {
                               try { speechRecognizer.cancel(); } catch (Exception ignored) {}
                           }
-                          notifyListeners("sttEnd", new JSObject());
                           call.resolve();
                       });
                   }
 
                   @Override
                   protected void handleOnDestroy() {
+                      activeNativeSession++;
+                      isListeningActive = false;
+                      MainActivity.restoreSttMutedStreams(getContext());
                       if (speechRecognizer != null) {
                           try { speechRecognizer.destroy(); } catch (Exception ignored) {}
                           speechRecognizer = null;
@@ -1233,7 +1420,7 @@ jobs:
           ==================================================
           Firebase Project: karam-b32b3
           Package ID: io.github.karamegy.ai
-          Version: 1.0.1 (versionCode 2)
+          Version: 1.0.2 (versionCode 3)
           SHA1 Fingerprint: $SHA1_FINGERPRINT
           SHA256 Fingerprint: $SHA256_FINGERPRINT
           ==================================================

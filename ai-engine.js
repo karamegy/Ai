@@ -19,6 +19,19 @@ const DAILY_IMAGE_QUOTA = 2;
 const DAILY_VIDEO_QUOTA = 2;
 const CODE_FENCE = "\x60\x60\x60";
 
+const KARAM_SVG_ICONS = {
+  star: '<svg class="karam-ui-svg karam-star-svg" viewBox="0 0 28 28" fill="none" aria-hidden="true"><defs><linearGradient id="karamStarMini" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#f97316"/><stop offset="32%" stop-color="#facc15"/><stop offset="62%" stop-color="#34d399"/><stop offset="100%" stop-color="#3b82f6"/></linearGradient></defs><path d="M14 1.5C14.7 8.4 19.6 13.3 26.5 14C19.6 14.7 14.7 19.6 14 26.5C13.3 19.6 8.4 14.7 1.5 14C8.4 13.3 13.3 8.4 14 1.5Z" fill="url(#karamStarMini)"/></svg>',
+  micOn: '<svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4.5"/><path d="M8.5 21.5h7"/></svg>',
+  micOff: '<svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2.5" y1="2.5" x2="21.5" y2="21.5"/><path d="M9 9v2a3 3 0 0 0 5.12 2.12"/><path d="M15 9.34V5.5a3 3 0 0 0-5.94-.6"/><path d="M17.5 16.95A6.5 6.5 0 0 1 5.5 10.5"/><path d="M12 17v4.5"/><path d="M8.5 21.5h7"/></svg>',
+  volumeOn: '<svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2.5 9 2.5 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.8 5.5a9 9 0 0 1 0 13"/></svg>',
+  volumeOff: '<svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2.5 9 2.5 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>',
+  copy: '<svg class="karam-ui-svg karam-ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+  check: '<svg class="karam-ui-svg karam-ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
+  trash: '<svg class="karam-ui-svg karam-ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
+  paperclip: '<svg class="karam-ui-svg karam-ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-8.49 8.49a6 6 0 0 1-8.49-8.49l8.49-8.49a4 4 0 0 1 5.66 5.66l-8.48 8.48a2 2 0 0 1-2.83-2.83l7.78-7.78"/></svg>',
+  download: '<svg class="karam-ui-svg karam-ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>'
+};
+
 function isOwnerEmail(email) {
   return (email || "").trim().toLowerCase() === OWNER_EMAIL;
 }
@@ -87,7 +100,7 @@ class KaramAiAssistant {
     this.sttPrefix = "";
     this.sttConfirmed = "";
 
-    // حالة وضع Karam Live (صوت وكاميرا حية)
+    // حالة وضع Karam Live (صوت وكاميرا حية — محمي ضد تكرار النقرات)
     this.isLiveActive = false;
     this.liveMuted = false;
     this.liveMicPaused = false;
@@ -95,8 +108,50 @@ class KaramAiAssistant {
     this.liveCameraStream = null;
     this.liveCameraFacing = "environment";
     this.liveSilenceTimer = null;
+    this._liveRestartTimer = null;
+    this._liveSilentCycles = 0;
+    this._liveSessionToken = 0;
+    this._lastSttError = "";
+    this._liveRmsDecayTimer = null;
+    this.livePendingAttachment = null;
 
     this.init();
+  }
+
+  getUserFirstName() {
+    let rawName = "";
+    try {
+      rawName = String(
+        window.KaramFirebase?.currentUser?.displayName ||
+        document.getElementById("user-name")?.textContent ||
+        ""
+      ).trim();
+    } catch (_) {}
+    if (!rawName || rawName === "مستخدم") {
+      try {
+        const nativeRaw = localStorage.getItem("shabramant_karam_native_user");
+        if (nativeRaw) {
+          const parsed = JSON.parse(nativeRaw);
+          if (parsed?.displayName || parsed?.name) {
+            rawName = String(parsed.displayName || parsed.name).trim();
+          }
+        }
+      } catch (_) {}
+    }
+    if (!rawName || rawName === "مستخدم") return "";
+    return rawName.split(/\s+/)[0].slice(0, 18);
+  }
+
+  getLiveGreetingText() {
+    const firstName = this.getUserFirstName();
+    return firstName ? `ما الخطوات التالية، ${firstName}؟` : "ما الخطوات التالية؟";
+  }
+
+  syncWelcomeGreeting() {
+    const titleEl = document.getElementById("welcome-title");
+    if (!titleEl) return;
+    const firstName = this.getUserFirstName();
+    titleEl.textContent = firstName ? `مرحباً، ${firstName}` : "مرحباً، أنا كرم AI";
   }
 
   isOwnerUser() {
@@ -1616,7 +1671,7 @@ class KaramAiAssistant {
       delBtn.className = "history-del-btn";
       delBtn.type = "button";
       delBtn.title = "حذف";
-      delBtn.innerHTML = '<i class="fa-solid fa-trash-can"></i>';
+      delBtn.innerHTML = KARAM_SVG_ICONS.trash;
 
       li.addEventListener("click", (e) => {
         if (e.target.closest(".history-del-btn")) return;
@@ -1660,7 +1715,8 @@ class KaramAiAssistant {
       this.closeAttachPopover();
 
       if (isFromLive) {
-        this.updateLiveState("thinking", "جاري تحليل رسالتك...");
+        this.clearLiveTimers();
+        this.updateLiveState("thinking", "جاري التفكير...");
       }
 
       const welcome = document.getElementById("welcome-screen");
@@ -1732,9 +1788,10 @@ class KaramAiAssistant {
           if (isFromLive && this.isLiveActive) {
             const modelCap = document.getElementById("live-model-transcript");
             if (modelCap) modelCap.textContent = replyText;
+            this.syncLiveCaptionsVisibility();
             this.speakArabic(replyText, true, () => {
               if (this.isLiveActive && !this.liveMicPaused) {
-                this.startLiveListening();
+                this.scheduleLiveRestart(420);
               }
             });
           } else {
@@ -1786,9 +1843,10 @@ class KaramAiAssistant {
                 : "تم تصميم الصورة المطلوبة بنجاح.";
             const modelCap = document.getElementById("live-model-transcript");
             if (modelCap) modelCap.textContent = speakMsg;
+            this.syncLiveCaptionsVisibility();
             this.speakArabic(speakMsg, true, () => {
               if (this.isLiveActive && !this.liveMicPaused) {
-                this.startLiveListening();
+                this.scheduleLiveRestart(420);
               }
             });
           }
@@ -1820,9 +1878,10 @@ class KaramAiAssistant {
             const speakMsg = "تفضل، هذه نتائج يوتيوب المطلوبة.";
             const modelCap = document.getElementById("live-model-transcript");
             if (modelCap) modelCap.textContent = speakMsg;
+            this.syncLiveCaptionsVisibility();
             this.speakArabic(speakMsg, true, () => {
               if (this.isLiveActive && !this.liveMicPaused) {
-                this.startLiveListening();
+                this.scheduleLiveRestart(420);
               }
             });
           }
@@ -1962,9 +2021,10 @@ class KaramAiAssistant {
       if (isFromLive && this.isLiveActive) {
         const modelCap = document.getElementById("live-model-transcript");
         if (modelCap) modelCap.textContent = replyText;
+        this.syncLiveCaptionsVisibility();
         this.speakArabic(replyText, true, () => {
           if (this.isLiveActive && !this.liveMicPaused) {
-            this.startLiveListening();
+            this.scheduleLiveRestart(420);
           }
         });
       } else {
@@ -1981,10 +2041,10 @@ class KaramAiAssistant {
       this.renderErrorBubble(`تعذر الحصول على رد: ${reason}`);
 
       if (isFromLive && this.isLiveActive) {
-        this.updateLiveState("listening", reason);
-        setTimeout(() => {
-          if (this.isLiveActive && !this.liveMicPaused) this.startLiveListening();
-        }, 1200);
+        this.updateLiveState("paused", reason);
+        if (!this.liveMicPaused) {
+          this.scheduleLiveRestart(1400);
+        }
       }
     } finally {
       this.isBusy = false;
@@ -2014,7 +2074,7 @@ class KaramAiAssistant {
       } else if (attachmentName) {
         const tag = document.createElement("div");
         tag.className = "msg-attachment-tag";
-        tag.innerHTML = `<i class="fa-solid fa-paperclip"></i> <span>${this.escapeHtml(attachmentName)}</span>`;
+        tag.innerHTML = `${KARAM_SVG_ICONS.paperclip} <span>${this.escapeHtml(attachmentName)}</span>`;
         bubble.appendChild(tag);
       }
 
@@ -2039,7 +2099,7 @@ class KaramAiAssistant {
 
       const avatar = document.createElement("div");
       avatar.className = "model-avatar";
-      avatar.innerHTML = '<i class="fa-solid fa-sparkles"></i>';
+      avatar.innerHTML = KARAM_SVG_ICONS.star;
 
       const body = document.createElement("div");
       body.className = "model-content-body";
@@ -2053,9 +2113,9 @@ class KaramAiAssistant {
         btn.addEventListener("click", () => {
           const codeText = btn.closest(".code-block-wrapper")?.querySelector("code")?.innerText || "";
           navigator.clipboard?.writeText(codeText);
-          btn.innerHTML = '<i class="fa-solid fa-check"></i> تم النسخ';
+          btn.innerHTML = `${KARAM_SVG_ICONS.check} تم النسخ`;
           setTimeout(() => {
-            btn.innerHTML = '<i class="fa-regular fa-copy"></i> نسخ';
+            btn.innerHTML = `${KARAM_SVG_ICONS.copy} نسخ`;
           }, 1500);
         });
       });
@@ -2066,7 +2126,7 @@ class KaramAiAssistant {
       const speakBtn = document.createElement("button");
       speakBtn.type = "button";
       speakBtn.className = "msg-mini-btn";
-      speakBtn.innerHTML = '<i class="fa-solid fa-volume-high"></i> استماع';
+      speakBtn.innerHTML = `${KARAM_SVG_ICONS.volumeOn} استماع`;
       speakBtn.addEventListener("click", () => {
         if (this.isSpeaking) {
           this.stopSpeaking();
@@ -2078,12 +2138,12 @@ class KaramAiAssistant {
       const copyBtn = document.createElement("button");
       copyBtn.type = "button";
       copyBtn.className = "msg-mini-btn";
-      copyBtn.innerHTML = '<i class="fa-regular fa-copy"></i> نسخ الرد';
+      copyBtn.innerHTML = `${KARAM_SVG_ICONS.copy} نسخ الرد`;
       copyBtn.addEventListener("click", () => {
         navigator.clipboard?.writeText(text);
-        copyBtn.innerHTML = '<i class="fa-solid fa-check"></i> نُسخ';
+        copyBtn.innerHTML = `${KARAM_SVG_ICONS.check} نُسخ`;
         setTimeout(() => {
-          copyBtn.innerHTML = '<i class="fa-regular fa-copy"></i> نسخ الرد';
+          copyBtn.innerHTML = `${KARAM_SVG_ICONS.copy} نسخ الرد`;
         }, 1500);
       });
 
@@ -2251,7 +2311,7 @@ class KaramAiAssistant {
     row.className = "msg-row model";
     row.innerHTML = `
       <div class="model-msg-container">
-        <div class="model-avatar"><i class="fa-solid fa-sparkles"></i></div>
+        <div class="model-avatar">${KARAM_SVG_ICONS.star}</div>
         <div class="typing-dots"><span></span><span></span><span></span></div>
       </div>
     `;
@@ -2887,59 +2947,144 @@ class KaramAiAssistant {
     });
   }
 
-  // ================= وضع Karam Live (صوت + كاميرا حية) =================
-  async openLiveMode() {
-    if (!this.recognition) {
-      this.renderErrorBubble("التعرف الصوتي المباشر غير مدعوم في هذا المتصفح.");
-      return;
+  // ================= وضع Karam Live (صوت + كاميرا حية — تصميم Gemini بدون نقرات) =================
+  clearLiveTimers() {
+    if (this.liveSilenceTimer) {
+      clearTimeout(this.liveSilenceTimer);
+      this.liveSilenceTimer = null;
     }
+    if (this._liveRestartTimer) {
+      clearTimeout(this._liveRestartTimer);
+      this._liveRestartTimer = null;
+    }
+    if (this._liveRmsDecayTimer) {
+      clearTimeout(this._liveRmsDecayTimer);
+      this._liveRmsDecayTimer = null;
+    }
+  }
 
+  setLiveRmsLevel(level = 0) {
+    const overlay = document.getElementById("live-overlay");
+    if (!overlay) return;
+    const clamped = Math.max(0, Math.min(1, Number(level) || 0));
+    overlay.style.setProperty("--live-rms", clamped.toFixed(2));
+    if (this._liveRmsDecayTimer) {
+      clearTimeout(this._liveRmsDecayTimer);
+      this._liveRmsDecayTimer = null;
+    }
+    if (clamped > 0.02) {
+      this._liveRmsDecayTimer = setTimeout(() => {
+        overlay.style.setProperty("--live-rms", "0");
+      }, 240);
+    }
+  }
+
+  syncLiveCaptionsVisibility() {
+    const box = document.getElementById("live-caption-box");
+    const userCap = document.getElementById("live-user-transcript");
+    const modelCap = document.getElementById("live-model-transcript");
+    if (!box) return;
+    const hasText = Boolean((userCap?.textContent || "").trim() || (modelCap?.textContent || "").trim());
+    box.classList.toggle("is-empty", !hasText || !this.liveShowCaptions);
+  }
+
+  async openLiveMode() {
     this.stopSpeaking();
     this.closeAttachPopover();
+    this.clearLiveTimers();
+    this._liveSessionToken++;
+    this._liveSilentCycles = 0;
+    this._lastSttError = "";
     this.isLiveActive = true;
-    this.liveMicPaused = false;
+    this.clearLiveAttachment();
 
     const overlay = document.getElementById("live-overlay");
-    if (overlay) overlay.style.display = "flex";
+    if (overlay) {
+      overlay.style.display = "flex";
+      overlay.style.setProperty("--live-rms", "0");
+    }
 
     const userCap = document.getElementById("live-user-transcript");
     const modelCap = document.getElementById("live-model-transcript");
+    const textInput = document.getElementById("live-text-input");
     if (userCap) userCap.textContent = "";
     if (modelCap) modelCap.textContent = "";
+    if (textInput) textInput.value = "";
+    this.syncLiveCaptionsVisibility();
 
+    if (!this.recognition) {
+      this.liveMicPaused = true;
+      this.updateLiveMicButton();
+      this.updateLiveState("paused", this.getLiveGreetingText());
+      return;
+    }
+
+    this.liveMicPaused = false;
     this.updateLiveMicButton();
-    this.startLiveListening();
+    this.updateLiveState("listening", this.getLiveGreetingText());
+    this.scheduleLiveRestart(180);
   }
 
   closeLiveMode() {
     this.isLiveActive = false;
     this.liveMicPaused = false;
-    clearTimeout(this.liveSilenceTimer);
+    this._liveSessionToken++;
+    this._liveSilentCycles = 0;
+    this.clearLiveTimers();
+    this.setLiveRmsLevel(0);
+    this.clearLiveAttachment();
     this.stopSpeaking();
     this.stopLiveCamera();
 
-    try { this.recognition?.stop(); } catch (_) {}
+    try {
+      if (typeof this.recognition?.abort === "function") {
+        this.recognition.abort();
+      } else {
+        this.recognition?.stop();
+      }
+    } catch (_) {}
+    this.isListening = false;
 
     const overlay = document.getElementById("live-overlay");
     if (overlay) overlay.style.display = "none";
   }
 
   updateLiveState(mode, statusMsg) {
+    const overlay = document.getElementById("live-overlay");
     const orb = document.getElementById("live-orb");
     const statusEl = document.getElementById("live-status-text");
+    const actionPill = document.getElementById("live-action-pill");
     const actionLabel = document.getElementById("live-action-label");
+    const textInput = document.getElementById("live-text-input");
 
+    if (overlay) {
+      overlay.classList.remove("state-listening", "state-thinking", "state-speaking", "state-paused");
+      overlay.classList.add(`state-${mode}`);
+    }
     if (orb) {
-      orb.classList.remove("listening", "thinking", "speaking");
+      orb.classList.remove("listening", "thinking", "speaking", "paused");
       orb.classList.add(mode);
     }
     if (statusEl && statusMsg) {
       statusEl.textContent = statusMsg;
     }
-    if (actionLabel) {
-      if (mode === "speaking") actionLabel.textContent = "قاطِع للحديث";
-      else if (mode === "thinking") actionLabel.textContent = "يفكر...";
-      else actionLabel.textContent = this.liveMicPaused ? "متوقف مؤقتاً" : "إرسال الآن";
+
+    const hasDraftText = Boolean((textInput?.value || "").trim());
+    const hasSpokenDraft = Boolean((this.sttConfirmed || "").trim());
+    if (actionPill && actionLabel) {
+      if (mode === "speaking") {
+        actionLabel.textContent = "قاطِع";
+        actionPill.classList.add("visible");
+      } else if (mode === "thinking") {
+        actionLabel.textContent = "يفكر...";
+        actionPill.classList.add("visible");
+      } else if (hasDraftText || hasSpokenDraft || this.livePendingAttachment) {
+        actionLabel.textContent = "إرسال";
+        actionPill.classList.add("visible");
+      } else {
+        actionLabel.textContent = "";
+        actionPill.classList.remove("visible");
+      }
     }
   }
 
@@ -2947,42 +3092,180 @@ class KaramAiAssistant {
     const btn = document.getElementById("live-mic-btn");
     if (!btn) return;
     btn.classList.toggle("active", !this.liveMicPaused);
-    btn.innerHTML = this.liveMicPaused
-      ? '<i class="fa-solid fa-microphone-slash"></i>'
-      : '<i class="fa-solid fa-microphone"></i>';
+    btn.classList.toggle("muted", this.liveMicPaused);
+    btn.innerHTML = this.liveMicPaused ? KARAM_SVG_ICONS.micOff : KARAM_SVG_ICONS.micOn;
+  }
+
+  scheduleLiveRestart(delayMs = 450) {
+    if (this._liveRestartTimer) {
+      clearTimeout(this._liveRestartTimer);
+      this._liveRestartTimer = null;
+    }
+    if (!this.isLiveActive || this.liveMicPaused || this.isBusy || this.isSpeaking || this.isListening || !this.recognition) {
+      return;
+    }
+    const token = this._liveSessionToken;
+    this._liveRestartTimer = setTimeout(() => {
+      this._liveRestartTimer = null;
+      if (token !== this._liveSessionToken) return;
+      this.startLiveListening();
+    }, delayMs);
+  }
+
+  pauseLiveMic(statusMsg = "") {
+    this.liveMicPaused = true;
+    this._liveSilentCycles = 0;
+    this.clearLiveTimers();
+    this.setLiveRmsLevel(0);
+    try {
+      if (typeof this.recognition?.abort === "function") {
+        this.recognition.abort();
+      } else {
+        this.recognition?.stop();
+      }
+    } catch (_) {}
+    this.isListening = false;
+    this.updateLiveMicButton();
+    this.updateLiveState("paused", statusMsg || this.getLiveGreetingText());
+  }
+
+  resumeLiveMic() {
+    if (!this.recognition) {
+      this.updateLiveState("paused", "التعرف الصوتي غير مدعوم هنا، اكتب سؤالك بالأسفل.");
+      document.getElementById("live-text-input")?.focus();
+      return;
+    }
+    this.stopSpeaking();
+    this.liveMicPaused = false;
+    this._liveSilentCycles = 0;
+    this._lastSttError = "";
+    this.updateLiveMicButton();
+    document.getElementById("live-text-input")?.blur();
+    this.scheduleLiveRestart(120);
   }
 
   startLiveListening() {
-    if (!this.isLiveActive || this.liveMicPaused || this.isBusy || this.isSpeaking) return;
+    if (!this.isLiveActive || this.liveMicPaused || this.isBusy || this.isSpeaking || this.isListening || !this.recognition) {
+      return;
+    }
+    if (this._liveRestartTimer) {
+      clearTimeout(this._liveRestartTimer);
+      this._liveRestartTimer = null;
+    }
     this.sttPrefix = "";
     this.sttConfirmed = "";
-    this.updateLiveState("listening", this.liveCameraStream ? "تحدث الآن (الكاميرا نشطة)..." : "تحدث الآن، أنا أستمع إليك...");
+    this._lastSttError = "";
+    this.isListening = true;
+
+    const hasCaption = Boolean((document.getElementById("live-model-transcript")?.textContent || "").trim());
+    const listenPrompt = this.liveCameraStream
+      ? "الكاميرا نشطة، اسألني عما تراه..."
+      : hasCaption
+        ? "أستمع إليك الآن..."
+        : this.getLiveGreetingText();
+    this.updateLiveState("listening", listenPrompt);
+
     try {
       this.recognition.start();
+    } catch (_) {
+      this.isListening = false;
+    }
+  }
+
+  attachLiveImage(file) {
+    if (!file || !file.type?.startsWith("image/")) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const fullUrl = this.resizeImageToDataUrl(img, 1280, 0.82);
+        const previewUrl = this.resizeImageToDataUrl(img, 360, 0.72);
+        this.livePendingAttachment = {
+          type: "image",
+          name: file.name || `live_photo_${Date.now()}.jpg`,
+          mimeType: "image/jpeg",
+          data: fullUrl.split(",")[1] || "",
+          previewUrl
+        };
+        const chip = document.getElementById("live-attach-chip");
+        const thumb = document.getElementById("live-attach-thumb");
+        if (thumb) thumb.src = previewUrl;
+        if (chip) chip.style.display = "inline-flex";
+        this.updateLiveState(this.liveMicPaused ? "paused" : "listening", "الصورة جاهزة، تحدث أو اكتب سؤالك عنها...");
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  }
+
+  clearLiveAttachment() {
+    this.livePendingAttachment = null;
+    const chip = document.getElementById("live-attach-chip");
+    const thumb = document.getElementById("live-attach-thumb");
+    const fileInput = document.getElementById("live-image-input");
+    if (chip) chip.style.display = "none";
+    if (thumb) thumb.src = "";
+    if (fileInput) fileInput.value = "";
+  }
+
+  sendLiveTextMessage() {
+    const textInput = document.getElementById("live-text-input");
+    const typed = (textInput?.value || "").trim();
+    if (!typed && !this.livePendingAttachment && !this.liveCameraStream) return;
+    if (this.isBusy) return;
+
+    this.clearLiveTimers();
+    try {
+      if (typeof this.recognition?.abort === "function") this.recognition.abort();
+      else this.recognition?.stop();
     } catch (_) {}
+    this.isListening = false;
+
+    if (textInput) textInput.value = "";
+    const userCap = document.getElementById("live-user-transcript");
+    if (userCap) userCap.textContent = typed || "تحليل الصورة المرفقة";
+    this.syncLiveCaptionsVisibility();
+
+    let liveAttachment = this.livePendingAttachment || null;
+    if (!liveAttachment && this.liveCameraStream) {
+      liveAttachment = this.captureLiveVideoFrame();
+    }
+    this.clearLiveAttachment();
+
+    this._liveSilentCycles = 0;
+    this.sendMessage(typed, { fromLive: true, liveAttachment });
   }
 
   commitLiveTurn() {
-    clearTimeout(this.liveSilenceTimer);
+    this.clearLiveTimers();
+    const textInput = document.getElementById("live-text-input");
+    const typedText = (textInput?.value || "").trim();
     const userCap = document.getElementById("live-user-transcript");
-    const spokenText = (this.sttConfirmed || userCap?.textContent || "").trim();
+    const spokenText = (typedText || this.sttConfirmed || userCap?.textContent || "").trim();
 
-    try { this.recognition?.stop(); } catch (_) {}
+    if (textInput && typedText) textInput.value = "";
 
-    if (!spokenText) {
+    try {
+      if (typeof this.recognition?.abort === "function") this.recognition.abort();
+      else this.recognition?.stop();
+    } catch (_) {}
+    this.isListening = false;
+
+    let liveAttachment = this.livePendingAttachment || null;
+    if (!liveAttachment && this.liveCameraStream) {
+      liveAttachment = this.captureLiveVideoFrame();
+    }
+
+    if (!spokenText && !liveAttachment) {
       if (this.isLiveActive && !this.liveMicPaused) {
-        setTimeout(() => this.startLiveListening(), 250);
+        this.scheduleLiveRestart(400);
       }
       return;
     }
 
     this.sttConfirmed = "";
-    let liveAttachment = null;
-
-    if (this.liveCameraStream) {
-      liveAttachment = this.captureLiveVideoFrame();
-    }
-
+    this._liveSilentCycles = 0;
+    this.clearLiveAttachment();
     this.sendMessage(spokenText, { fromLive: true, liveAttachment });
   }
 
@@ -2996,7 +3279,7 @@ class KaramAiAssistant {
 
   async startLiveCamera() {
     if (!navigator.mediaDevices?.getUserMedia) {
-      this.updateLiveState("listening", "الكاميرا غير مدعومة في هذا المتصفح.");
+      this.updateLiveState(this.liveMicPaused ? "paused" : "listening", "الكاميرا غير مدعومة في هذا المتصفح.");
       return;
     }
 
@@ -3027,9 +3310,9 @@ class KaramAiAssistant {
       if (orbStage) orbStage.style.display = "none";
       if (camBtn) camBtn.classList.add("active");
 
-      this.updateLiveState("listening", "الكاميرا جاهزة، اسألني عما تراه...");
+      this.updateLiveState(this.liveMicPaused ? "paused" : "listening", "الكاميرا جاهزة، اسألني عما تراه...");
     } catch (_) {
-      this.updateLiveState("listening", "تعذر الوصول للكاميرا، تأكد من منح الإذن.");
+      this.updateLiveState(this.liveMicPaused ? "paused" : "listening", "تعذر الوصول للكاميرا، تأكد من منح الإذن.");
     }
   }
 
@@ -3172,7 +3455,7 @@ class KaramAiAssistant {
 
       this.isSpeaking = true;
       if (this.isLiveActive) {
-        this.updateLiveState("speaking", "Karam AI يتحدث...");
+        this.updateLiveState("speaking", "كرم يتحدث...");
       }
 
       this._speechTimer = setTimeout(() => {
@@ -3237,7 +3520,10 @@ class KaramAiAssistant {
     rec.onstart = () => {
       this.isListening = true;
       this.sttConfirmed = "";
-      document.getElementById("mic-btn")?.classList.add("listening");
+      this._lastSttError = "";
+      if (!this.isLiveActive) {
+        document.getElementById("mic-btn")?.classList.add("listening");
+      }
     };
 
     rec.onresult = (e) => {
@@ -3255,17 +3541,26 @@ class KaramAiAssistant {
       const spoken = (this.sttConfirmed || interimStr).trim();
 
       if (this.isLiveActive) {
-        const userCap = document.getElementById("live-user-transcript");
-        if (userCap && spoken) userCap.textContent = spoken;
+        if (spoken) {
+          this._liveSilentCycles = 0;
+          const userCap = document.getElementById("live-user-transcript");
+          if (userCap) userCap.textContent = spoken;
+          this.syncLiveCaptionsVisibility();
+          this.updateLiveState("listening", "أستمع إليك...");
+        }
 
-        clearTimeout(this.liveSilenceTimer);
+        if (this.liveSilenceTimer) {
+          clearTimeout(this.liveSilenceTimer);
+          this.liveSilenceTimer = null;
+        }
         if (spoken) {
           this.liveSilenceTimer = setTimeout(() => {
+            this.liveSilenceTimer = null;
             if (this.isLiveActive && !this.isBusy) {
               this.sttConfirmed = spoken;
               this.commitLiveTurn();
             }
-          }, 1350);
+          }, 1400);
         }
         return;
       }
@@ -3276,27 +3571,35 @@ class KaramAiAssistant {
       }
     };
 
+    // ملاحظة حاسمة: onerror لا يُعيد التشغيل أبداً (لمنع تضاعف المؤقتات وصوت النقرات) لأن onend يُستدعى دائماً بعده.
     rec.onerror = (e) => {
       this.isListening = false;
+      this._lastSttError = e?.error || "no-speech";
       document.getElementById("mic-btn")?.classList.remove("listening");
-
-      if (this.isLiveActive && !this.liveMicPaused && !this.isBusy && !this.isSpeaking) {
-        const err = e?.error || "";
-        if (err === "no-speech" || err === "aborted") {
-          setTimeout(() => this.startLiveListening(), 350);
-        }
-      }
     };
 
     rec.onend = () => {
       this.isListening = false;
       document.getElementById("mic-btn")?.classList.remove("listening");
+      this.setLiveRmsLevel(0);
 
       if (this.isLiveActive) {
         if (this.sttConfirmed && !this.isBusy) {
+          this._liveSilentCycles = 0;
           this.commitLiveTurn();
-        } else if (!this.liveMicPaused && !this.isBusy && !this.isSpeaking) {
-          setTimeout(() => this.startLiveListening(), 300);
+          return;
+        }
+        if (!this.liveMicPaused && !this.isBusy && !this.isSpeaking) {
+          if (this._lastSttError === "not-allowed" || this._lastSttError === "audio-capture") {
+            this.pauseLiveMic("يرجى السماح بصلاحية الميكروفون للتحدث");
+            return;
+          }
+          this._liveSilentCycles++;
+          if (this._liveSilentCycles >= 2) {
+            this.pauseLiveMic(this.getLiveGreetingText());
+          } else {
+            this.scheduleLiveRestart(550);
+          }
         }
         return;
       }
@@ -3410,9 +3713,7 @@ class KaramAiAssistant {
     const btn = document.getElementById("voice-toggle-btn");
     if (!btn) return;
     btn.classList.toggle("active-accent", this.voiceEnabled);
-    btn.innerHTML = this.voiceEnabled
-      ? '<i class="fa-solid fa-volume-high"></i>'
-      : '<i class="fa-solid fa-volume-xmark"></i>';
+    btn.innerHTML = this.voiceEnabled ? KARAM_SVG_ICONS.volumeOn : KARAM_SVG_ICONS.volumeOff;
   }
 
   autoResizeTextarea(el) {
@@ -3429,6 +3730,8 @@ class KaramAiAssistant {
     const sidebar = document.getElementById("sidebar");
     const modal = document.getElementById("settings-modal");
     const input = document.getElementById("prompt-input");
+
+    this.syncWelcomeGreeting();
 
     document.getElementById("toggle-sidebar")?.addEventListener("click", () => sidebar?.classList.toggle("open"));
     document.getElementById("toggle-sidebar-close")?.addEventListener("click", () => sidebar?.classList.remove("open"));
@@ -3563,25 +3866,53 @@ class KaramAiAssistant {
     document.getElementById("live-close-btn")?.addEventListener("click", () => this.closeLiveMode());
 
     document.getElementById("live-mic-btn")?.addEventListener("click", () => {
-      this.liveMicPaused = !this.liveMicPaused;
-      this.updateLiveMicButton();
       if (this.liveMicPaused) {
-        clearTimeout(this.liveSilenceTimer);
-        try { this.recognition?.stop(); } catch (_) {}
-        this.updateLiveState("listening", "الميكروفون متوقف مؤقتاً");
+        this.resumeLiveMic();
       } else {
-        this.startLiveListening();
+        this.pauseLiveMic("الميكروفون متوقف مؤقتاً");
+      }
+    });
+
+    document.getElementById("live-attach-btn")?.addEventListener("click", () => {
+      document.getElementById("live-image-input")?.click();
+    });
+
+    document.getElementById("live-image-input")?.addEventListener("change", (e) => {
+      const f = e.target.files?.[0];
+      if (f) this.attachLiveImage(f);
+    });
+
+    document.getElementById("live-attach-clear")?.addEventListener("click", () => {
+      this.clearLiveAttachment();
+      this.updateLiveState(this.liveMicPaused ? "paused" : "listening");
+    });
+
+    const liveTextInput = document.getElementById("live-text-input");
+    liveTextInput?.addEventListener("focus", () => {
+      if (this.isLiveActive && !this.liveMicPaused) {
+        this.pauseLiveMic(this.getLiveGreetingText());
+      }
+    });
+    liveTextInput?.addEventListener("input", () => {
+      this.updateLiveState(this.liveMicPaused ? "paused" : "listening");
+    });
+    liveTextInput?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        this.sendLiveTextMessage();
       }
     });
 
     document.getElementById("live-action-pill")?.addEventListener("click", () => {
       if (this.isSpeaking) {
-        this.stopSpeaking();
-        this.liveMicPaused = false;
-        this.updateLiveMicButton();
-        this.startLiveListening();
+        this.resumeLiveMic();
       } else if (!this.isBusy) {
-        this.commitLiveTurn();
+        const hasTyped = Boolean((document.getElementById("live-text-input")?.value || "").trim());
+        if (hasTyped) {
+          this.sendLiveTextMessage();
+        } else {
+          this.commitLiveTurn();
+        }
       }
     });
 
@@ -3592,20 +3923,23 @@ class KaramAiAssistant {
       this.liveMuted = !this.liveMuted;
       const btn = e.currentTarget;
       btn.classList.toggle("active", this.liveMuted);
-      btn.innerHTML = this.liveMuted
-        ? '<i class="fa-solid fa-volume-xmark"></i>'
-        : '<i class="fa-solid fa-volume-high"></i>';
+      btn.innerHTML = this.liveMuted ? KARAM_SVG_ICONS.volumeOff : KARAM_SVG_ICONS.volumeOn;
       if (this.liveMuted && this.isSpeaking) {
         this.stopSpeaking();
-        if (!this.liveMicPaused) this.startLiveListening();
+        if (!this.liveMicPaused) this.scheduleLiveRestart(320);
       }
     });
 
     document.getElementById("live-captions-btn")?.addEventListener("click", (e) => {
       this.liveShowCaptions = !this.liveShowCaptions;
       e.currentTarget.classList.toggle("active", this.liveShowCaptions);
-      const box = document.getElementById("live-caption-box");
-      if (box) box.style.display = this.liveShowCaptions ? "flex" : "none";
+      this.syncLiveCaptionsVisibility();
+    });
+
+    window.addEventListener("karamLiveRms", (e) => {
+      if (this.isLiveActive && this.isListening) {
+        this.setLiveRmsLevel(e.detail?.level || 0);
+      }
     });
 
     document.getElementById("mic-btn")?.addEventListener("click", () => this.toggleMic());
@@ -3639,6 +3973,7 @@ class KaramAiAssistant {
       this.model = resolveValidModel(storedModel, owner);
       localStorage.setItem(this.keys.model, this.model);
       this.syncSettingsToInputs();
+      this.syncWelcomeGreeting();
       this.syncCloudMediaQuota(e.detail?.mediaQuota || null);
 
       const cloudChats = e.detail?.chats || [];

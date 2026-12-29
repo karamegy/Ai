@@ -167,11 +167,11 @@
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-top">
         <button id="new-chat-btn" class="new-chat-btn" type="button">
-          <i class="fa-solid fa-plus"></i>
+          <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
           <span>محادثة جديدة</span>
         </button>
         <button id="toggle-sidebar-close" class="icon-btn mobile-only" type="button" title="إغلاق القائمة">
-          <i class="fa-solid fa-xmark"></i>
+          <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
 
@@ -184,25 +184,32 @@
 
       <div class="sidebar-footer">
         <button id="login-google-btn" class="btn-google-login" type="button">
-          <i class="fa-brands fa-google"></i>
+          <svg class="karam-ui-svg" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64Z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.95H1.29v3.09A12 12 0 0 0 12 24Z"/>
+            <path fill="#FBBC05" d="M5.29 14.3a7.18 7.18 0 0 1 0-4.6V6.61H1.29a12 12 0 0 0 0 10.78l4-3.09Z"/>
+            <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.94 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.61l4 3.09C6.23 6.86 8.88 4.75 12 4.75Z"/>
+          </svg>
           <span>المزامنة بحساب جوجل</span>
         </button>
 
         <div id="user-profile" class="user-profile-card" style="display: none;">
           <div class="user-info">
-            <div class="user-avatar"><i class="fa-solid fa-user"></i></div>
+            <div class="user-avatar">
+              <svg class="karam-ui-svg karam-ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="8" r="4"/></svg>
+            </div>
             <div class="user-details">
               <span id="user-name" class="user-name">مستخدم</span>
               <span class="sync-status">متصل بالسحابة</span>
             </div>
           </div>
           <button id="logout-btn" class="icon-btn danger" type="button" title="تسجيل الخروج">
-            <i class="fa-solid fa-arrow-right-from-bracket"></i>
+            <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
           </button>
         </div>
 
         <a href="privacy.html" class="privacy-sidebar-link" title="سياسة الخصوصية وحماية البيانات">
-          <i class="fa-solid fa-shield-halved"></i>
+          <svg class="karam-ui-svg karam-ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
           <span>سياسة الخصوصية والأمان</span>
         </a>
       </div>
@@ -213,7 +220,7 @@
       <header class="chat-header">
         <div class="header-left">
           <button id="toggle-sidebar" class="icon-btn" type="button" title="القائمة">
-            <i class="fa-solid fa-bars-staggered"></i>
+            <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="8.5" x2="20" y2="8.5"/><line x1="4" y1="15.5" x2="15" y2="15.5"/></svg>
           </button>
           <div class="brand-title-group">
             <span class="app-title">Karam AI</span>
@@ -221,18 +228,18 @@
               <select id="header-model-select" class="model-pill-select" dir="ltr" title="النموذج النشط">
                 <option value="gemini-3.5-flash-lite" selected>3.5 Lite</option>
               </select>
-              <i class="fa-solid fa-chevron-down select-chevron"></i>
+              <svg class="select-chevron-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
             </div>
           </div>
         </div>
 
         <div class="header-actions">
           <button id="header-live-btn" class="live-header-pill" type="button" title="محادثة Live بالصوت والكاميرا">
-            <i class="fa-solid fa-wave-square"></i>
+            <svg class="karam-ui-svg live-wave-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8.5" y1="6.5" x2="8.5" y2="17.5"/><line x1="13" y1="9" x2="13" y2="15"/><path d="M18.5 5.5c.35 2.4 1.6 3.65 4 4-2.4.35-3.65 1.6-4 4-.35-2.4-1.6-3.65-4-4 2.4-.35 3.65-1.6 4-4Z" fill="currentColor" stroke="none"/></svg>
             <span>Live</span>
           </button>
           <button id="voice-toggle-btn" class="icon-btn active-accent" type="button" title="النطق الصوتي">
-            <i class="fa-solid fa-volume-high"></i>
+            <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2.5 9 2.5 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.8 5.5a9 9 0 0 1 0 13"/></svg>
           </button>
         </div>
       </header>
@@ -241,8 +248,20 @@
       <div class="chat-scroll-area" id="chat-scroll-area">
         <div class="welcome-screen" id="welcome-screen">
           <div class="welcome-greeting">
-            <div class="brand-mark-lg" aria-hidden="true"></div>
-            <h1>مرحباً، كرم</h1>
+            <div class="brand-mark-lg" aria-hidden="true">
+              <svg class="welcome-star-svg" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="welcomeStarGrad" x1="6" y1="6" x2="42" y2="42" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#f97316"/>
+                    <stop offset="30%" stop-color="#facc15"/>
+                    <stop offset="62%" stop-color="#34d399"/>
+                    <stop offset="100%" stop-color="#3b82f6"/>
+                  </linearGradient>
+                </defs>
+                <path d="M24 3C25.2 14.9 33.1 22.8 45 24C33.1 25.2 25.2 33.1 24 45C22.8 33.1 14.9 25.2 3 24C14.9 22.8 22.8 14.9 24 3Z" fill="url(#welcomeStarGrad)"/>
+              </svg>
+            </div>
+            <h1 id="welcome-title">مرحباً، أنا كرم AI</h1>
             <p>اختر نقطة بداية، شارك صورة أو كاميرا، أو ابدأ محادثة صوتية حية.</p>
           </div>
 
@@ -250,7 +269,9 @@
             <button type="button" class="suggestion-card" data-prompt="ضع لي خطة تنفيذ عملية مقسمة إلى مراحل واضحة لمشروع تقني جديد.">
               <div class="card-head">
                 <span class="card-title">هيكلة المشاريع</span>
-                <i class="fa-solid fa-layer-group"></i>
+                <span class="card-icon-badge blue">
+                  <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
+                </span>
               </div>
               <span class="card-desc">تقسيم الأفكار إلى خطوات تنفيذية وجدول زمني</span>
             </button>
@@ -258,7 +279,9 @@
             <button type="button" class="suggestion-card" data-prompt="اكتب لي كوداً نظيفاً ومنظماً مع معالجة الأخطاء وشرح موجز للبنية.">
               <div class="card-head">
                 <span class="card-title">تطوير ومراجعة الأكواد</span>
-                <i class="fa-solid fa-terminal"></i>
+                <span class="card-icon-badge emerald">
+                  <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/><line x1="14" y1="4" x2="10" y2="20"/></svg>
+                </span>
               </div>
               <span class="card-desc">بناء الدوال البرمجية وتحسين الأداء</span>
             </button>
@@ -266,15 +289,19 @@
             <button type="button" class="suggestion-card" data-prompt="استخرج أهم النقاط والبيانات العملية من الملف أو الصورة المرفقة.">
               <div class="card-head">
                 <span class="card-title">تحليل المستندات والصور</span>
-                <i class="fa-solid fa-file-lines"></i>
+                <span class="card-icon-badge amber">
+                  <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+                </span>
               </div>
               <span class="card-desc">قراءة الصور والملفات واستخلاص النتائج</span>
             </button>
 
-            <button type="button" class="suggestion-card" id="welcome-live-card">
+            <button type="button" class="suggestion-card suggestion-card-live" id="welcome-live-card">
               <div class="card-head">
                 <span class="card-title">محادثة Live بالكاميرا</span>
-                <i class="fa-solid fa-video"></i>
+                <span class="card-icon-badge cyan">
+                  <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="14" height="12" rx="3"/><path d="m16.5 10.2 4.3-2.5a.8.8 0 0 1 1.2.7v7.2a.8.8 0 0 1-1.2.7l-4.3-2.5"/></svg>
+                </span>
               </div>
               <span class="card-desc">تحدث صوتياً وشارك الكاميرا مباشرة مع النموذج</span>
             </button>
@@ -290,36 +317,46 @@
           <!-- معاينة المرفق قبل الإرسال -->
           <div id="attachment-preview" class="attachment-preview" style="display: none;">
             <img id="attachment-thumb" class="attachment-thumb" src="" alt="معاينة" style="display: none;">
-            <i id="attachment-icon" class="fa-solid fa-paperclip"></i>
+            <span id="attachment-icon" class="attachment-svg-icon">
+              <svg class="karam-ui-svg karam-ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-8.49 8.49a6 6 0 0 1-8.49-8.49l8.49-8.49a4 4 0 0 1 5.66 5.66l-8.48 8.48a2 2 0 0 1-2.83-2.83l7.78-7.78"/></svg>
+            </span>
             <span id="attachment-name">ملف مرفق</span>
             <button type="button" id="remove-attachment-btn" title="إزالة المرفق">
-              <i class="fa-solid fa-xmark"></i>
+              <svg class="karam-ui-svg karam-ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             </button>
           </div>
 
           <!-- قائمة خيارات الإرفاق المنبثقة -->
           <div id="attach-popover" class="attach-popover" style="display: none;">
             <button type="button" id="open-camera-btn" class="attach-option-btn">
-              <span class="attach-opt-icon cam"><i class="fa-solid fa-camera"></i></span>
+              <span class="attach-opt-icon cam">
+                <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7.5 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3.5Z"/><circle cx="12" cy="13" r="3.5"/></svg>
+              </span>
               <span>الكاميرا</span>
             </button>
             <button type="button" id="open-gallery-btn" class="attach-option-btn">
-              <span class="attach-opt-icon img"><i class="fa-regular fa-image"></i></span>
+              <span class="attach-opt-icon img">
+                <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+              </span>
               <span>الصور</span>
             </button>
             <button type="button" id="open-video-btn" class="attach-option-btn">
-              <span class="attach-opt-icon vid" style="background:rgba(168,85,247,0.16);color:#c084fc;"><i class="fa-solid fa-film"></i></span>
+              <span class="attach-opt-icon vid" style="background:rgba(168,85,247,0.16);color:#c084fc;">
+                <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><polygon points="10 9 15.5 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>
+              </span>
               <span>الفيديو</span>
             </button>
             <button type="button" id="open-file-btn" class="attach-option-btn">
-              <span class="attach-opt-icon doc"><i class="fa-solid fa-paperclip"></i></span>
+              <span class="attach-opt-icon doc">
+                <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-8.49 8.49a6 6 0 0 1-8.49-8.49l8.49-8.49a4 4 0 0 1 5.66 5.66l-8.48 8.48a2 2 0 0 1-2.83-2.83l7.78-7.78"/></svg>
+              </span>
               <span>الملفات</span>
             </button>
           </div>
 
           <form id="chat-form" class="prompt-box">
             <button type="button" id="attach-menu-btn" class="prompt-icon-btn" title="إضافة صورة أو فيديو أو كاميرا أو ملف">
-              <i class="fa-solid fa-plus"></i>
+              <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             </button>
 
             <input type="file" id="camera-input" accept="image/*" capture="environment" style="display: none;">
@@ -327,18 +364,18 @@
             <input type="file" id="video-input" accept="video/*" style="display: none;">
             <input type="file" id="file-input" accept=".txt,.csv,.json,.js,.html,.css,.md,.py,.xml,.log" style="display: none;">
 
-            <textarea id="prompt-input" rows="1" dir="auto" placeholder="اكتب رسالتك هنا..."></textarea>
+            <textarea id="prompt-input" rows="1" dir="auto" placeholder="اسأل Karam AI..."></textarea>
 
             <button type="button" id="mic-btn" class="prompt-icon-btn" title="إدخال صوتي">
-              <i class="fa-solid fa-microphone"></i>
+              <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4.5"/><path d="M8.5 21.5h7"/></svg>
             </button>
 
             <button type="button" id="live-mode-btn" class="prompt-icon-btn live-trigger-btn" title="وضع Karam Live">
-              <i class="fa-solid fa-wave-square"></i>
+              <svg class="karam-ui-svg live-wave-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8.5" y1="6.5" x2="8.5" y2="17.5"/><line x1="13" y1="9" x2="13" y2="15"/><path d="M18.5 5.5c.35 2.4 1.6 3.65 4 4-2.4.35-3.65 1.6-4 4-.35-2.4-1.6-3.65-4-4 2.4-.35 3.65-1.6 4-4Z" fill="currentColor" stroke="none"/></svg>
             </button>
 
             <button type="submit" id="send-btn" class="send-btn" title="إرسال">
-              <i class="fa-solid fa-arrow-up"></i>
+              <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/></svg>
             </button>
           </form>
           <div class="footer-note">
@@ -350,21 +387,24 @@
     </main>
   </div>
 
-  <!-- ================= واجهة Karam Live (صوت وكاميرا حية) ================= -->
-  <div id="live-overlay" class="live-overlay" style="display: none;">
+  <!-- ================= واجهة Karam Live (تصميم Gemini Live المتطور) ================= -->
+  <div id="live-overlay" class="live-overlay state-listening" style="display: none;">
+    <div class="live-aurora-bg" aria-hidden="true"></div>
+
     <header class="live-topbar">
-      <div class="live-badge">
+      <button type="button" id="live-mute-btn" class="live-top-btn" title="كتم صوت المساعد">
+        <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2.5 9 2.5 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.8 5.5a9 9 0 0 1 0 13"/></svg>
+      </button>
+
+      <div class="live-badge" id="live-mode-pill">
         <span class="live-dot"></span>
         <span>Karam Live</span>
+        <svg class="live-badge-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
       </div>
-      <div class="live-top-controls">
-        <button type="button" id="live-captions-btn" class="live-top-btn active" title="إظهار/إخفاء النص">
-          <i class="fa-regular fa-closed-captioning"></i>
-        </button>
-        <button type="button" id="live-mute-btn" class="live-top-btn" title="كتم صوت المساعد">
-          <i class="fa-solid fa-volume-high"></i>
-        </button>
-      </div>
+
+      <button type="button" id="live-captions-btn" class="live-top-btn active" title="إظهار/إخفاء النص">
+        <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10 10.2a2.2 2.2 0 1 0 0 3.6"/><path d="M16.5 10.2a2.2 2.2 0 1 0 0 3.6"/></svg>
+      </button>
     </header>
 
     <div class="live-center-stage">
@@ -372,53 +412,92 @@
       <div id="live-camera-stage" class="live-camera-stage" style="display: none;">
         <video id="live-video" autoplay playsinline muted></video>
         <div class="live-cam-hud">
-          <span class="live-cam-tag"><i class="fa-solid fa-eye"></i> الكاميرا مُشاركة مع النموذج</span>
+          <span class="live-cam-tag">
+            <span class="live-cam-dot"></span>
+            الرؤية الحية نشطة
+          </span>
           <button type="button" id="live-flip-cam-btn" class="live-flip-btn" title="تبديل الكاميرا">
-            <i class="fa-solid fa-camera-rotate"></i>
+            <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
           </button>
         </div>
       </div>
 
-      <!-- المؤشر الموجي الصوتي -->
+      <!-- نجمة Karam Live المضيئة متعددة الألوان -->
       <div id="live-orb-stage" class="live-orb-stage">
         <div id="live-orb" class="live-orb listening">
-          <div class="orb-ring"></div>
-          <div class="orb-core"></div>
+          <div class="orb-ambient-halo" aria-hidden="true"></div>
+          <svg class="live-star-emblem" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="karamLiveStarGrad" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#f97316"/>
+                <stop offset="28%" stop-color="#facc15"/>
+                <stop offset="56%" stop-color="#34d399"/>
+                <stop offset="82%" stop-color="#38bdf8"/>
+                <stop offset="100%" stop-color="#3b82f6"/>
+              </linearGradient>
+            </defs>
+            <path d="M32 3C33.8 19.6 44.4 30.2 61 32C44.4 33.8 33.8 44.4 32 61C30.2 44.4 19.6 33.8 3 32C19.6 30.2 30.2 19.6 32 3Z" fill="url(#karamLiveStarGrad)"/>
+          </svg>
         </div>
       </div>
 
-      <div id="live-status-text" class="live-status-text">تحدث الآن، أنا أستمع إليك...</div>
+      <h2 id="live-status-text" class="live-status-text">ما الخطوات التالية؟</h2>
 
-      <!-- الترجمة الفورية للحوار -->
-      <div id="live-caption-box" class="live-caption-box">
+      <!-- موجة صوتية ناعمة تظهر فقط أثناء الاستماع أو التحدث -->
+      <div class="live-voice-wave" aria-hidden="true">
+        <span></span><span></span><span></span><span></span>
+      </div>
+
+      <!-- الترجمة الفورية العائمة (مخفية تلقائياً عند فراغها) -->
+      <div id="live-caption-box" class="live-caption-box is-empty">
         <div id="live-user-transcript" class="live-transcript user"></div>
         <div id="live-model-transcript" class="live-transcript model"></div>
       </div>
     </div>
 
+    <!-- الشريط الكبسولي السفلي المضيء بنمط Gemini Live -->
     <footer class="live-bottom-bar">
-      <button type="button" id="live-close-btn" class="live-ctrl-btn danger" title="إنهاء المحادثة الحية">
-        <i class="fa-solid fa-xmark"></i>
-      </button>
+      <div id="live-attach-chip" class="live-attach-chip" style="display: none;">
+        <img id="live-attach-thumb" src="" alt="صورة مرفقة">
+        <span>صورة مرفقة</span>
+        <button type="button" id="live-attach-clear" title="إزالة الصورة">
+          <svg class="karam-ui-svg karam-ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
 
-      <button type="button" id="live-mic-btn" class="live-ctrl-btn active" title="الميكروفون">
-        <i class="fa-solid fa-microphone"></i>
-      </button>
+      <div class="live-capsule-dock">
+        <input type="file" id="live-image-input" accept="image/*" style="display: none;">
 
-      <button type="button" id="live-action-pill" class="live-action-pill" title="إرسال فوري أو مقاطعة">
-        <span id="live-action-label">تحدث الآن</span>
-      </button>
+        <button type="button" id="live-attach-btn" class="live-dock-btn" title="إرفاق صورة">
+          <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
 
-      <button type="button" id="live-cam-btn" class="live-ctrl-btn" title="مشاركة الكاميرا مع النموذج">
-        <i class="fa-solid fa-video"></i>
-      </button>
+        <button type="button" id="live-cam-btn" class="live-dock-btn" title="مشاركة الكاميرا مع النموذج">
+          <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="14" height="12" rx="3.2"/><path d="m16.5 10.3 4.2-2.4a.8.8 0 0 1 1.2.7v6.8a.8.8 0 0 1-1.2.7l-4.2-2.4"/></svg>
+        </button>
+
+        <div class="live-dock-center">
+          <input type="text" id="live-text-input" class="live-text-input" dir="auto" autocomplete="off" placeholder="اسأل كرم..." aria-label="اسأل كرم">
+          <button type="button" id="live-action-pill" class="live-action-pill" title="إرسال أو مقاطعة">
+            <span id="live-action-label"></span>
+          </button>
+        </div>
+
+        <button type="button" id="live-mic-btn" class="live-dock-btn active" title="الميكروفون">
+          <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4.5"/><path d="M8.5 21.5h7"/></svg>
+        </button>
+
+        <button type="button" id="live-close-btn" class="live-dock-btn live-close-x" title="إنهاء المحادثة الحية">
+          <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
     </footer>
   </div>
 
   <!-- عارض تكبير الصور -->
   <div id="image-lightbox" class="image-lightbox" style="display: none;">
     <button type="button" id="lightbox-close" class="lightbox-close" title="إغلاق">
-      <i class="fa-solid fa-xmark"></i>
+      <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
     </button>
     <img id="lightbox-img" src="" alt="عرض الصورة">
   </div>
@@ -427,9 +506,9 @@
   <div id="settings-modal" class="modal-overlay" style="display: none !important;">
     <div class="modal-card">
       <div class="modal-header">
-        <h3><i class="fa-solid fa-sliders"></i> إعدادات النظام</h3>
+        <h3>إعدادات النظام</h3>
         <button id="close-settings-btn" class="icon-btn" type="button">
-          <i class="fa-solid fa-xmark"></i>
+          <svg class="karam-ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
 
