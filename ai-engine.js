@@ -95,10 +95,12 @@ class KaramAiAssistant {
     this.isSpeaking = false;
     this._speechSeq = 0;
     this._speechTimer = null;
+    this._speechWatchdog = null;
     this.recognition = null;
     this.isListening = false;
     this.sttPrefix = "";
     this.sttConfirmed = "";
+    this._liveInterimText = "";
 
     // حالة وضع Karam Live (صوت وكاميرا حية — محمي ضد تكرار النقرات)
     this.isLiveActive = false;
@@ -1786,12 +1788,14 @@ class KaramAiAssistant {
           }
 
           if (isFromLive && this.isLiveActive) {
+            this.isBusy = false;
+            this.setBusyState(false);
             const modelCap = document.getElementById("live-model-transcript");
             if (modelCap) modelCap.textContent = replyText;
             this.syncLiveCaptionsVisibility();
             this.speakArabic(replyText, true, () => {
               if (this.isLiveActive && !this.liveMicPaused) {
-                this.scheduleLiveRestart(420);
+                this.scheduleLiveRestart(220);
               }
             });
           } else {
@@ -1837,6 +1841,8 @@ class KaramAiAssistant {
           }
 
           if (isFromLive && this.isLiveActive) {
+            this.isBusy = false;
+            this.setBusyState(false);
             const speakMsg =
               aiGenReq.type === "video"
                 ? "تم تجهيز الفيديو المطلوب بنجاح."
@@ -1846,7 +1852,7 @@ class KaramAiAssistant {
             this.syncLiveCaptionsVisibility();
             this.speakArabic(speakMsg, true, () => {
               if (this.isLiveActive && !this.liveMicPaused) {
-                this.scheduleLiveRestart(420);
+                this.scheduleLiveRestart(220);
               }
             });
           }
@@ -1875,13 +1881,15 @@ class KaramAiAssistant {
           }
 
           if (isFromLive && this.isLiveActive) {
+            this.isBusy = false;
+            this.setBusyState(false);
             const speakMsg = "تفضل، هذه نتائج يوتيوب المطلوبة.";
             const modelCap = document.getElementById("live-model-transcript");
             if (modelCap) modelCap.textContent = speakMsg;
             this.syncLiveCaptionsVisibility();
             this.speakArabic(speakMsg, true, () => {
               if (this.isLiveActive && !this.liveMicPaused) {
-                this.scheduleLiveRestart(420);
+                this.scheduleLiveRestart(220);
               }
             });
           }
@@ -2020,12 +2028,14 @@ class KaramAiAssistant {
       }
 
       if (isFromLive && this.isLiveActive) {
+        this.isBusy = false;
+        this.setBusyState(false);
         const modelCap = document.getElementById("live-model-transcript");
         if (modelCap) modelCap.textContent = replyText;
         this.syncLiveCaptionsVisibility();
         this.speakArabic(replyText, true, () => {
           if (this.isLiveActive && !this.liveMicPaused) {
-            this.scheduleLiveRestart(420);
+            this.scheduleLiveRestart(220);
           }
         });
       } else {
@@ -2033,6 +2043,8 @@ class KaramAiAssistant {
       }
     } catch (err) {
       typingNode?.remove();
+      this.isBusy = false;
+      this.setBusyState(false);
       let reason = err?.message || "حدث خطأ غير متوقع.";
       if (err?.name === "AbortError") {
         reason = "انتهت مهلة الاتصال (115 ثانية)، تأكد من سرعة الإنترنت وأعد المحاولة.";
@@ -2044,7 +2056,7 @@ class KaramAiAssistant {
       if (isFromLive && this.isLiveActive) {
         this.updateLiveState("paused", reason);
         if (!this.liveMicPaused) {
-          this.scheduleLiveRestart(1400);
+          this.scheduleLiveRestart(1200);
         }
       }
     } finally {
@@ -3054,6 +3066,7 @@ class KaramAiAssistant {
     this._liveSessionToken++;
     this._liveSilentCycles = 0;
     this._lastSttError = "";
+    this._liveInterimText = "";
     this.isLiveActive = true;
     this.clearLiveAttachment();
 
@@ -3089,6 +3102,7 @@ class KaramAiAssistant {
     this.liveMicPaused = false;
     this._liveSessionToken++;
     this._liveSilentCycles = 0;
+    this._liveInterimText = "";
     this.clearLiveTimers();
     this.setLiveRmsLevel(0);
     this.clearLiveAttachment();
@@ -3174,6 +3188,7 @@ class KaramAiAssistant {
   pauseLiveMic(statusMsg = "") {
     this.liveMicPaused = true;
     this._liveSilentCycles = 0;
+    this._liveInterimText = "";
     this.clearLiveTimers();
     this.setLiveRmsLevel(0);
     try {
@@ -3198,9 +3213,27 @@ class KaramAiAssistant {
     this.liveMicPaused = false;
     this._liveSilentCycles = 0;
     this._lastSttError = "";
+    this.sttConfirmed = "";
+    this._liveInterimText = "";
     this.updateLiveMicButton();
     document.getElementById("live-text-input")?.blur();
-    this.scheduleLiveRestart(120);
+    this.updateLiveState("listening", "أستمع إليك الآن...");
+    this.scheduleLiveRestart(140);
+  }
+
+  handleLiveBargeIn() {
+    if (!this.isLiveActive || this.liveMicPaused || this.isBusy || this.isListening || !this.recognition) {
+      return;
+    }
+    this.stopSpeaking();
+    this.clearLiveTimers();
+    this._liveSilentCycles = 0;
+    this._lastSttError = "";
+    this.sttConfirmed = "";
+    this._liveInterimText = "";
+    this.updateLiveMicButton();
+    this.updateLiveState("listening", "تفضل، أستمع إليك...");
+    this.scheduleLiveRestart(170);
   }
 
   startLiveListening() {
@@ -3213,6 +3246,7 @@ class KaramAiAssistant {
     }
     this.sttPrefix = "";
     this.sttConfirmed = "";
+    this._liveInterimText = "";
     this._lastSttError = "";
     this.isListening = true;
 
@@ -3274,6 +3308,7 @@ class KaramAiAssistant {
     if (this.isBusy) return;
 
     this.clearLiveTimers();
+    this._liveInterimText = "";
     try {
       if (typeof this.recognition?.abort === "function") this.recognition.abort();
       else this.recognition?.stop();
@@ -3300,7 +3335,7 @@ class KaramAiAssistant {
     const textInput = document.getElementById("live-text-input");
     const typedText = (textInput?.value || "").trim();
     const userCap = document.getElementById("live-user-transcript");
-    const spokenText = (typedText || this.sttConfirmed || userCap?.textContent || "").trim();
+    const spokenText = (typedText || this.sttConfirmed || this._liveInterimText || userCap?.textContent || "").trim();
 
     if (textInput && typedText) textInput.value = "";
 
@@ -3317,12 +3352,13 @@ class KaramAiAssistant {
 
     if (!spokenText && !liveAttachment) {
       if (this.isLiveActive && !this.liveMicPaused) {
-        this.scheduleLiveRestart(400);
+        this.scheduleLiveRestart(350);
       }
       return;
     }
 
     this.sttConfirmed = "";
+    this._liveInterimText = "";
     this._liveSilentCycles = 0;
     this.clearLiveAttachment();
     this.sendMessage(spokenText, { fromLive: true, liveAttachment });
@@ -3487,17 +3523,23 @@ class KaramAiAssistant {
   }
 
   speakArabic(text, force = false, onComplete = null) {
+    let doneNotified = false;
+    const notifyComplete = () => {
+      if (doneNotified) return;
+      doneNotified = true;
+      if (typeof onComplete === "function") onComplete();
+    };
     try {
       if (this.isLiveActive && this.liveMuted) {
-        if (typeof onComplete === "function") onComplete();
+        setTimeout(notifyComplete, 0);
         return;
       }
       if (!force && !this.voiceEnabled) {
-        if (typeof onComplete === "function") onComplete();
+        setTimeout(notifyComplete, 0);
         return;
       }
       if (!("speechSynthesis" in window)) {
-        if (typeof onComplete === "function") onComplete();
+        setTimeout(notifyComplete, 0);
         return;
       }
 
@@ -3506,14 +3548,38 @@ class KaramAiAssistant {
       const clean = this.prepareSpeechText(text || "");
 
       if (!clean) {
-        if (typeof onComplete === "function") onComplete();
+        setTimeout(notifyComplete, 0);
         return;
       }
 
-      // تقسيم على نهاية الجمل فقط (وليس عند كل فاصلة) لمنع التقطيع وتكرار أول جملة في Android WebView
-      const chunks = (clean.match(/[^.؟!\n]{1,220}(?:[.؟!\n]|$)/g) || [clean])
+      // دمج الجمل المتتالية في مقطع واحد سلس على Android Native TTS لمنع التقطيع والتأخير بين الجمل
+      const isNativeTts = Boolean(
+        window.Capacitor?.isNativePlatform?.() || window.ShabramantKaramNative
+      );
+      const maxChunkLen = isNativeTts ? 420 : 220;
+      const rawSentences = (clean.match(/[^.؟!\n]+(?:[.؟!\n]+|$)/g) || [clean])
         .map((c) => c.trim())
         .filter(Boolean);
+      const chunks = [];
+      for (const sent of rawSentences) {
+        if (sent.length > maxChunkLen) {
+          for (let p = 0; p < sent.length; p += maxChunkLen) {
+            const slice = sent.slice(p, p + maxChunkLen).trim();
+            if (slice) chunks.push(slice);
+          }
+        } else if (
+          chunks.length > 0 &&
+          chunks[chunks.length - 1].length + 1 + sent.length <= maxChunkLen
+        ) {
+          chunks[chunks.length - 1] = `${chunks[chunks.length - 1]} ${sent}`;
+        } else {
+          chunks.push(sent);
+        }
+      }
+      if (!chunks.length) {
+        setTimeout(notifyComplete, 0);
+        return;
+      }
 
       this.isSpeaking = true;
       if (this.isLiveActive) {
@@ -3521,6 +3587,7 @@ class KaramAiAssistant {
       }
 
       this._speechTimer = setTimeout(() => {
+        this._speechTimer = null;
         if (seq !== this._speechSeq || !this.isSpeaking) return;
 
         if (!this.arabicVoice) {
@@ -3529,34 +3596,74 @@ class KaramAiAssistant {
 
         let idx = 0;
         const speakNext = () => {
+          if (this._speechWatchdog) {
+            clearTimeout(this._speechWatchdog);
+            this._speechWatchdog = null;
+          }
           if (seq !== this._speechSeq || !this.isSpeaking || idx >= chunks.length) {
             if (seq === this._speechSeq) {
               this.isSpeaking = false;
-              if (typeof onComplete === "function") onComplete();
+              notifyComplete();
             }
             return;
           }
-          const u = new SpeechSynthesisUtterance(chunks[idx]);
+
+          const chunkText = chunks[idx];
+          const u = new SpeechSynthesisUtterance(chunkText);
           u.lang = this.arabicVoice?.lang || "ar-EG";
           if (this.arabicVoice) u.voice = this.arabicVoice;
           u.rate = this.voiceRate;
-          u.onend = () => {
+          // تفعيل المقاطعة الصوتية الطبيعية (Voice Barge-In) تلقائياً أثناء محادثة Karam Live فقط
+          u.__bargeIn = Boolean(this.isLiveActive && !this.liveMicPaused);
+
+          let utteranceSettled = false;
+          const finishUtterance = (advance) => {
+            if (utteranceSettled) return;
+            utteranceSettled = true;
+            if (this._speechWatchdog) {
+              clearTimeout(this._speechWatchdog);
+              this._speechWatchdog = null;
+            }
+            if (seq !== this._speechSeq) return;
+            if (advance) {
+              idx++;
+              speakNext();
+            } else {
+              this.isSpeaking = false;
+              notifyComplete();
+            }
+          };
+
+          u.onend = () => finishUtterance(true);
+          u.onerror = () => finishUtterance(false);
+
+          // مؤقت أمان ديناميكي يمنع تعليق "كرم يتحدث..." للأبد لو أسقط محرك TTS حدث onDone على أي جهاز
+          const safeRate = Math.max(0.6, Number(this.voiceRate) || 1.0);
+          const watchdogMs = Math.max(
+            8000,
+            Math.min(115000, Math.ceil((chunkText.length / 4.5) * 1000 / safeRate) + 6000)
+          );
+          this._speechWatchdog = setTimeout(() => {
+            if (utteranceSettled || seq !== this._speechSeq) return;
+            utteranceSettled = true;
+            this._speechWatchdog = null;
+            try { window.speechSynthesis?.cancel(); } catch (_) {}
             if (seq !== this._speechSeq) return;
             idx++;
             speakNext();
-          };
-          u.onerror = () => {
-            if (seq !== this._speechSeq) return;
-            this.isSpeaking = false;
-            if (typeof onComplete === "function") onComplete();
-          };
-          window.speechSynthesis.speak(u);
+          }, watchdogMs);
+
+          try {
+            window.speechSynthesis.speak(u);
+          } catch (_) {
+            finishUtterance(false);
+          }
         };
         speakNext();
-      }, 150);
+      }, 120);
     } catch (_) {
       this.isSpeaking = false;
-      if (typeof onComplete === "function") onComplete();
+      setTimeout(notifyComplete, 0);
     }
   }
 
@@ -3566,6 +3673,10 @@ class KaramAiAssistant {
     if (this._speechTimer) {
       clearTimeout(this._speechTimer);
       this._speechTimer = null;
+    }
+    if (this._speechWatchdog) {
+      clearTimeout(this._speechWatchdog);
+      this._speechWatchdog = null;
     }
     try { window.speechSynthesis?.cancel(); } catch (_) {}
   }
@@ -3582,6 +3693,7 @@ class KaramAiAssistant {
     rec.onstart = () => {
       this.isListening = true;
       this.sttConfirmed = "";
+      this._liveInterimText = "";
       this._lastSttError = "";
       if (!this.isLiveActive) {
         document.getElementById("mic-btn")?.classList.add("listening");
@@ -3599,6 +3711,9 @@ class KaramAiAssistant {
       }
       if (finalStr.trim()) {
         this.sttConfirmed = `${this.sttConfirmed} ${finalStr}`.trim();
+      }
+      if (interimStr.trim()) {
+        this._liveInterimText = interimStr.trim();
       }
       const spoken = (this.sttConfirmed || interimStr).trim();
 
@@ -3622,7 +3737,7 @@ class KaramAiAssistant {
               this.sttConfirmed = spoken;
               this.commitLiveTurn();
             }
-          }, 1400);
+          }, 1250);
         }
         return;
       }
@@ -3646,6 +3761,11 @@ class KaramAiAssistant {
       this.setLiveRmsLevel(0);
 
       if (this.isLiveActive) {
+        if (!this.sttConfirmed && this._liveInterimText && this._liveInterimText.length >= 2 && !this.isBusy) {
+          this.sttConfirmed = this._liveInterimText;
+        }
+        this._liveInterimText = "";
+
         if (this.sttConfirmed && !this.isBusy) {
           this._liveSilentCycles = 0;
           this.commitLiveTurn();
@@ -3657,10 +3777,10 @@ class KaramAiAssistant {
             return;
           }
           this._liveSilentCycles++;
-          if (this._liveSilentCycles >= 2) {
+          if (this._liveSilentCycles >= 6) {
             this.pauseLiveMic(this.getLiveGreetingText());
           } else {
-            this.scheduleLiveRestart(550);
+            this.scheduleLiveRestart(650);
           }
         }
         return;
@@ -3998,10 +4118,23 @@ class KaramAiAssistant {
       this.syncLiveCaptionsVisibility();
     });
 
+    document.getElementById("live-orb-stage")?.addEventListener("click", () => {
+      if (!this.isLiveActive || this.isBusy) return;
+      if (this.isSpeaking || this.liveMicPaused) {
+        this.resumeLiveMic();
+      } else if (!this.isListening) {
+        this.scheduleLiveRestart(80);
+      }
+    });
+
     window.addEventListener("karamLiveRms", (e) => {
       if (this.isLiveActive && this.isListening) {
         this.setLiveRmsLevel(e.detail?.level || 0);
       }
+    });
+
+    window.addEventListener("karamLiveBargeIn", () => {
+      this.handleLiveBargeIn();
     });
 
     document.getElementById("mic-btn")?.addEventListener("click", () => this.toggleMic());

@@ -1,4 +1,4 @@
-name: Build Android Native APK & AAB (Karam AI v1.0.2)
+name: Build Android Native APK & AAB (Karam AI v1.0.3)
 
 on:
   workflow_dispatch:
@@ -44,7 +44,7 @@ jobs:
           cp -r *.html *.js *.css manifest.json *.png *.svg *.ico *.webp .well-known assets icons www/ 2>/dev/null || true
           rm -f www/package.json www/package-lock.json www/capacitor.config.json www/google-services.json
 
-          # حقن جسر الصوت والتعرف الصوتي والمشاركة الكامل في <head> لربط التطبيق بمحركات الأندرويد الأصلية
+          # حقن جسر الصوت والتعرف الصوتي والمقاطعة الصوتية الحية والمشاركة الكامل في <head>
           node -e '
             const fs = require("fs");
             const path = require("path");
@@ -54,6 +54,8 @@ jobs:
               var lastSpokenHash = "";
               var autoReadActive = false;
               var activeUtterance = null;
+              var activeUtteranceId = "";
+              var uttSeq = 0;
               var spokenNodes = new WeakSet();
 
               if (typeof window.SpeechSynthesisUtterance === "undefined") {
@@ -71,22 +73,33 @@ jobs:
               }
 
               function callNativeSpeak(text, lang, rate, pitch, utt) {
-                if (!text || !text.trim()) return;
-                var clean = text.trim();
+                var clean = (text || "").trim();
+                if (!clean) {
+                  if (utt && typeof utt.onend === "function") {
+                    setTimeout(function() { try { utt.onend(); } catch (e) {} }, 0);
+                  }
+                  return;
+                }
                 var now = Date.now();
-                if (clean === lastSpokenHash && (now - lastSpeakTime) < 2000) return;
-
                 lastSpeakTime = now;
                 lastSpokenHash = clean;
                 if (clean.indexOf("مساعدة") !== -1 && clean.length < 45) {
                   autoReadActive = true;
                 }
 
+                var myId = "u_" + (++uttSeq) + "_" + now;
                 activeUtterance = utt || null;
+                activeUtteranceId = myId;
                 synthState.speaking = true;
                 synthState.paused = false;
 
+                var bargeIn = Boolean(
+                  (utt && utt.__bargeIn) ||
+                  (window.KaramAI && window.KaramAI.isLiveActive && !window.KaramAI.liveMicPaused)
+                );
+
                 function tryInvoke(attempt) {
+                  if (activeUtteranceId !== myId) return;
                   var nativeTTS = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeTTS;
                   if (nativeTTS) {
                     if (activeUtterance && typeof activeUtterance.onstart === "function") {
@@ -96,12 +109,29 @@ jobs:
                       text: clean,
                       lang: lang || "ar-EG",
                       rate: rate || 1.0,
-                      pitch: pitch || 1.0
+                      pitch: pitch || 1.0,
+                      jsId: myId,
+                      bargeIn: bargeIn
                     }).catch(function() {
+                      if (activeUtteranceId !== myId) return;
                       synthState.speaking = false;
+                      var failUtt = activeUtterance;
+                      activeUtterance = null;
+                      activeUtteranceId = "";
+                      if (failUtt && typeof failUtt.onend === "function") {
+                        try { failUtt.onend(); } catch (e) {}
+                      }
                     });
                   } else if (attempt < 25) {
                     setTimeout(function() { tryInvoke(attempt + 1); }, 150);
+                  } else {
+                    synthState.speaking = false;
+                    var missUtt = activeUtterance;
+                    activeUtterance = null;
+                    activeUtteranceId = "";
+                    if (missUtt && typeof missUtt.onend === "function") {
+                      try { missUtt.onend(); } catch (e) {}
+                    }
                   }
                 }
                 tryInvoke(0);
@@ -110,14 +140,16 @@ jobs:
               function callNativeStop() {
                 synthState.speaking = false;
                 synthState.paused = false;
+                activeUtteranceId = "";
+                var stoppedUtt = activeUtterance;
+                activeUtterance = null;
                 var nativeTTS = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeTTS;
                 if (nativeTTS) {
                   nativeTTS.stop().catch(function() {});
                 }
-                if (activeUtterance && typeof activeUtterance.onend === "function") {
-                  try { activeUtterance.onend(); } catch (e) {}
+                if (stoppedUtt && typeof stoppedUtt.onend === "function") {
+                  try { stoppedUtt.onend(); } catch (e) {}
                 }
-                activeUtterance = null;
               }
 
               var synthState = {
@@ -172,12 +204,24 @@ jobs:
                     return origSpeak(opts);
                   };
                   if (typeof nativeTTS.addListener === "function") {
-                    nativeTTS.addListener("ttsDone", function() {
+                    nativeTTS.addListener("ttsDone", function(data) {
+                      var doneId = (data && data.jsId) ? String(data.jsId) : "";
+                      if (doneId && activeUtteranceId && doneId !== activeUtteranceId) return;
                       synthState.speaking = false;
-                      if (activeUtterance && typeof activeUtterance.onend === "function") {
-                        try { activeUtterance.onend(); } catch (e) {}
-                      }
+                      var finishedUtt = activeUtterance;
                       activeUtterance = null;
+                      activeUtteranceId = "";
+                      if (finishedUtt && typeof finishedUtt.onend === "function") {
+                        try { finishedUtt.onend(); } catch (e) {}
+                      }
+                    });
+                    nativeTTS.addListener("ttsBargeIn", function() {
+                      synthState.speaking = false;
+                      activeUtterance = null;
+                      activeUtteranceId = "";
+                      try {
+                        window.dispatchEvent(new CustomEvent("karamLiveBargeIn"));
+                      } catch (e) {}
                     });
                   }
                 } else if (!nativeTTS) {
@@ -546,8 +590,8 @@ jobs:
               .replace(/compileSdk(?:Version)?\s+[^\r\n]+/, "compileSdkVersion 36")
               .replace(/minSdk(?:Version)?\s+[^\r\n]+/, "minSdkVersion 24")
               .replace(/targetSdk(?:Version)?\s+[^\r\n]+/, "targetSdkVersion 36")
-              .replace(/versionCode\s+\d+/, "versionCode 3")
-              .replace(/versionName\s+"[^"]*"/, "versionName \"1.0.2\"");
+              .replace(/versionCode\s+\d+/, "versionCode 4")
+              .replace(/versionName\s+"[^"]*"/, "versionName \"1.0.3\"");
             fs.writeFileSync("android/app/build.gradle", appGradle);
           '
 
@@ -558,7 +602,7 @@ jobs:
           }
           EOF
 
-          # كتابة MainActivity.java مع دعم Edge-to-Edge لـ SDK 36 ومحرك النطق الصوتي والتعرف الصوتي وأذونات الكاميرا ومعالجة الروابط
+          # كتابة MainActivity.java مع دعم Edge-to-Edge لـ SDK 36 ومحرك النطق الصوتي والتعرف الصوتي والمقاطعة الصوتية الحية
           rm -rf android/app/src/main/java/io/github/karamegy/Karam
           JAVA_DIR="android/app/src/main/java/io/github/karamegy/ai"
           mkdir -p "$JAVA_DIR"
@@ -572,7 +616,12 @@ jobs:
           import android.content.pm.PackageManager;
           import android.graphics.Color;
           import android.media.AudioAttributes;
+          import android.media.AudioFormat;
           import android.media.AudioManager;
+          import android.media.AudioRecord;
+          import android.media.MediaRecorder;
+          import android.media.audiofx.AcousticEchoCanceler;
+          import android.media.audiofx.NoiseSuppressor;
           import android.net.Uri;
           import android.os.Bundle;
           import android.os.Handler;
@@ -610,6 +659,7 @@ jobs:
           import java.util.ArrayList;
           import java.util.List;
           import java.util.Locale;
+          import java.util.concurrent.atomic.AtomicBoolean;
 
           public class MainActivity extends BridgeActivity {
               private PermissionRequest pendingWebPermissionRequest = null;
@@ -618,6 +668,135 @@ jobs:
               private static boolean sttMutedMusic = false;
               private static boolean sttMutedNotification = false;
               private static boolean sttMutedSystem = false;
+
+              // مراقب المقاطعة الصوتية الحية (Voice Barge-In) باستخدام hardware AEC + معايرة صدى تكيفية
+              private static final Object BARGE_LOCK = new Object();
+              private static final AtomicBoolean bargeInRunning = new AtomicBoolean(false);
+              private static volatile AudioRecord activeBargeRecord = null;
+              private static volatile Thread activeBargeThread = null;
+
+              static void startBargeIn(Context ctx, Runnable onUserSpeech) {
+                  if (ctx == null || onUserSpeech == null) return;
+                  if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                      return;
+                  }
+                  stopBargeIn();
+                  synchronized (BARGE_LOCK) {
+                      bargeInRunning.set(true);
+                      Thread t = new Thread(() -> {
+                          AudioRecord recorder = null;
+                          AcousticEchoCanceler aec = null;
+                          NoiseSuppressor ns = null;
+                          boolean triggered = false;
+                          try {
+                              int sampleRate = 16000;
+                              int minBuf = AudioRecord.getMinBufferSize(
+                                  sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                              if (minBuf <= 0) return;
+                              int bufBytes = Math.max(minBuf * 2, 4096);
+                              recorder = new AudioRecord(
+                                  MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                                  sampleRate,
+                                  AudioFormat.CHANNEL_IN_MONO,
+                                  AudioFormat.ENCODING_PCM_16BIT,
+                                  bufBytes
+                              );
+                              if (recorder.getState() != AudioRecord.STATE_INITIALIZED) return;
+                              activeBargeRecord = recorder;
+                              int sessionId = recorder.getAudioSessionId();
+                              if (AcousticEchoCanceler.isAvailable()) {
+                                  try {
+                                      aec = AcousticEchoCanceler.create(sessionId);
+                                      if (aec != null) aec.setEnabled(true);
+                                  } catch (Exception ignored) {}
+                              }
+                              if (NoiseSuppressor.isAvailable()) {
+                                  try {
+                                      ns = NoiseSuppressor.create(sessionId);
+                                      if (ns != null) ns.setEnabled(true);
+                                  } catch (Exception ignored) {}
+                              }
+                              recorder.startRecording();
+
+                              short[] pcm = new short[960]; // 60ms frame @ 16kHz
+                              long startedAt = SystemClock.uptimeMillis();
+                              double echoFloor = 1200.0;
+                              int speechHits = 0;
+
+                              while (bargeInRunning.get()) {
+                                  int read = recorder.read(pcm, 0, pcm.length);
+                                  if (read <= 0) break;
+                                  double sumSq = 0.0;
+                                  for (int i = 0; i < read; i++) {
+                                      double s = pcm[i];
+                                      sumSq += s * s;
+                                  }
+                                  double rms = Math.sqrt(sumSq / read);
+                                  long elapsed = SystemClock.uptimeMillis() - startedAt;
+
+                                  // أول 550ms لمعايرة مستوى صدى السماعة تلقائياً وتثبيت AEC
+                                  if (elapsed < 550L) {
+                                      if (rms > echoFloor) {
+                                          echoFloor = echoFloor * 0.45 + rms * 0.55;
+                                      }
+                                      speechHits = 0;
+                                      continue;
+                                  }
+
+                                  double threshold = Math.max(2500.0, echoFloor * 1.95);
+                                  if (rms >= threshold) {
+                                      speechHits++;
+                                      if (speechHits >= 4) { // ~240ms صوت بشري واضح ومستمر
+                                          triggered = true;
+                                          bargeInRunning.set(false);
+                                          break;
+                                      }
+                                  } else {
+                                      speechHits = 0;
+                                      if (rms < threshold * 0.72) {
+                                          echoFloor = echoFloor * 0.94 + rms * 0.06;
+                                      }
+                                  }
+                              }
+                          } catch (Throwable ignored) {
+                          } finally {
+                              bargeInRunning.set(false);
+                              if (ns != null) { try { ns.release(); } catch (Exception ignored) {} }
+                              if (aec != null) { try { aec.release(); } catch (Exception ignored) {} }
+                              if (recorder != null) {
+                                  try { recorder.stop(); } catch (Exception ignored) {}
+                                  try { recorder.release(); } catch (Exception ignored) {}
+                              }
+                              synchronized (BARGE_LOCK) {
+                                  if (activeBargeRecord == recorder) activeBargeRecord = null;
+                                  if (activeBargeThread == Thread.currentThread()) activeBargeThread = null;
+                              }
+                          }
+                          if (triggered) {
+                              AUDIO_GUARD_HANDLER.post(onUserSpeech);
+                          }
+                      }, "KaramBargeIn");
+                      t.setDaemon(true);
+                      activeBargeThread = t;
+                      t.start();
+                  }
+              }
+
+              static void stopBargeIn() {
+                  Thread toJoin;
+                  AudioRecord recToStop;
+                  synchronized (BARGE_LOCK) {
+                      bargeInRunning.set(false);
+                      recToStop = activeBargeRecord;
+                      toJoin = activeBargeThread;
+                  }
+                  if (recToStop != null) {
+                      try { recToStop.stop(); } catch (Exception ignored) {}
+                  }
+                  if (toJoin != null && toJoin != Thread.currentThread()) {
+                      try { toJoin.join(140L); } catch (InterruptedException ignored) {}
+                  }
+              }
 
               static synchronized void muteSttStartBeep(Context ctx) {
                   if (ctx == null) return;
@@ -679,7 +858,15 @@ jobs:
               }
 
               @Override
+              public void onPause() {
+                  stopBargeIn();
+                  restoreSttMutedStreams(this);
+                  super.onPause();
+              }
+
+              @Override
               public void onDestroy() {
+                  stopBargeIn();
                   restoreSttMutedStreams(this);
                   super.onDestroy();
               }
@@ -862,12 +1049,26 @@ jobs:
                   private float pendingRate = 1.0f;
                   private float pendingPitch = 1.0f;
                   private String pendingLang = "ar-EG";
-                  private String lastUtteranceId = "";
+                  private String pendingJsId = "";
+                  private boolean pendingBargeIn = false;
+                  private long ttsSeq = 0L;
+                  private volatile String activePrefix = "";
+                  private volatile String activeFinalChunkId = "";
+                  private volatile String activeJsId = "";
+                  private volatile boolean activeBargeIn = false;
 
                   @Override
                   public void load() {
                       initAttempts = 0;
                       initTTS(true);
+                  }
+
+                  private void emitTtsDone(String jsId) {
+                      JSObject doneObj = new JSObject();
+                      if (jsId != null && !jsId.isEmpty()) {
+                          doneObj.put("jsId", jsId);
+                      }
+                      notifyListeners("ttsDone", doneObj);
                   }
 
                   private void initTTS(boolean preferGoogle) {
@@ -898,18 +1099,55 @@ jobs:
 
                           tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                               @Override
-                              public void onStart(String utteranceId) {}
-
-                              @Override
-                              public void onDone(String utteranceId) {
-                                  if (utteranceId != null && utteranceId.equals(lastUtteranceId)) {
-                                      notifyListeners("ttsDone", new JSObject());
+                              public void onStart(String utteranceId) {
+                                  String prefix = activePrefix;
+                                  if (activeBargeIn && utteranceId != null && !prefix.isEmpty() && utteranceId.equals(prefix + "0")) {
+                                      final String trackedJsId = activeJsId;
+                                      MainActivity.startBargeIn(getContext(), () -> {
+                                          if (!trackedJsId.equals(activeJsId)) return;
+                                          activeJsId = "";
+                                          activePrefix = "";
+                                          activeFinalChunkId = "";
+                                          activeBargeIn = false;
+                                          if (tts != null) {
+                                              try { tts.stop(); } catch (Exception ignored) {}
+                                          }
+                                          notifyListeners("ttsBargeIn", new JSObject());
+                                      });
                                   }
                               }
 
                               @Override
+                              public void onDone(String utteranceId) {
+                                  if (utteranceId != null && utteranceId.equals(activeFinalChunkId)) {
+                                      String doneId = activeJsId;
+                                      activeJsId = "";
+                                      activePrefix = "";
+                                      activeFinalChunkId = "";
+                                      activeBargeIn = false;
+                                      MainActivity.stopBargeIn();
+                                      emitTtsDone(doneId);
+                                  }
+                              }
+
+                              @Override
+                              @SuppressWarnings("deprecation")
                               public void onError(String utteranceId) {
-                                  notifyListeners("ttsDone", new JSObject());
+                                  String prefix = activePrefix;
+                                  if (utteranceId != null && !prefix.isEmpty() && utteranceId.startsWith(prefix)) {
+                                      String doneId = activeJsId;
+                                      activeJsId = "";
+                                      activePrefix = "";
+                                      activeFinalChunkId = "";
+                                      activeBargeIn = false;
+                                      MainActivity.stopBargeIn();
+                                      emitTtsDone(doneId);
+                                  }
+                              }
+
+                              @Override
+                              public void onError(String utteranceId, int errorCode) {
+                                  onError(utteranceId);
                               }
                           });
 
@@ -922,11 +1160,22 @@ jobs:
                           isReady = true;
                           if (pendingText != null && !pendingText.trim().isEmpty()) {
                               String textToSpeak = pendingText;
+                              String jsIdToSpeak = pendingJsId;
+                              boolean bargeInToUse = pendingBargeIn;
                               pendingText = null;
-                              speakInternal(textToSpeak, pendingRate, pendingPitch, pendingLang);
+                              pendingJsId = "";
+                              pendingBargeIn = false;
+                              speakInternal(textToSpeak, pendingRate, pendingPitch, pendingLang, jsIdToSpeak, bargeInToUse);
                           }
                       } else if (initAttempts < 2) {
                           initTTS(false);
+                      } else {
+                          String failedJsId = pendingJsId;
+                          pendingText = null;
+                          pendingJsId = "";
+                          pendingBargeIn = false;
+                          MainActivity.stopBargeIn();
+                          emitTtsDone(failedJsId);
                       }
                   }
 
@@ -945,8 +1194,12 @@ jobs:
                       return res;
                   }
 
-                  private void speakInternal(String rawText, float rate, float pitch, String lang) {
-                      if (tts == null) return;
+                  private void speakInternal(String rawText, float rate, float pitch, String lang, String jsId, boolean enableBargeIn) {
+                      if (tts == null) {
+                          emitTtsDone(jsId);
+                          return;
+                      }
+                      MainActivity.stopBargeIn();
                       MainActivity.restoreSttMutedStreams(getContext());
                       try {
                           AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
@@ -960,7 +1213,10 @@ jobs:
                       tts.setPitch(pitch);
 
                       String cleanText = rawText.replaceAll("[*#`_~]", " ").trim();
-                      if (cleanText.isEmpty()) return;
+                      if (cleanText.isEmpty()) {
+                          emitTtsDone(jsId);
+                          return;
+                      }
 
                       int maxLen = 3500;
                       List<String> chunks = new ArrayList<>();
@@ -971,21 +1227,36 @@ jobs:
                               int lastSpace = cleanText.lastIndexOf(' ', end);
                               if (lastSpace > idx) end = lastSpace;
                           }
-                          chunks.add(cleanText.substring(idx, end).trim());
+                          String piece = cleanText.substring(idx, end).trim();
+                          if (!piece.isEmpty()) chunks.add(piece);
                           idx = end;
                       }
+                      if (chunks.isEmpty()) {
+                          emitTtsDone(jsId);
+                          return;
+                      }
+
+                      String prefix = "karam_tts_" + (++ttsSeq) + "_";
+                      activePrefix = prefix;
+                      activeFinalChunkId = prefix + (chunks.size() - 1);
+                      activeJsId = jsId != null ? jsId : "";
+                      activeBargeIn = enableBargeIn;
 
                       for (int i = 0; i < chunks.size(); i++) {
-                          String chunk = chunks.get(i);
-                          if (chunk.isEmpty()) continue;
                           int queueMode = (i == 0) ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
-                          String uId = "karam_tts_" + System.currentTimeMillis() + "_" + i;
-                          if (i == chunks.size() - 1) {
-                              lastUtteranceId = uId;
-                          }
+                          String uId = prefix + i;
                           Bundle params = new Bundle();
                           params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
-                          tts.speak(chunk, queueMode, params, uId);
+                          int res = tts.speak(chunks.get(i), queueMode, params, uId);
+                          if (res == TextToSpeech.ERROR) {
+                              activeJsId = "";
+                              activePrefix = "";
+                              activeFinalChunkId = "";
+                              activeBargeIn = false;
+                              MainActivity.stopBargeIn();
+                              emitTtsDone(jsId);
+                              return;
+                          }
                       }
                   }
 
@@ -995,11 +1266,15 @@ jobs:
                       Float rateObj = call.getFloat("rate", 1.0f);
                       Float pitchObj = call.getFloat("pitch", 1.0f);
                       String lang = call.getString("lang", "ar-EG");
+                      String jsId = call.getString("jsId", "");
+                      Boolean bargeInObj = call.getBoolean("bargeIn", false);
 
                       float rate = rateObj != null ? rateObj : 1.0f;
                       float pitch = pitchObj != null ? pitchObj : 1.0f;
+                      boolean enableBargeIn = bargeInObj != null && bargeInObj;
 
                       if (text == null || text.trim().isEmpty()) {
+                          emitTtsDone(jsId);
                           call.resolve();
                           return;
                       }
@@ -1009,6 +1284,8 @@ jobs:
                           pendingRate = rate;
                           pendingPitch = pitch;
                           pendingLang = lang;
+                          pendingJsId = jsId != null ? jsId : "";
+                          pendingBargeIn = enableBargeIn;
                           if (tts == null) {
                               initAttempts = 0;
                               initTTS(true);
@@ -1017,13 +1294,20 @@ jobs:
                           return;
                       }
 
-                      speakInternal(text, rate, pitch, lang);
+                      speakInternal(text, rate, pitch, lang, jsId != null ? jsId : "", enableBargeIn);
                       call.resolve();
                   }
 
                   @PluginMethod
                   public void stop(PluginCall call) {
                       pendingText = null;
+                      pendingJsId = "";
+                      pendingBargeIn = false;
+                      activeJsId = "";
+                      activePrefix = "";
+                      activeFinalChunkId = "";
+                      activeBargeIn = false;
+                      MainActivity.stopBargeIn();
                       if (tts != null) {
                           try { tts.stop(); } catch (Exception ignored) {}
                       }
@@ -1032,6 +1316,8 @@ jobs:
 
                   @Override
                   protected void handleOnDestroy() {
+                      activeBargeIn = false;
+                      MainActivity.stopBargeIn();
                       if (tts != null) {
                           try {
                               tts.stop();
@@ -1091,6 +1377,7 @@ jobs:
                       final boolean shouldMuteBeep = muteBeepOpt == null || muteBeepOpt;
 
                       getActivity().runOnUiThread(() -> {
+                          MainActivity.stopBargeIn();
                           final int nativeSession = ++activeNativeSession;
                           final int clientSessionId = (reqSession != null && reqSession > 0) ? reqSession : nativeSession;
                           try {
@@ -1420,7 +1707,7 @@ jobs:
           ==================================================
           Firebase Project: karam-b32b3
           Package ID: io.github.karamegy.ai
-          Version: 1.0.2 (versionCode 3)
+          Version: 1.0.3 (versionCode 4)
           SHA1 Fingerprint: $SHA1_FINGERPRINT
           SHA256 Fingerprint: $SHA256_FINGERPRINT
           ==================================================
