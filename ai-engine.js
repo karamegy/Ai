@@ -2183,21 +2183,54 @@ class KaramAiAssistant {
     if (lb) lb.style.display = "none";
   }
 
-  // ================= الحفظ والتحميل الفعلي للصور والفيديو (يدعم Android Capacitor + المتصفح) =================
+  // ================= الحفظ والتحميل الفعلي للصور والفيديو (يدعم شبرامنت لايف + Android Capacitor + المتصفح) =================
   async saveMediaFile(dataUrlOrBlob, fileName) {
     try {
       let dataUrl = "";
       let blob = null;
+      const isRemoteUrl = typeof dataUrlOrBlob === "string" && /^https?:\/\//i.test(dataUrlOrBlob.trim());
+      const guessedMime = /\.mp4$/i.test(fileName)
+        ? "video/mp4"
+        : /\.webm$/i.test(fileName)
+          ? "video/webm"
+          : /\.png$/i.test(fileName)
+            ? "image/png"
+            : /\.webp$/i.test(fileName)
+              ? "image/webp"
+              : "image/jpeg";
+
+      // 1) داخل تطبيق شبرامنت لايف: استخدام جسر الحفظ المباشر في المعرض (MediaStore)
+      if (isRemoteUrl && window.ShabramantKaramMedia?.saveUrl) {
+        await window.ShabramantKaramMedia.saveUrl(dataUrlOrBlob.trim(), fileName, guessedMime);
+        return true;
+      }
 
       if (dataUrlOrBlob instanceof Blob) {
         blob = dataUrlOrBlob;
         dataUrl = await this.blobToDataUrl(blob);
+      } else if (isRemoteUrl) {
+        try {
+          const resp = await fetch(dataUrlOrBlob.trim());
+          blob = await resp.blob();
+          dataUrl = await this.blobToDataUrl(blob);
+        } catch (_) {
+          window.open(dataUrlOrBlob.trim(), "_blank", "noopener,noreferrer");
+          return true;
+        }
       } else {
         dataUrl = String(dataUrlOrBlob || "");
       }
 
-      if (!dataUrl) return;
+      if (!dataUrl) return false;
 
+      if (window.ShabramantKaramMedia?.saveBase64) {
+        const mimeMatch = dataUrl.match(/^data:([^;]+);/i);
+        const finalMime = (mimeMatch && mimeMatch[1]) || blob?.type || guessedMime;
+        await window.ShabramantKaramMedia.saveBase64(fileName, finalMime, dataUrl);
+        return true;
+      }
+
+      // 2) داخل تطبيق Karam AI المستقل (Capacitor)
       const capPlugins = window.Capacitor?.Plugins;
       const isNative = Boolean(window.Capacitor?.isNativePlatform?.() || capPlugins?.Filesystem);
 
@@ -2232,13 +2265,15 @@ class KaramAiAssistant {
               throw shareErr;
             }
           }
-          return;
+          return true;
         }
+        return true;
       }
 
+      // 3) متصفح الويب
       if (!blob) {
         const parts = dataUrl.split(",");
-        const mime = (parts[0].match(/:(.*?);/) || [])[1] || "application/octet-stream";
+        const mime = (parts[0].match(/:(.*?);/) || [])[1] || guessedMime;
         const binary = atob(parts[1] || "");
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) {
@@ -2258,8 +2293,10 @@ class KaramAiAssistant {
         a.remove();
         URL.revokeObjectURL(blobUrl);
       }, 4000);
+      return true;
     } catch (err) {
       this.renderErrorBubble(`تعذر حفظ الملف: ${err?.message || "حدث خطأ غير متوقع"}`);
+      return false;
     }
   }
 
@@ -2276,11 +2313,20 @@ class KaramAiAssistant {
     btn.disabled = true;
     btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري الحفظ...';
 
+    let ok = false;
     try {
-      await this.saveMediaFile(targetImg.src, `karam-ai-${Date.now()}.jpg`);
+      const ext = /image\/png/i.test(targetImg.src) ? "png" : (/image\/webp/i.test(targetImg.src) ? "webp" : "jpg");
+      ok = await this.saveMediaFile(targetImg.src, `karam-ai-${Date.now()}.${ext}`);
     } finally {
       btn.disabled = false;
-      btn.innerHTML = oldHtml;
+      if (ok) {
+        btn.innerHTML = `${KARAM_SVG_ICONS.check} تم الحفظ في المعرض`;
+        setTimeout(() => {
+          btn.innerHTML = oldHtml;
+        }, 2200);
+      } else {
+        btn.innerHTML = oldHtml;
+      }
     }
   }
 
@@ -2291,15 +2337,27 @@ class KaramAiAssistant {
       btn.disabled = true;
       btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري الحفظ...';
     }
+    let ok = false;
     try {
-      const res = await fetch(videoUrl);
-      const blob = await res.blob();
-      const ext = (blob.type || "").toLowerCase().includes("webm") ? "webm" : "mp4";
-      await this.saveMediaFile(blob, `karam-ai-video-${Date.now()}.${ext}`);
+      if (window.ShabramantKaramMedia?.saveUrl && /^https?:\/\//i.test(videoUrl)) {
+        ok = await this.saveMediaFile(videoUrl, `karam-ai-video-${Date.now()}.mp4`);
+      } else {
+        const res = await fetch(videoUrl);
+        const blob = await res.blob();
+        const ext = (blob.type || "").toLowerCase().includes("webm") ? "webm" : "mp4";
+        ok = await this.saveMediaFile(blob, `karam-ai-video-${Date.now()}.${ext}`);
+      }
     } finally {
       if (btn) {
         btn.disabled = false;
-        btn.innerHTML = oldHtml;
+        if (ok) {
+          btn.innerHTML = `${KARAM_SVG_ICONS.check} تم الحفظ في المعرض`;
+          setTimeout(() => {
+            btn.innerHTML = oldHtml;
+          }, 2200);
+        } else {
+          btn.innerHTML = oldHtml;
+        }
       }
     }
   }
