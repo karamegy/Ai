@@ -2358,27 +2358,13 @@ class KaramAiAssistant {
       const willAutoSpeak =
         !(this.isLiveActive && this.liveMuted) &&
         ((isFromLive && this.isLiveActive) || this.voiceEnabled);
-      const preloadVoiceTarget = willAutoSpeak ? this.resolveGeminiVoiceTarget() : null;
-      const reqExtraOptions =
-        willAutoSpeak && !isLargeCodeTask && !userSentCode && preloadVoiceTarget
-          ? {
-              ttsPreload: {
-                enabled: true,
-                gender: preloadVoiceTarget.gender,
-                voiceName: preloadVoiceTarget.voiceName,
-                locked: this.voiceProfile !== "auto",
-                maxChars: 90
-              }
-            }
-          : null;
 
       const data = await this.requestModelWithFallback(
         activeModel,
         finalSystemInstruction,
         apiContents,
         reqTimeoutMs,
-        generationConfig,
-        reqExtraOptions
+        generationConfig
       );
 
       let modelRawOutput = (
@@ -2562,10 +2548,6 @@ class KaramAiAssistant {
         replyText += liveSearchSourcesBlock;
       }
 
-      const prewarmedVoice = willAutoSpeak
-        ? await this.prewarmReplyVoice(replyText, data?.inlineTts || null, typingNode, isFromLive)
-        : null;
-
       typingNode?.remove();
       typingNode = null;
 
@@ -2584,19 +2566,24 @@ class KaramAiAssistant {
         this.setBusyState(false);
         const modelCap = document.getElementById("live-model-transcript");
         if (modelCap) modelCap.textContent = replyText;
+        const capBox = document.getElementById("live-caption-box");
+        if (capBox) capBox.scrollTop = 0;
         this.syncLiveCaptionsVisibility();
-        this.speakArabic(
-          replyText,
-          true,
-          () => {
-            if (this.isLiveActive && !this.liveMicPaused) {
-              this.scheduleLiveRestart(220);
+        if (willAutoSpeak) {
+          this.speakArabic(
+            replyText,
+            true,
+            () => {
+              if (this.isLiveActive && !this.liveMicPaused) {
+                this.scheduleLiveRestart(220);
+              }
             }
-          },
-          prewarmedVoice
-        );
-      } else {
-        this.speakArabic(replyText, false, null, prewarmedVoice);
+          );
+        } else if (!this.liveMicPaused) {
+          this.scheduleLiveRestart(220);
+        }
+      } else if (willAutoSpeak) {
+        this.speakArabic(replyText, false, null);
       }
     } catch (err) {
       typingNode?.remove();
@@ -4277,72 +4264,118 @@ class KaramAiAssistant {
     };
   }
 
-  splitStudioSpeechChunks(cleanText, firstMaxLen = 90, restMaxLen = 260) {
+  splitStudioSpeechChunks(cleanText, firstMaxLen = 135, restMaxLen = 175) {
     const raw = String(cleanText || "").trim();
     if (!raw) return [];
-    const leadLimit = Math.max(40, Math.min(140, Number(firstMaxLen) || 90));
-    const tailLimit = Math.max(120, Number(restMaxLen) || 260);
-    if (raw.length <= leadLimit) return [raw];
+    const leadMax = Math.max(95, Math.min(165, Number(firstMaxLen) || 135));
+    const leadMin = Math.min(70, Math.floor(leadMax * 0.55));
+    const bodyMax = Math.max(120, Math.min(200, Number(restMaxLen) || 175));
+    if (raw.length <= leadMax) return [raw];
 
-    // استخراج أول جملة/مقطع قصير بنفس منطق GAS حتى يبدأ الصوت فوراً في أقل من ثانية ونصف
-    const extractLead = (str, limit) => {
-      const sentences = str.match(/[^.؟!\n]+(?:[.؟!\n]+|$)/g) || [str];
-      const first = String(sentences[0] || "").trim();
-      if (first && first.length <= limit) return first;
-
-      const clauses = first.match(/[^،,؛;:]+(?:[،,؛;:]+|$)/g) || [first];
-      let acc = "";
-      for (const c of clauses) {
-        const part = String(c || "").trim();
-        if (!part) continue;
-        if (!acc) {
-          if (part.length <= limit) acc = part;
-          else break;
-        } else if (acc.length + 1 + part.length <= limit) {
-          acc += ` ${part}`;
-        } else {
-          break;
-        }
-      }
-      if (acc && acc.length >= 18) return acc;
-
-      const words = str.split(/\s+/);
-      let out = "";
-      for (const w of words) {
-        if (out && out.length + 1 + w.length > limit) break;
-        out = out ? `${out} ${w}` : w;
-      }
-      return out || str.slice(0, limit);
-    };
-
-    const firstChunk = extractLead(raw, leadLimit);
-    const chunks = [firstChunk];
-    const remainder = raw.slice(firstChunk.length).trim();
-    if (!remainder) return chunks;
-
-    const restSentences = (remainder.match(/[^.؟!\n]+(?:[.؟!\n]+|$)/g) || [remainder])
+    // تقسيم طبيعي إلى وحدات جُمل/عبارات بحيث لا يكون المقطع الأول كلمة أو جملة قصيرة جداً (مثل "تمام يا غالي.")
+    const rawSentences = (raw.match(/[^.؟!\n]+(?:[.؟!\n]+|$)/g) || [raw])
       .map((s) => s.trim())
       .filter(Boolean);
-    for (const sent of restSentences) {
-      if (sent.length > tailLimit) {
-        const words = sent.split(/\s+/);
-        let cur = "";
-        for (const w of words) {
-          if (cur && cur.length + 1 + w.length > tailLimit) {
-            chunks.push(cur.trim());
-            cur = w;
-          } else {
-            cur = cur ? `${cur} ${w}` : w;
+
+    const units = [];
+    const splitLongPiece = (piece, limit) => {
+      if (piece.length <= limit) return [piece];
+      const out = [];
+      const clauses = (piece.match(/[^،,؛;:]+(?:[،,؛;:]+|$)/g) || [piece])
+        .map((c) => c.trim())
+        .filter(Boolean);
+      let acc = "";
+      for (const clause of clauses) {
+        if (clause.length > limit) {
+          if (acc) {
+            out.push(acc);
+            acc = "";
           }
+          const words = clause.split(/\s+/);
+          let wAcc = "";
+          for (const w of words) {
+            if (wAcc && wAcc.length + 1 + w.length > limit) {
+              out.push(wAcc);
+              wAcc = w;
+            } else {
+              wAcc = wAcc ? `${wAcc} ${w}` : w;
+            }
+          }
+          if (wAcc) out.push(wAcc);
+        } else if (acc && acc.length + 1 + clause.length > limit) {
+          out.push(acc);
+          acc = clause;
+        } else {
+          acc = acc ? `${acc} ${clause}` : clause;
         }
-        if (cur.trim()) chunks.push(cur.trim());
-      } else if (chunks.length > 1 && chunks[chunks.length - 1].length + 1 + sent.length <= tailLimit) {
-        chunks[chunks.length - 1] = `${chunks[chunks.length - 1]} ${sent}`;
-      } else {
-        chunks.push(sent);
+      }
+      if (acc) out.push(acc);
+      return out;
+    };
+
+    for (const sent of rawSentences) {
+      for (const u of splitLongPiece(sent, bodyMax)) {
+        units.push(u);
       }
     }
-    return chunks.length ? chunks : [raw.slice(0, leadLimit)];
+
+    const chunks = [];
+    let current = "";
+    for (const unit of units) {
+      const isFirst = chunks.length === 0;
+      const maxForCurrent = isFirst ? leadMax : bodyMax;
+
+      if (!current) {
+        if (isFirst && unit.length > leadMax) {
+          const leadPieces = splitLongPiece(unit, leadMax);
+          current = leadPieces.shift() || "";
+          if (leadPieces.length) {
+            chunks.push(current);
+            current = leadPieces.join(" ");
+          }
+        } else {
+          current = unit;
+        }
+        continue;
+      }
+
+      const combinedLen = current.length + 1 + unit.length;
+      if (combinedLen <= maxForCurrent) {
+        current = `${current} ${unit}`;
+      } else if (isFirst && current.length < leadMin) {
+        // لو الجملة الأولى قصيرة جداً ("تمام يا غالي.") نضم جزءاً طبيعياً من الجملة التالية لتجنب الوقوف بعد ثانية واحدة
+        const remainingRoom = Math.max(45, leadMax - current.length - 1);
+        const subPieces = splitLongPiece(unit, remainingRoom);
+        if (subPieces.length > 1) {
+          current = `${current} ${subPieces.shift()}`;
+          chunks.push(current);
+          current = subPieces.join(" ");
+        } else if (combinedLen <= leadMax + 25) {
+          current = `${current} ${unit}`;
+        } else {
+          chunks.push(current);
+          current = unit;
+        }
+      } else {
+        chunks.push(current);
+        current = unit;
+      }
+    }
+    if (current.trim()) {
+      chunks.push(current.trim());
+    }
+
+    // دمج أي مقطع أخير قصير جداً (< 40 حرفاً) مع السابق له لتجنب طلب شبكة إضافي لكلمتين فقط
+    if (chunks.length >= 2) {
+      const last = chunks[chunks.length - 1];
+      const prev = chunks[chunks.length - 2];
+      if (last.length < 40 && prev.length + 1 + last.length <= 220) {
+        chunks[chunks.length - 2] = `${prev} ${last}`;
+        chunks.pop();
+      }
+    }
+
+    return chunks.length ? chunks : [raw.slice(0, leadMax)];
   }
 
   pcmBase64ToWavBlob(base64Str, mimeType = "audio/wav") {
@@ -4410,18 +4443,17 @@ class KaramAiAssistant {
     }
   }
 
-  getOrderedTtsEndpoints() {
+  getOrderedTtsEndpoints(preferSecondary = false) {
     const endpoints = [];
-    if (this.mediaWorkerUrl) {
-      endpoints.push({ url: this.mediaWorkerUrl, contentType: "application/json", timeoutMs: 12000 });
-    }
+    // GAS أسرع بأكثر من الضعف في توليد صوت Gemini (~4.3s للمقطع) مقارنة بـ Worker (~9-12s)، لذا يكون المسار الأساسي دائماً
     if (this.gasUrl && this.gasUrl.includes("/exec")) {
-      endpoints.push({ url: this.gasUrl, contentType: "text/plain;charset=utf-8", timeoutMs: 14000 });
+      endpoints.push({ url: this.gasUrl, contentType: "text/plain;charset=utf-8", timeoutMs: 22000, name: "gas" });
     }
-    if (this._fastestTtsEndpoint && endpoints.length > 1) {
-      endpoints.sort((a, b) =>
-        a.url === this._fastestTtsEndpoint ? -1 : b.url === this._fastestTtsEndpoint ? 1 : 0
-      );
+    if (this.mediaWorkerUrl) {
+      endpoints.push({ url: this.mediaWorkerUrl, contentType: "application/json", timeoutMs: 24000, name: "worker" });
+    }
+    if (preferSecondary && endpoints.length > 1) {
+      endpoints.reverse();
     }
     return endpoints;
   }
@@ -4444,6 +4476,7 @@ class KaramAiAssistant {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onParentAbort);
 
+      if (!res.ok) return null;
       const raw = await res.text();
       let data = null;
       try { data = JSON.parse(raw); } catch (_) { return null; }
@@ -4451,9 +4484,8 @@ class KaramAiAssistant {
         const resolvedVoice = data.voiceName || voiceName;
         const blob = this.pcmBase64ToWavBlob(data.audioBase64, data.mimeType || "audio/wav");
         this.setCachedTtsBlob(resolvedVoice, cleanText, blob);
-        this._fastestTtsEndpoint = ep.url;
         const blobUrl = URL.createObjectURL(blob);
-        return { blobUrl, voiceName: resolvedVoice, gender };
+        return { blobUrl, voiceName: resolvedVoice, gender, source: ep.name };
       }
       if (ep.url === this.gasUrl && data && data.candidates && !data.audioBase64) {
         return { needsGasUpdate: true };
@@ -4467,7 +4499,7 @@ class KaramAiAssistant {
   }
 
   async fetchGeminiVoiceAudio(cleanText, gender, voiceName, signal, opts = {}) {
-    if (!cleanText) return null;
+    if (!cleanText || signal?.aborted) return null;
 
     const cachedBlob = this.getCachedTtsBlob(voiceName, cleanText);
     if (cachedBlob) {
@@ -4486,186 +4518,23 @@ class KaramAiAssistant {
       voiceName
     });
 
-    const endpoints = this.getOrderedTtsEndpoints();
+    const endpoints = this.getOrderedTtsEndpoints(Boolean(opts.preferSecondary));
     if (!endpoints.length) return null;
 
-    // سباق متوازٍ بين Cloudflare Edge و GAS على المقطع الأول لاقتناص أسرع استجابة فوراً وإلغاء الأبطأ
-    if (opts.race && endpoints.length >= 2) {
-      const raced = await new Promise((resolve) => {
-        const subCtrls = endpoints.map(() => new AbortController());
-        const onParentAbort = () => subCtrls.forEach((c) => { try { c.abort(); } catch (_) {} });
-        signal?.addEventListener("abort", onParentAbort, { once: true });
-
-        let settled = false;
-        let remaining = endpoints.length;
-        let sawNeedsGas = false;
-
-        const finish = (val) => {
-          if (settled) return;
-          settled = true;
-          signal?.removeEventListener("abort", onParentAbort);
-          subCtrls.forEach((c) => { try { c.abort(); } catch (_) {} });
-          resolve(val);
-        };
-
-        endpoints.forEach((ep, idx) => {
-          this.requestSingleTtsEndpoint(ep, payload, cleanText, gender, voiceName, subCtrls[idx].signal)
-            .then((res) => {
-              if (settled) {
-                if (res?.blobUrl) { try { URL.revokeObjectURL(res.blobUrl); } catch (_) {} }
-                return;
-              }
-              if (res?.blobUrl) {
-                finish(res);
-                return;
-              }
-              if (res?.needsGasUpdate) sawNeedsGas = true;
-              remaining--;
-              if (remaining <= 0) {
-                finish(sawNeedsGas ? { needsGasUpdate: true } : null);
-              }
-            })
-            .catch(() => {
-              remaining--;
-              if (!settled && remaining <= 0) {
-                finish(sawNeedsGas ? { needsGasUpdate: true } : null);
-              }
-            });
-        });
-      });
-      if (raced?.blobUrl || raced?.needsGasUpdate || signal?.aborted) {
-        return raced;
-      }
-    }
-
-    for (let attempt = 0; attempt < 2; attempt++) {
-      for (const ep of endpoints) {
-        if (signal?.aborted) return null;
-        const res = await this.requestSingleTtsEndpoint(ep, payload, cleanText, gender, voiceName, signal);
-        if (res?.blobUrl || res?.needsGasUpdate) return res;
-      }
+    let sawNeedsGas = false;
+    for (const ep of endpoints) {
       if (signal?.aborted) return null;
+      const res = await this.requestSingleTtsEndpoint(ep, payload, cleanText, gender, voiceName, signal);
+      if (res?.blobUrl) return res;
+      if (res?.needsGasUpdate) sawNeedsGas = true;
     }
 
-    return null;
+    return sawNeedsGas ? { needsGasUpdate: true } : null;
   }
 
-  async prewarmReplyVoice(replyText, inlineTts = null, typingNode = null, isFromLive = false) {
-    try {
-      const clean = this.prepareSpeechText(replyText || "");
-      if (!clean) return null;
-      const chunks = this.splitStudioSpeechChunks(clean);
-      if (!chunks.length) return null;
-
-      const { gender, voiceName } = this.resolveGeminiVoiceTarget();
-      if (this._prewarmAbort) {
-        try { this._prewarmAbort.abort(); } catch (_) {}
-        this._prewarmAbort = null;
-      }
-      const ctrl = new AbortController();
-      this._prewarmAbort = ctrl;
-
-      // المسار الأسرع: الصوت المدمج العائد مع نفس طلب الرد من GAS (تأخير 0ms بعد ظهور الرد!)
-      if (inlineTts && inlineTts.ok && inlineTts.audioBase64) {
-        const inlineClean = String(inlineTts.text || "").trim();
-        const inlineVoice = inlineTts.voiceName || voiceName;
-        const voiceCompatible =
-          this.voiceProfile === "auto" ||
-          inlineVoice.toLowerCase() === String(voiceName || "").toLowerCase();
-        const textCompatible =
-          !inlineClean ||
-          inlineClean === chunks[0] ||
-          clean.indexOf(inlineClean) === 0;
-
-        if (voiceCompatible && textCompatible) {
-          const blob = this.pcmBase64ToWavBlob(inlineTts.audioBase64, inlineTts.mimeType || "audio/wav");
-          const chunk0Text = inlineClean || chunks[0];
-          this.setCachedTtsBlob(inlineVoice, chunk0Text, blob);
-          const effectiveChunks =
-            inlineClean && inlineClean !== chunks[0] && clean.indexOf(inlineClean) === 0
-              ? [inlineClean, ...this.splitStudioSpeechChunks(clean.slice(inlineClean.length).trim(), 260, 260)].filter(Boolean)
-              : chunks;
-
-          const chunk1Promise =
-            effectiveChunks.length > 1
-              ? this.fetchGeminiVoiceAudio(effectiveChunks[1], gender, inlineVoice, ctrl.signal, { race: false })
-              : null;
-
-          return {
-            clean,
-            chunks: effectiveChunks,
-            gender,
-            voiceName: inlineVoice,
-            chunk0: { blobUrl: URL.createObjectURL(blob), voiceName: inlineVoice, gender, fromInline: true },
-            chunk0Promise: null,
-            chunk1Promise,
-            ctrl
-          };
-        }
-      }
-
-      // المسار التلقائي السريع: تجهيز المقطع الأول القصير (<=90 حرف) قبل إظهار الفقاعة لتزامن النص والصوت فوراً
-      if (typingNode) {
-        this.setTypingStatus(typingNode, "جاري تجهيز صوت كرم...");
-      }
-      if (isFromLive && this.isLiveActive) {
-        this.updateLiveState("thinking", "جاري تجهيز الصوت...");
-      }
-
-      const chunk0Promise = this.fetchGeminiVoiceAudio(chunks[0], gender, voiceName, ctrl.signal, { race: true });
-
-      let chunk1Promise = null;
-      if (chunks.length > 1) {
-        chunk1Promise = new Promise((resolve) => {
-          const t = setTimeout(() => {
-            if (ctrl.signal.aborted) {
-              resolve(null);
-              return;
-            }
-            this.fetchGeminiVoiceAudio(chunks[1], gender, voiceName, ctrl.signal, { race: false })
-              .then(resolve)
-              .catch(() => resolve(null));
-          }, 120);
-          ctrl.signal.addEventListener("abort", () => {
-            clearTimeout(t);
-            resolve(null);
-          }, { once: true });
-        });
-      }
-
-      // انتظار ذكي بحد أقصى 3.4 ثوانٍ حتى يظهر النص ويبدأ الصوت في نفس اللحظة تماماً بدون تعطيل الشات
-      const TIMED_OUT = Symbol("timeout");
-      const raceResult = await Promise.race([
-        chunk0Promise,
-        new Promise((resolve) => setTimeout(() => resolve(TIMED_OUT), 3400))
-      ]);
-
-      if (raceResult !== TIMED_OUT) {
-        return {
-          clean,
-          chunks,
-          gender,
-          voiceName,
-          chunk0: raceResult,
-          chunk0Promise: null,
-          chunk1Promise,
-          ctrl
-        };
-      }
-
-      return {
-        clean,
-        chunks,
-        gender,
-        voiceName,
-        chunk0: null,
-        chunk0Promise,
-        chunk1Promise,
-        ctrl
-      };
-    } catch (_) {
-      return null;
-    }
+  async prewarmReplyVoice() {
+    // لم نعد نؤخر إظهار النص في الشات بانتظار الصوت؛ speakArabic يتولى الجلب المتوازي فوراً بعد ظهور النص
+    return null;
   }
 
   prepareSpeechText(text) {
@@ -4698,7 +4567,7 @@ class KaramAiAssistant {
     return clean;
   }
 
-  // نطق حصري 100% بأصوات Gemini الحقيقية (شاب: Puck / أنثى: Aoede) — بدون تأخير وبدون صوت الجهاز نهائياً
+  // نطق حصري 100% بأصوات Gemini الحقيقية (شاب: Puck / أنثى: Aoede) — جلب متوازي بدون تقطيع وبدون صوت الجهاز نهائياً
   speakArabic(text, force = false, onComplete = null, prewarmed = null) {
     let doneNotified = false;
     const notifyComplete = () => {
@@ -4744,6 +4613,7 @@ class KaramAiAssistant {
         window.__karamActiveVoiceGender = activeGender;
       }
       const bargeInActive = Boolean(this.isLiveActive && !this.liveMicPaused);
+      const speakingLabel = activeGender === "female" ? "كرم تتحدث..." : "كرم يتحدث...";
 
       const chunks =
         Array.isArray(prewarmed?.chunks) && prewarmed.chunks.length
@@ -4757,7 +4627,7 @@ class KaramAiAssistant {
 
       this.isSpeaking = true;
       if (this.isLiveActive) {
-        this.updateLiveState("speaking", activeGender === "female" ? "كرم تتحدث..." : "كرم يتحدث...");
+        this.updateLiveState("speaking", "جاري تجهيز الصوت...");
       }
 
       const ctrl = prewarmed?.ctrl || new AbortController();
@@ -4766,19 +4636,58 @@ class KaramAiAssistant {
         this._prewarmAbort = null;
       }
 
-      // تشغيل فوري بدون setTimeout(40ms) لتنطلق أول كلمة لحظة ظهور الرد
       (async () => {
         let bargeInStarted = false;
+        let hasStartedSpeakingUi = false;
 
-        const playBlobUrl = (blobUrl) =>
+        const playBlobUrl = (blobUrl, chunkText = "") =>
           new Promise((resolve, reject) => {
             if (seq !== this._speechSeq || !this.isSpeaking) {
               try { URL.revokeObjectURL(blobUrl); } catch (_) {}
               resolve(false);
               return;
             }
+            let settled = false;
+            const rate = Math.max(0.75, Math.min(1.4, Number(this.voiceRate) || 1.0));
+            const clearWatchdog = () => {
+              if (this._speechWatchdog) {
+                clearTimeout(this._speechWatchdog);
+                this._speechWatchdog = null;
+              }
+            };
+            const armWatchdog = (ms) => {
+              clearWatchdog();
+              this._speechWatchdog = setTimeout(() => {
+                if (settled || seq !== this._speechSeq) return;
+                settled = true;
+                cleanupThis();
+                resolve(true);
+              }, ms);
+            };
+
+            let audio = this._studioAudioEl;
+            const cleanupThis = () => {
+              clearWatchdog();
+              if (audio) {
+                try {
+                  audio.onended = null;
+                  audio.onerror = null;
+                  audio.onloadedmetadata = null;
+                  if (this._studioAudio === audio) {
+                    audio.pause();
+                  }
+                } catch (_) {}
+              }
+              if (this._studioAudio === audio) {
+                this._studioAudio = null;
+              }
+              if (this._studioAudioUrl === blobUrl) {
+                try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+                this._studioAudioUrl = "";
+              }
+            };
+
             try {
-              let audio = this._studioAudioEl;
               if (!audio) {
                 audio = new Audio();
                 audio.preload = "auto";
@@ -4788,96 +4697,131 @@ class KaramAiAssistant {
               try {
                 audio.onended = null;
                 audio.onerror = null;
+                audio.onloadedmetadata = null;
                 audio.pause();
               } catch (_) {}
+
               audio.muted = false;
               audio.src = blobUrl;
-              audio.playbackRate = Math.max(0.75, Math.min(1.4, Number(this.voiceRate) || 1.0));
+              try { audio.currentTime = 0; } catch (_) {}
+              try { audio.load(); } catch (_) {}
+              audio.playbackRate = rate;
+
               this._studioAudio = audio;
               if (this._studioAudioUrl && this._studioAudioUrl !== blobUrl) {
                 try { URL.revokeObjectURL(this._studioAudioUrl); } catch (_) {}
               }
               this._studioAudioUrl = blobUrl;
 
-              const cleanupThis = () => {
-                if (this._studioAudio === audio) {
-                  try {
-                    audio.onended = null;
-                    audio.onerror = null;
-                    audio.pause();
-                  } catch (_) {}
-                  this._studioAudio = null;
-                }
-                if (this._studioAudioUrl === blobUrl) {
-                  try { URL.revokeObjectURL(blobUrl); } catch (_) {}
-                  this._studioAudioUrl = "";
+              // مؤقت أمان ديناميكي يمنع تعليق "كرم يتحدث..." للأبد إذا أسقط Android WebView حدث onended
+              const fallbackMs = Math.max(12000, Math.min(45000, Math.ceil((chunkText.length * 145) / rate) + 8000));
+              armWatchdog(fallbackMs);
+
+              audio.onloadedmetadata = () => {
+                if (settled || seq !== this._speechSeq) return;
+                const dur = Number(audio.duration);
+                if (Number.isFinite(dur) && dur > 0.2) {
+                  armWatchdog(Math.ceil((dur / rate) * 1000) + 4500);
                 }
               };
 
               audio.onended = () => {
+                if (settled) return;
+                settled = true;
                 cleanupThis();
                 resolve(true);
               };
               audio.onerror = () => {
+                if (settled) return;
+                settled = true;
                 cleanupThis();
                 reject(new Error("gemini_audio_playback_error"));
               };
 
-              if (bargeInActive && !bargeInStarted) {
-                bargeInStarted = true;
-                try { window.KaramNativeVoiceBridge?.startBargeInWatch?.(); } catch (_) {}
-              }
-              Promise.resolve(audio.play()).catch((err) => {
+              Promise.resolve(audio.play())
+                .then(() => {
+                  if (settled || seq !== this._speechSeq || !this.isSpeaking) return;
+                  if (!hasStartedSpeakingUi) {
+                    hasStartedSpeakingUi = true;
+                    if (this.isLiveActive) {
+                      this.updateLiveState("speaking", speakingLabel);
+                    }
+                  }
+                  if (bargeInActive && !bargeInStarted) {
+                    bargeInStarted = true;
+                    try { window.KaramNativeVoiceBridge?.startBargeInWatch?.(); } catch (_) {}
+                  }
+                })
+                .catch((err) => {
+                  if (settled) return;
+                  settled = true;
+                  cleanupThis();
+                  reject(err);
+                });
+            } catch (err) {
+              if (!settled) {
+                settled = true;
                 cleanupThis();
                 reject(err);
-              });
-            } catch (err) {
-              try { URL.revokeObjectURL(blobUrl); } catch (_) {}
-              reject(err);
-            }
-          });
-
-        let currentPromise = prewarmed?.chunk0
-          ? Promise.resolve(prewarmed.chunk0)
-          : prewarmed?.chunk0Promise ||
-            this.fetchGeminiVoiceAudio(chunks[0], activeGender, activeVoiceName, ctrl.signal, { race: true });
-
-        let prefetchedChunk1 = prewarmed?.chunk1Promise || null;
-        if (!prefetchedChunk1 && chunks.length > 1) {
-          prefetchedChunk1 = new Promise((resolve) => {
-            const t = setTimeout(() => {
-              if (seq !== this._speechSeq || ctrl.signal.aborted) {
-                resolve(null);
-                return;
               }
-              this.fetchGeminiVoiceAudio(chunks[1], activeGender, activeVoiceName, ctrl.signal, { race: false })
-                .then(resolve)
-                .catch(() => resolve(null));
-            }, 120);
-            ctrl.signal.addEventListener("abort", () => {
-              clearTimeout(t);
-              resolve(null);
-            }, { once: true });
-          });
-        }
-        if (prefetchedChunk1) {
-          prefetchedChunk1.then((res) => {
-            if (res?.blobUrl && seq !== this._speechSeq) {
-              try { URL.revokeObjectURL(res.blobUrl); } catch (_) {}
             }
-          }).catch(() => {});
+          });
+
+        // طابور جلب استباقي متوازي (2 مقاطع مقدماً): ينطلق المقطع 0 و 1 معاً فوراً بحيث يكون المقطع التالي جاهزاً قبل انتهاء الأول بـ 8 ثوانٍ
+        const chunkPromises = new Map();
+        const scheduleFetch = (idx) => {
+          if (idx < 0 || idx >= chunks.length || chunkPromises.has(idx)) return;
+          if (seq !== this._speechSeq || ctrl.signal.aborted) return;
+          let promise;
+          if (idx === 0 && prewarmed?.chunk0) {
+            promise = Promise.resolve(prewarmed.chunk0);
+          } else if (idx === 0 && prewarmed?.chunk0Promise) {
+            promise = prewarmed.chunk0Promise;
+          } else if (idx === 1 && prewarmed?.chunk1Promise) {
+            promise = prewarmed.chunk1Promise;
+          } else {
+            // المقطعان 0 و 1 يذهبان مباشرة لـ GAS الأسرع؛ المقاطع الاستباقية البعيدة تتوزع بذكاء لتفادي أي اختناق
+            const preferSecondary = idx >= 2 && idx % 2 === 0;
+            promise = this.fetchGeminiVoiceAudio(
+              chunks[idx],
+              activeGender,
+              activeVoiceName,
+              ctrl.signal,
+              { preferSecondary }
+            );
+          }
+          const safePromise = Promise.resolve(promise)
+            .then((res) => {
+              if (res?.blobUrl && (seq !== this._speechSeq || !this.isSpeaking)) {
+                try { URL.revokeObjectURL(res.blobUrl); } catch (_) {}
+                return null;
+              }
+              return res;
+            })
+            .catch(() => null);
+          chunkPromises.set(idx, safePromise);
+        };
+
+        // إطلاق المقطعين 0 و 1 بالتوازي فوراً عند لحظة البدء
+        scheduleFetch(0);
+        if (chunks.length > 1) {
+          scheduleFetch(1);
         }
+
+        let consecutiveFailures = 0;
 
         for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
-          const studioRes = await currentPromise;
+          scheduleFetch(cIdx);
+          if (cIdx + 1 < chunks.length) scheduleFetch(cIdx + 1);
+
+          const studioRes = await chunkPromises.get(cIdx);
+          chunkPromises.delete(cIdx);
+
           if (seq !== this._speechSeq || !this.isSpeaking) {
             if (studioRes?.blobUrl) {
               try { URL.revokeObjectURL(studioRes.blobUrl); } catch (_) {}
             }
-            if (bargeInStarted) {
-              try { window.KaramNativeVoiceBridge?.stopBargeInWatch?.(); } catch (_) {}
-            }
-            return;
+            break;
           }
 
           if (!studioRes?.blobUrl) {
@@ -4886,42 +4830,48 @@ class KaramAiAssistant {
               if (this.isLiveActive) {
                 this.updateLiveState("paused", "يرجى نشر تحديث Google Apps Script لتفعيل صوت Gemini");
               }
+              break;
             }
-            break;
+            consecutiveFailures++;
+            if (consecutiveFailures >= 2) break;
+            continue;
           }
+          consecutiveFailures = 0;
 
-          if (cIdx === 0 && prefetchedChunk1) {
-            currentPromise = prefetchedChunk1;
-            prefetchedChunk1 = null;
-          } else if (cIdx + 1 < chunks.length) {
-            currentPromise = this.fetchGeminiVoiceAudio(
-              chunks[cIdx + 1],
-              activeGender,
-              activeVoiceName,
-              ctrl.signal,
-              { race: false }
-            );
-            currentPromise.then((prefetched) => {
-              if (prefetched?.blobUrl && seq !== this._speechSeq) {
-                try { URL.revokeObjectURL(prefetched.blobUrl); } catch (_) {}
-              }
-            }).catch(() => {});
-          } else {
-            currentPromise = null;
+          // تجهيز المقطعين التاليين في الخلفية أثناء تشغيل المقطع الحالي لضمان 0ms فجوة بين المقاطع
+          if (cIdx + 1 < chunks.length) scheduleFetch(cIdx + 1);
+          if (cIdx + 2 < chunks.length) scheduleFetch(cIdx + 2);
+
+          // تمرير ترجمة Karam Live تلقائياً بسلاسة متزامنة مع المقطع المنطوق
+          if (this.isLiveActive && chunks.length > 1) {
+            const capBox = document.getElementById("live-caption-box");
+            if (capBox && capBox.scrollHeight > capBox.clientHeight + 8) {
+              const ratio = cIdx / (chunks.length - 1);
+              const targetTop = Math.round((capBox.scrollHeight - capBox.clientHeight) * ratio);
+              try { capBox.scrollTo({ top: targetTop, behavior: "smooth" }); } catch (_) { capBox.scrollTop = targetTop; }
+            }
           }
 
           try {
-            const played = await playBlobUrl(studioRes.blobUrl);
+            const played = await playBlobUrl(studioRes.blobUrl, chunks[cIdx]);
             if (!played || seq !== this._speechSeq || !this.isSpeaking) {
-              if (bargeInStarted) {
-                try { window.KaramNativeVoiceBridge?.stopBargeInWatch?.(); } catch (_) {}
-              }
-              return;
+              break;
             }
           } catch (_) {
-            break;
+            consecutiveFailures++;
+            if (consecutiveFailures >= 2) break;
           }
         }
+
+        // تنظيف أي مقاطع محمّلة لم تُستخدم إذا توقف النطق مبكراً
+        for (const pending of chunkPromises.values()) {
+          pending.then((res) => {
+            if (res?.blobUrl) {
+              try { URL.revokeObjectURL(res.blobUrl); } catch (_) {}
+            }
+          }).catch(() => {});
+        }
+        chunkPromises.clear();
 
         if (this._studioAudioAbort === ctrl) this._studioAudioAbort = null;
         if (bargeInStarted) {
