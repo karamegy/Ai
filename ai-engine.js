@@ -4395,196 +4395,120 @@ document.addEventListener("DOMContentLoaded", () => {
 
 /* KARAM_GEMINI_STUDIO_TTS_UI_BOOT */
 (function () {
-  if (typeof window === "undefined" || window.__karamGeminiTtsUiV2) return;
-  window.__karamGeminiTtsUiV2 = true;
+  if (typeof window === "undefined" || window.__karamCleanVoiceUi) return;
+  window.__karamCleanVoiceUi = true;
 
   let testAudio = null;
 
-  function openVoiceModal() {
-    const modal = document.getElementById("gemini-voice-modal");
-    if (modal) modal.classList.add("open");
-  }
+  function mountSidebarVoiceSwitch() {
+    if (document.getElementById("karam-voice-gender-box")) return;
+    const privacyBtn = Array.from(document.querySelectorAll("button, a")).find((el) =>
+      (el.textContent || "").includes("سياسة الخصوصية")
+    );
+    if (!privacyBtn || !privacyBtn.parentElement) return;
 
-  function closeVoiceModal() {
-    const modal = document.getElementById("gemini-voice-modal");
-    if (modal) modal.classList.remove("open");
-  }
+    const box = document.createElement("div");
+    box.id = "karam-voice-gender-box";
+    box.style.cssText =
+      "width:100%;margin:8px 0;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,0.10);background:rgba(255,255,255,0.03);direction:rtl;box-sizing:border-box;";
+    box.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+        <span style="font-size:12.5px;color:#cbd5e1;font-weight:600;">صوت المساعد</span>
+        <button type="button" id="karam-voice-test-mini" style="border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#cbd5e1;border-radius:8px;padding:3px 9px;font-size:11.5px;font-family:inherit;cursor:pointer;">تجربة</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <button type="button" class="kvg-btn" data-voice="Charon" style="padding:8px;border-radius:10px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.04);color:#e2e8f0;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;">رجل</button>
+        <button type="button" class="kvg-btn" data-voice="Aoede" style="padding:8px;border-radius:10px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.04);color:#e2e8f0;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;">أنثى</button>
+      </div>
+      <div id="karam-voice-mini-status" style="margin-top:6px;font-size:11px;color:#93c5fd;text-align:center;display:none;word-break:break-word;"></div>
+    `;
 
-  function injectOpenButtons() {
-    // 1) زر في القائمة الجانبية فوق سياسة الخصوصية والأمان
-    if (!document.getElementById("open-gemini-voice-sidebar-btn")) {
-      const privacyBtn = Array.from(document.querySelectorAll("button, a")).find((el) =>
-        (el.textContent || "").includes("سياسة الخصوصية")
-      );
-      if (privacyBtn && privacyBtn.parentElement) {
-        const sBtn = document.createElement("button");
-        sBtn.type = "button";
-        sBtn.id = "open-gemini-voice-sidebar-btn";
-        sBtn.style.cssText =
-          "width:100%;margin:8px 0;padding:11px 14px;border-radius:12px;border:1px solid rgba(249,115,22,0.45);background:rgba(249,115,22,0.14);color:#fff;font-family:inherit;font-size:13.5px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;";
-        sBtn.innerHTML = "<span>🎙️</span><span>أصوات جيميني واللهجة (8 أصوات)</span>";
-        sBtn.addEventListener("click", openVoiceModal);
-        privacyBtn.parentElement.insertBefore(sBtn, privacyBtn);
-      }
-    }
+    privacyBtn.parentElement.insertBefore(box, privacyBtn);
 
-    // 2) زر سريع بجوار Live في الشريط العلوي
-    if (!document.getElementById("open-gemini-voice-header-btn")) {
-      const liveBtn = Array.from(document.querySelectorAll("button")).find((el) =>
-        /\bLive\b/i.test(el.textContent || "")
-      );
-      if (liveBtn && liveBtn.parentElement) {
-        const hBtn = document.createElement("button");
-        hBtn.type = "button";
-        hBtn.id = "open-gemini-voice-header-btn";
-        hBtn.title = "اختيار الصوت واللهجة";
-        hBtn.style.cssText =
-          "margin:0 4px;padding:6px 10px;border-radius:999px;border:1px solid rgba(249,115,22,0.5);background:rgba(249,115,22,0.16);color:#fdba74;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;";
-        hBtn.textContent = "🎙️ الصوت";
-        hBtn.addEventListener("click", openVoiceModal);
-        liveBtn.parentElement.insertBefore(hBtn, liveBtn.nextSibling);
-      }
-    }
-  }
+    const btns = box.querySelectorAll(".kvg-btn");
+    const testBtn = box.querySelector("#karam-voice-test-mini");
+    const statusEl = box.querySelector("#karam-voice-mini-status");
 
-  function initPanel() {
-    injectOpenButtons();
-    setTimeout(injectOpenButtons, 800);
-
-    const modal = document.getElementById("gemini-voice-modal");
-    const closeBtn = document.getElementById("gemini-voice-close");
-    const panel = document.getElementById("gemini-tts-panel");
-    if (!panel || !modal) return;
-
-    if (closeBtn) closeBtn.addEventListener("click", closeVoiceModal);
-    modal.addEventListener("click", (e) => {
-      if (e.target === modal) closeVoiceModal();
-    });
-
-    const chk = document.getElementById("gemini-tts-enabled-chk");
-    const statusEl = document.getElementById("gemini-tts-status");
-    const testBtn = document.getElementById("gemini-tts-test-btn");
-    const voiceBtns = panel.querySelectorAll(".gtts-voice-btn");
-    const dialectBtns = panel.querySelectorAll(".gtts-dialect-btn");
-    const styleBtns = panel.querySelectorAll(".gtts-style-btn");
-
-    const syncUI = () => {
-      const enabled = localStorage.getItem("karam_gemini_tts_enabled") !== "false";
-      const voice = localStorage.getItem("karam_gemini_tts_voice") || "Puck";
-      const dialect = localStorage.getItem("karam_gemini_tts_dialect") || "مصري جذاب";
-      const style = localStorage.getItem("karam_gemini_tts_style") || "ودود وطبيعي";
-
-      if (chk) chk.checked = enabled;
-      const body = document.getElementById("gemini-tts-options-wrap");
-      if (body) body.style.opacity = enabled ? "1" : "0.45";
-
-      voiceBtns.forEach((b) => b.classList.toggle("active", b.dataset.voice === voice));
-      dialectBtns.forEach((b) => b.classList.toggle("active", b.dataset.dialect === dialect));
-      styleBtns.forEach((b) => b.classList.toggle("active", b.dataset.style === style));
+    const sync = () => {
+      const saved = localStorage.getItem("karam_gemini_tts_voice") || "Charon";
+      const isFemale = ["Aoede", "Kore", "Leda"].includes(saved);
+      btns.forEach((b) => {
+        const active = (b.dataset.voice === "Aoede") === isFemale;
+        b.style.borderColor = active ? "#3b82f6" : "rgba(255,255,255,0.12)";
+        b.style.background = active ? "rgba(59,130,246,0.22)" : "rgba(255,255,255,0.04)";
+        b.style.color = active ? "#ffffff" : "#cbd5e1";
+      });
     };
 
-    if (chk) {
-      chk.addEventListener("change", () => {
-        localStorage.setItem("karam_gemini_tts_enabled", chk.checked ? "true" : "false");
-        syncUI();
+    btns.forEach((b) => {
+      b.addEventListener("click", () => {
+        localStorage.setItem("karam_gemini_tts_enabled", "true");
+        localStorage.setItem("karam_gemini_tts_voice", b.dataset.voice);
+        localStorage.setItem("karam_gemini_tts_dialect", "مصري جذاب");
+        localStorage.setItem("karam_gemini_tts_style", "ودود وطبيعي");
+        sync();
       });
-    }
-    voiceBtns.forEach((btn) => btn.addEventListener("click", () => {
-      localStorage.setItem("karam_gemini_tts_voice", btn.dataset.voice);
-      syncUI();
-    }));
-    dialectBtns.forEach((btn) => btn.addEventListener("click", () => {
-      localStorage.setItem("karam_gemini_tts_dialect", btn.dataset.dialect);
-      syncUI();
-    }));
-    styleBtns.forEach((btn) => btn.addEventListener("click", () => {
-      localStorage.setItem("karam_gemini_tts_style", btn.dataset.style);
-      syncUI();
-    }));
+    });
 
-    if (testBtn) {
-      testBtn.addEventListener("click", async () => {
-        if (testAudio) {
-          try { testAudio.pause(); } catch (_) {}
-          testAudio = null;
-        }
-        const voiceName = localStorage.getItem("karam_gemini_tts_voice") || "Puck";
-        const dialect = localStorage.getItem("karam_gemini_tts_dialect") || "مصري جذاب";
-        const style = localStorage.getItem("karam_gemini_tts_style") || "ودود وطبيعي";
+    testBtn.addEventListener("click", async () => {
+      if (testAudio) { try { testAudio.pause(); } catch (_) {} testAudio = null; }
+      const voiceName = localStorage.getItem("karam_gemini_tts_voice") || "Charon";
+      const rawUrls = [
+        document.getElementById("gas-url-input")?.value?.trim(),
+        localStorage.getItem("karam_gas_url"),
+        localStorage.getItem("gasUrl"),
+        typeof DEFAULT_GAS_URL !== "undefined" ? DEFAULT_GAS_URL : ""
+      ];
+      const urls = [...new Set(rawUrls.filter((u) => typeof u === "string" && u.startsWith("https://script.google.com/macros/s/")))];
+      statusEl.style.display = "block";
+      statusEl.textContent = "جاري التجربة...";
+      testBtn.disabled = true;
 
-        const rawUrls = [
-          document.getElementById("gas-url-input")?.value?.trim(),
-          localStorage.getItem("karam_gas_url"),
-          localStorage.getItem("gasUrl"),
-          typeof DEFAULT_GAS_URL !== "undefined" ? DEFAULT_GAS_URL : ""
-        ];
-        const urls = [...new Set(rawUrls.filter((u) => typeof u === "string" && u.startsWith("https://script.google.com/macros/s/")))];
-
-        if (!urls.length) {
-          if (statusEl) statusEl.textContent = "⚠️ لم يتم العثور على رابط Google Apps Script.";
-          return;
-        }
-
-        const sampleByDialect = {
-          "مصري جذاب": "أهلاً بيك يا صديقي! أنا كرم إيه آي، صوتي دلوقتي مصري طبيعي وسلس جداً.",
-          "عربية فصحى سلسة": "مرحباً بك يا صديقي، أنا كرم إيه آي، أتحدث الآن بصوت استوديوي واضح وسلس.",
-          "خليجي عصري": "يا هلا والله فيك يا صاحبي، أنا كرم إيه آي، الصوت الحين صار طبيعي وواضح جداً."
-        };
-
-        testBtn.disabled = true;
-        if (statusEl) statusEl.textContent = "⏳ جاري الاتصال بمحرك صوت جيميني...";
-
-        let lastErr = "تعذر الاتصال";
-        let played = false;
-        for (const url of urls) {
-          try {
-            const res = await fetch(url, {
-              method: "POST",
-              headers: { "Content-Type": "text/plain;charset=utf-8" },
-              body: JSON.stringify({
-                action: "tts",
-                text: sampleByDialect[dialect] || sampleByDialect["مصري جذاب"],
-                voiceName,
-                dialect,
-                style
-              }),
-              redirect: "follow"
-            });
-            const data = await res.json();
-            if (data && data.ok && data.audioBase64) {
-              const bin = atob(data.audioBase64);
-              const bytes = new Uint8Array(bin.length);
-              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-              const blobUrl = URL.createObjectURL(new Blob([bytes], { type: data.mimeType || "audio/wav" }));
-              testAudio = new Audio(blobUrl);
-              testAudio.onended = () => {
-                URL.revokeObjectURL(blobUrl);
-                if (statusEl) statusEl.textContent = `✅ اشتغل بنجاح: ${voiceName} (${dialect})`;
-              };
-              if (statusEl) statusEl.textContent = `🔊 يعمل الآن: ${voiceName} (${dialect})`;
-              await testAudio.play();
-              played = true;
-              break;
-            }
-            lastErr = data?.error?.details || data?.error?.message || "رابط Apps Script لم يتحدث بآخر نسخة بعد";
-          } catch (err) {
-            lastErr = err?.message || String(err);
+      let errMsg = "تعذر تشغيل الصوت";
+      let ok = false;
+      for (const url of urls) {
+        try {
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({
+              action: "tts",
+              text: "أهلاً بك يا صديقي، أنا كرم إيه آي، تحت أمرك في أي وقت.",
+              voiceName,
+              dialect: "مصري جذاب",
+              style: "ودود وطبيعي"
+            }),
+            redirect: "follow"
+          });
+          const data = await res.json();
+          if (data && data.ok && data.audioBase64) {
+            const bin = atob(data.audioBase64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            const blobUrl = URL.createObjectURL(new Blob([bytes], { type: data.mimeType || "audio/wav" }));
+            testAudio = new Audio(blobUrl);
+            testAudio.onended = () => { URL.revokeObjectURL(blobUrl); statusEl.style.display = "none"; };
+            statusEl.textContent = "يعمل الصوت الآن...";
+            await testAudio.play();
+            ok = true;
+            break;
           }
+          errMsg = data?.error?.details || data?.error?.message || errMsg;
+        } catch (e) {
+          errMsg = e?.message || String(e);
         }
-        if (!played && statusEl) {
-          statusEl.textContent = "⚠️ " + lastErr;
-        }
-        testBtn.disabled = false;
-      });
-    }
+      }
+      if (!ok) statusEl.textContent = errMsg;
+      testBtn.disabled = false;
+    });
 
-    syncUI();
+    sync();
   }
 
-  window.openKaramVoiceModal = openVoiceModal;
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initPanel);
+    document.addEventListener("DOMContentLoaded", mountSidebarVoiceSwitch);
   } else {
-    initPanel();
+    mountSidebarVoiceSwitch();
   }
+  setTimeout(mountSidebarVoiceSwitch, 700);
 })();
