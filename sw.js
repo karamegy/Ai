@@ -72,4 +72,3 @@ self.addEventListener("fetch", (event) => {
       )
   );
 });
-// restore-1798879203
