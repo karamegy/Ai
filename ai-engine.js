@@ -98,8 +98,13 @@ class KaramAiAssistant {
     this._speechTimer = null;
     this._speechWatchdog = null;
     this._studioAudio = null;
+    this._studioAudioEl = null;
+    this._studioAudioUnlocked = false;
     this._studioAudioUrl = "";
     this._studioAudioAbort = null;
+    this._prewarmAbort = null;
+    this._ttsBlobCache = new Map();
+    this._fastestTtsEndpoint = "";
     this._shownGasVoiceNotice = false;
     this.detectedSpeakerGender = "male";
     this._explicitRequestedVoice = "";
@@ -1747,7 +1752,7 @@ class KaramAiAssistant {
   // =========================================================================
   // القسم الرابع: استدعاء نموذج Gemini (مسار مستقل للمحادثة والتحليل والبرمجة)
   // =========================================================================
-  async requestModelWithFallback(primaryModel, systemInstruction, apiContents, timeoutMs = 115000, generationConfig = null) {
+  async requestModelWithFallback(primaryModel, systemInstruction, apiContents, timeoutMs = 115000, generationConfig = null, extraOptions = null) {
     const modelsToTry =
       primaryModel !== DEFAULT_MODEL ? [primaryModel, DEFAULT_MODEL] : [DEFAULT_MODEL];
 
@@ -1766,6 +1771,9 @@ class KaramAiAssistant {
         };
         if (generationConfig && typeof generationConfig === "object") {
           reqBody.generationConfig = generationConfig;
+        }
+        if (extraOptions?.ttsPreload && extraOptions.ttsPreload.enabled) {
+          reqBody.ttsPreload = extraOptions.ttsPreload;
         }
         const response = await fetch(this.gasUrl, {
           method: "POST",
@@ -2017,6 +2025,7 @@ class KaramAiAssistant {
       this.isBusy = true;
       this.setBusyState(true);
       this.stopSpeaking();
+      this.unlockStudioAudio();
       this.closeAttachPopover();
       const directInputGender = this.updateSpeakerGenderFromUserInput(text);
 
@@ -2346,12 +2355,30 @@ class KaramAiAssistant {
         );
       }
 
+      const willAutoSpeak =
+        !(this.isLiveActive && this.liveMuted) &&
+        ((isFromLive && this.isLiveActive) || this.voiceEnabled);
+      const preloadVoiceTarget = willAutoSpeak ? this.resolveGeminiVoiceTarget() : null;
+      const reqExtraOptions =
+        willAutoSpeak && !isLargeCodeTask && !userSentCode && preloadVoiceTarget
+          ? {
+              ttsPreload: {
+                enabled: true,
+                gender: preloadVoiceTarget.gender,
+                voiceName: preloadVoiceTarget.voiceName,
+                locked: this.voiceProfile !== "auto",
+                maxChars: 90
+              }
+            }
+          : null;
+
       const data = await this.requestModelWithFallback(
         activeModel,
         finalSystemInstruction,
         apiContents,
         reqTimeoutMs,
-        generationConfig
+        generationConfig,
+        reqExtraOptions
       );
 
       let modelRawOutput = (
@@ -2530,13 +2557,17 @@ class KaramAiAssistant {
         }
       }
 
-      typingNode?.remove();
-      typingNode = null;
-
       let replyText = await this.processWorkspaceDirectives(rawReplyText, userSentCode);
       if (liveSearchSourcesBlock && !isFromLive) {
         replyText += liveSearchSourcesBlock;
       }
+
+      const prewarmedVoice = willAutoSpeak
+        ? await this.prewarmReplyVoice(replyText, data?.inlineTts || null, typingNode, isFromLive)
+        : null;
+
+      typingNode?.remove();
+      typingNode = null;
 
       session.messages.push({ role: "model", text: replyText });
       session.updatedAtLocal = new Date().toISOString();
@@ -2554,13 +2585,18 @@ class KaramAiAssistant {
         const modelCap = document.getElementById("live-model-transcript");
         if (modelCap) modelCap.textContent = replyText;
         this.syncLiveCaptionsVisibility();
-        this.speakArabic(replyText, true, () => {
-          if (this.isLiveActive && !this.liveMicPaused) {
-            this.scheduleLiveRestart(220);
-          }
-        });
+        this.speakArabic(
+          replyText,
+          true,
+          () => {
+            if (this.isLiveActive && !this.liveMicPaused) {
+              this.scheduleLiveRestart(220);
+            }
+          },
+          prewarmedVoice
+        );
       } else {
-        this.speakArabic(replyText);
+        this.speakArabic(replyText, false, null, prewarmedVoice);
       }
     } catch (err) {
       typingNode?.remove();
@@ -4031,7 +4067,47 @@ class KaramAiAssistant {
           }
         });
       }
+      if (!this._audioUnlockBound) {
+        this._audioUnlockBound = true;
+        const onGesture = () => this.unlockStudioAudio();
+        window.addEventListener("pointerdown", onGesture, { passive: true, once: true });
+        window.addEventListener("touchstart", onGesture, { passive: true, once: true });
+        window.addEventListener("keydown", onGesture, { passive: true, once: true });
+      }
     }
+  }
+
+  unlockStudioAudio() {
+    if (this._studioAudioUnlocked || this.isSpeaking || typeof Audio === "undefined") return;
+    try {
+      if (!this._studioAudioEl) {
+        const el = new Audio();
+        el.preload = "auto";
+        el.playsInline = true;
+        this._studioAudioEl = el;
+      }
+      const el = this._studioAudioEl;
+      el.muted = true;
+      el.src = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+      const playRes = el.play();
+      if (playRes && typeof playRes.then === "function") {
+        playRes
+          .then(() => {
+            try {
+              el.pause();
+              el.currentTime = 0;
+              el.muted = false;
+            } catch (_) {}
+            this._studioAudioUnlocked = true;
+          })
+          .catch(() => {
+            try { el.muted = false; } catch (_) {}
+          });
+      } else {
+        el.muted = false;
+        this._studioAudioUnlocked = true;
+      }
+    } catch (_) {}
   }
 
   detectGenderFromName(fullName) {
@@ -4201,21 +4277,58 @@ class KaramAiAssistant {
     };
   }
 
-  splitStudioSpeechChunks(cleanText, maxLen = 300) {
+  splitStudioSpeechChunks(cleanText, firstMaxLen = 90, restMaxLen = 260) {
     const raw = String(cleanText || "").trim();
     if (!raw) return [];
-    if (raw.length <= maxLen) return [raw];
+    const leadLimit = Math.max(40, Math.min(140, Number(firstMaxLen) || 90));
+    const tailLimit = Math.max(120, Number(restMaxLen) || 260);
+    if (raw.length <= leadLimit) return [raw];
 
-    const sentences = (raw.match(/[^.؟!\n]+(?:[.؟!\n]+|$)/g) || [raw])
+    // استخراج أول جملة/مقطع قصير بنفس منطق GAS حتى يبدأ الصوت فوراً في أقل من ثانية ونصف
+    const extractLead = (str, limit) => {
+      const sentences = str.match(/[^.؟!\n]+(?:[.؟!\n]+|$)/g) || [str];
+      const first = String(sentences[0] || "").trim();
+      if (first && first.length <= limit) return first;
+
+      const clauses = first.match(/[^،,؛;:]+(?:[،,؛;:]+|$)/g) || [first];
+      let acc = "";
+      for (const c of clauses) {
+        const part = String(c || "").trim();
+        if (!part) continue;
+        if (!acc) {
+          if (part.length <= limit) acc = part;
+          else break;
+        } else if (acc.length + 1 + part.length <= limit) {
+          acc += ` ${part}`;
+        } else {
+          break;
+        }
+      }
+      if (acc && acc.length >= 18) return acc;
+
+      const words = str.split(/\s+/);
+      let out = "";
+      for (const w of words) {
+        if (out && out.length + 1 + w.length > limit) break;
+        out = out ? `${out} ${w}` : w;
+      }
+      return out || str.slice(0, limit);
+    };
+
+    const firstChunk = extractLead(raw, leadLimit);
+    const chunks = [firstChunk];
+    const remainder = raw.slice(firstChunk.length).trim();
+    if (!remainder) return chunks;
+
+    const restSentences = (remainder.match(/[^.؟!\n]+(?:[.؟!\n]+|$)/g) || [remainder])
       .map((s) => s.trim())
       .filter(Boolean);
-    const chunks = [];
-    for (const sent of sentences) {
-      if (sent.length > maxLen) {
+    for (const sent of restSentences) {
+      if (sent.length > tailLimit) {
         const words = sent.split(/\s+/);
         let cur = "";
         for (const w of words) {
-          if (cur && cur.length + 1 + w.length > maxLen) {
+          if (cur && cur.length + 1 + w.length > tailLimit) {
             chunks.push(cur.trim());
             cur = w;
           } else {
@@ -4223,13 +4336,13 @@ class KaramAiAssistant {
           }
         }
         if (cur.trim()) chunks.push(cur.trim());
-      } else if (chunks.length > 0 && chunks[chunks.length - 1].length + 1 + sent.length <= maxLen) {
+      } else if (chunks.length > 1 && chunks[chunks.length - 1].length + 1 + sent.length <= tailLimit) {
         chunks[chunks.length - 1] = `${chunks[chunks.length - 1]} ${sent}`;
       } else {
         chunks.push(sent);
       }
     }
-    return chunks.length ? chunks : [raw.slice(0, maxLen)];
+    return chunks.length ? chunks : [raw.slice(0, leadLimit)];
   }
 
   pcmBase64ToWavBlob(base64Str, mimeType = "audio/wav") {
@@ -4276,8 +4389,95 @@ class KaramAiAssistant {
     return new Blob([wav], { type: "audio/wav" });
   }
 
-  async fetchGeminiVoiceAudio(cleanText, gender, voiceName, signal) {
+  getCachedTtsBlob(voiceName, cleanText) {
+    if (!this._ttsBlobCache || !cleanText) return null;
+    const key = `${voiceName || "Puck"}::${cleanText}`;
+    if (!this._ttsBlobCache.has(key)) return null;
+    const blob = this._ttsBlobCache.get(key);
+    this._ttsBlobCache.delete(key);
+    this._ttsBlobCache.set(key, blob);
+    return blob;
+  }
+
+  setCachedTtsBlob(voiceName, cleanText, blob) {
+    if (!this._ttsBlobCache || !cleanText || !blob) return;
+    const key = `${voiceName || "Puck"}::${cleanText}`;
+    if (this._ttsBlobCache.has(key)) this._ttsBlobCache.delete(key);
+    this._ttsBlobCache.set(key, blob);
+    if (this._ttsBlobCache.size > 24) {
+      const oldestKey = this._ttsBlobCache.keys().next().value;
+      if (oldestKey) this._ttsBlobCache.delete(oldestKey);
+    }
+  }
+
+  getOrderedTtsEndpoints() {
+    const endpoints = [];
+    if (this.mediaWorkerUrl) {
+      endpoints.push({ url: this.mediaWorkerUrl, contentType: "application/json", timeoutMs: 12000 });
+    }
+    if (this.gasUrl && this.gasUrl.includes("/exec")) {
+      endpoints.push({ url: this.gasUrl, contentType: "text/plain;charset=utf-8", timeoutMs: 14000 });
+    }
+    if (this._fastestTtsEndpoint && endpoints.length > 1) {
+      endpoints.sort((a, b) =>
+        a.url === this._fastestTtsEndpoint ? -1 : b.url === this._fastestTtsEndpoint ? 1 : 0
+      );
+    }
+    return endpoints;
+  }
+
+  async requestSingleTtsEndpoint(ep, payload, cleanText, gender, voiceName, signal) {
+    if (signal?.aborted) return null;
+    const ctrl = new AbortController();
+    const onParentAbort = () => ctrl.abort();
+    signal?.addEventListener("abort", onParentAbort, { once: true });
+    const timer = setTimeout(() => ctrl.abort(), ep.timeoutMs);
+    try {
+      const res = await fetch(ep.url, {
+        method: "POST",
+        redirect: "follow",
+        cache: "no-store",
+        signal: ctrl.signal,
+        headers: { "Content-Type": ep.contentType },
+        body: payload
+      });
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onParentAbort);
+
+      const raw = await res.text();
+      let data = null;
+      try { data = JSON.parse(raw); } catch (_) { return null; }
+      if (data && data.ok && data.audioBase64) {
+        const resolvedVoice = data.voiceName || voiceName;
+        const blob = this.pcmBase64ToWavBlob(data.audioBase64, data.mimeType || "audio/wav");
+        this.setCachedTtsBlob(resolvedVoice, cleanText, blob);
+        this._fastestTtsEndpoint = ep.url;
+        const blobUrl = URL.createObjectURL(blob);
+        return { blobUrl, voiceName: resolvedVoice, gender };
+      }
+      if (ep.url === this.gasUrl && data && data.candidates && !data.audioBase64) {
+        return { needsGasUpdate: true };
+      }
+      return null;
+    } catch (_) {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onParentAbort);
+      return null;
+    }
+  }
+
+  async fetchGeminiVoiceAudio(cleanText, gender, voiceName, signal, opts = {}) {
     if (!cleanText) return null;
+
+    const cachedBlob = this.getCachedTtsBlob(voiceName, cleanText);
+    if (cachedBlob) {
+      return {
+        blobUrl: URL.createObjectURL(cachedBlob),
+        voiceName,
+        gender,
+        fromCache: true
+      };
+    }
 
     const payload = JSON.stringify({
       action: "tts",
@@ -4286,54 +4486,186 @@ class KaramAiAssistant {
       voiceName
     });
 
-    const endpoints = [];
-    if (this.gasUrl && this.gasUrl.includes("/exec")) {
-      endpoints.push({ url: this.gasUrl, contentType: "text/plain;charset=utf-8", timeoutMs: 16000 });
-    }
-    if (this.mediaWorkerUrl) {
-      endpoints.push({ url: this.mediaWorkerUrl, contentType: "application/json", timeoutMs: 14000 });
+    const endpoints = this.getOrderedTtsEndpoints();
+    if (!endpoints.length) return null;
+
+    // سباق متوازٍ بين Cloudflare Edge و GAS على المقطع الأول لاقتناص أسرع استجابة فوراً وإلغاء الأبطأ
+    if (opts.race && endpoints.length >= 2) {
+      const raced = await new Promise((resolve) => {
+        const subCtrls = endpoints.map(() => new AbortController());
+        const onParentAbort = () => subCtrls.forEach((c) => { try { c.abort(); } catch (_) {} });
+        signal?.addEventListener("abort", onParentAbort, { once: true });
+
+        let settled = false;
+        let remaining = endpoints.length;
+        let sawNeedsGas = false;
+
+        const finish = (val) => {
+          if (settled) return;
+          settled = true;
+          signal?.removeEventListener("abort", onParentAbort);
+          subCtrls.forEach((c) => { try { c.abort(); } catch (_) {} });
+          resolve(val);
+        };
+
+        endpoints.forEach((ep, idx) => {
+          this.requestSingleTtsEndpoint(ep, payload, cleanText, gender, voiceName, subCtrls[idx].signal)
+            .then((res) => {
+              if (settled) {
+                if (res?.blobUrl) { try { URL.revokeObjectURL(res.blobUrl); } catch (_) {} }
+                return;
+              }
+              if (res?.blobUrl) {
+                finish(res);
+                return;
+              }
+              if (res?.needsGasUpdate) sawNeedsGas = true;
+              remaining--;
+              if (remaining <= 0) {
+                finish(sawNeedsGas ? { needsGasUpdate: true } : null);
+              }
+            })
+            .catch(() => {
+              remaining--;
+              if (!settled && remaining <= 0) {
+                finish(sawNeedsGas ? { needsGasUpdate: true } : null);
+              }
+            });
+        });
+      });
+      if (raced?.blobUrl || raced?.needsGasUpdate || signal?.aborted) {
+        return raced;
+      }
     }
 
     for (let attempt = 0; attempt < 2; attempt++) {
       for (const ep of endpoints) {
         if (signal?.aborted) return null;
-        const ctrl = new AbortController();
-        const onParentAbort = () => ctrl.abort();
-        signal?.addEventListener("abort", onParentAbort, { once: true });
-        const timer = setTimeout(() => ctrl.abort(), ep.timeoutMs);
-        try {
-          const res = await fetch(ep.url, {
-            method: "POST",
-            redirect: "follow",
-            cache: "no-store",
-            signal: ctrl.signal,
-            headers: { "Content-Type": ep.contentType },
-            body: payload
-          });
-          clearTimeout(timer);
-          signal?.removeEventListener("abort", onParentAbort);
-
-          const raw = await res.text();
-          let data = null;
-          try { data = JSON.parse(raw); } catch (_) { continue; }
-          if (data && data.ok && data.audioBase64) {
-            const blob = this.pcmBase64ToWavBlob(data.audioBase64, data.mimeType || "audio/wav");
-            const blobUrl = URL.createObjectURL(blob);
-            return { blobUrl, voiceName: data.voiceName || voiceName, gender };
-          }
-          // إذا كان السكريبت القديم يعمل على GAS ولم يُحدَّث بعد، نُنهي بدون تكرار غير مفيد
-          if (ep.url === this.gasUrl && data && data.candidates && !data.audioBase64) {
-            return { needsGasUpdate: true };
-          }
-        } catch (_) {
-          clearTimeout(timer);
-          signal?.removeEventListener("abort", onParentAbort);
-        }
+        const res = await this.requestSingleTtsEndpoint(ep, payload, cleanText, gender, voiceName, signal);
+        if (res?.blobUrl || res?.needsGasUpdate) return res;
       }
       if (signal?.aborted) return null;
     }
 
     return null;
+  }
+
+  async prewarmReplyVoice(replyText, inlineTts = null, typingNode = null, isFromLive = false) {
+    try {
+      const clean = this.prepareSpeechText(replyText || "");
+      if (!clean) return null;
+      const chunks = this.splitStudioSpeechChunks(clean);
+      if (!chunks.length) return null;
+
+      const { gender, voiceName } = this.resolveGeminiVoiceTarget();
+      if (this._prewarmAbort) {
+        try { this._prewarmAbort.abort(); } catch (_) {}
+        this._prewarmAbort = null;
+      }
+      const ctrl = new AbortController();
+      this._prewarmAbort = ctrl;
+
+      // المسار الأسرع: الصوت المدمج العائد مع نفس طلب الرد من GAS (تأخير 0ms بعد ظهور الرد!)
+      if (inlineTts && inlineTts.ok && inlineTts.audioBase64) {
+        const inlineClean = String(inlineTts.text || "").trim();
+        const inlineVoice = inlineTts.voiceName || voiceName;
+        const voiceCompatible =
+          this.voiceProfile === "auto" ||
+          inlineVoice.toLowerCase() === String(voiceName || "").toLowerCase();
+        const textCompatible =
+          !inlineClean ||
+          inlineClean === chunks[0] ||
+          clean.indexOf(inlineClean) === 0;
+
+        if (voiceCompatible && textCompatible) {
+          const blob = this.pcmBase64ToWavBlob(inlineTts.audioBase64, inlineTts.mimeType || "audio/wav");
+          const chunk0Text = inlineClean || chunks[0];
+          this.setCachedTtsBlob(inlineVoice, chunk0Text, blob);
+          const effectiveChunks =
+            inlineClean && inlineClean !== chunks[0] && clean.indexOf(inlineClean) === 0
+              ? [inlineClean, ...this.splitStudioSpeechChunks(clean.slice(inlineClean.length).trim(), 260, 260)].filter(Boolean)
+              : chunks;
+
+          const chunk1Promise =
+            effectiveChunks.length > 1
+              ? this.fetchGeminiVoiceAudio(effectiveChunks[1], gender, inlineVoice, ctrl.signal, { race: false })
+              : null;
+
+          return {
+            clean,
+            chunks: effectiveChunks,
+            gender,
+            voiceName: inlineVoice,
+            chunk0: { blobUrl: URL.createObjectURL(blob), voiceName: inlineVoice, gender, fromInline: true },
+            chunk0Promise: null,
+            chunk1Promise,
+            ctrl
+          };
+        }
+      }
+
+      // المسار التلقائي السريع: تجهيز المقطع الأول القصير (<=90 حرف) قبل إظهار الفقاعة لتزامن النص والصوت فوراً
+      if (typingNode) {
+        this.setTypingStatus(typingNode, "جاري تجهيز صوت كرم...");
+      }
+      if (isFromLive && this.isLiveActive) {
+        this.updateLiveState("thinking", "جاري تجهيز الصوت...");
+      }
+
+      const chunk0Promise = this.fetchGeminiVoiceAudio(chunks[0], gender, voiceName, ctrl.signal, { race: true });
+
+      let chunk1Promise = null;
+      if (chunks.length > 1) {
+        chunk1Promise = new Promise((resolve) => {
+          const t = setTimeout(() => {
+            if (ctrl.signal.aborted) {
+              resolve(null);
+              return;
+            }
+            this.fetchGeminiVoiceAudio(chunks[1], gender, voiceName, ctrl.signal, { race: false })
+              .then(resolve)
+              .catch(() => resolve(null));
+          }, 120);
+          ctrl.signal.addEventListener("abort", () => {
+            clearTimeout(t);
+            resolve(null);
+          }, { once: true });
+        });
+      }
+
+      // انتظار ذكي بحد أقصى 3.4 ثوانٍ حتى يظهر النص ويبدأ الصوت في نفس اللحظة تماماً بدون تعطيل الشات
+      const TIMED_OUT = Symbol("timeout");
+      const raceResult = await Promise.race([
+        chunk0Promise,
+        new Promise((resolve) => setTimeout(() => resolve(TIMED_OUT), 3400))
+      ]);
+
+      if (raceResult !== TIMED_OUT) {
+        return {
+          clean,
+          chunks,
+          gender,
+          voiceName,
+          chunk0: raceResult,
+          chunk0Promise: null,
+          chunk1Promise,
+          ctrl
+        };
+      }
+
+      return {
+        clean,
+        chunks,
+        gender,
+        voiceName,
+        chunk0: null,
+        chunk0Promise,
+        chunk1Promise,
+        ctrl
+      };
+    } catch (_) {
+      return null;
+    }
   }
 
   prepareSpeechText(text) {
@@ -4366,56 +4698,76 @@ class KaramAiAssistant {
     return clean;
   }
 
-  // نطق حصري 100% بأصوات Gemini الحقيقية (شاب: Puck / أنثى: Aoede) — ممنوع استخدام صوت الجهاز (Device TTS) نهائياً
-  speakArabic(text, force = false, onComplete = null) {
+  // نطق حصري 100% بأصوات Gemini الحقيقية (شاب: Puck / أنثى: Aoede) — بدون تأخير وبدون صوت الجهاز نهائياً
+  speakArabic(text, force = false, onComplete = null, prewarmed = null) {
     let doneNotified = false;
     const notifyComplete = () => {
       if (doneNotified) return;
       doneNotified = true;
       if (typeof onComplete === "function") onComplete();
     };
+    const disposePrewarmed = () => {
+      if (prewarmed?.chunk0?.blobUrl) {
+        try { URL.revokeObjectURL(prewarmed.chunk0.blobUrl); } catch (_) {}
+      }
+      if (prewarmed?.ctrl) {
+        try { prewarmed.ctrl.abort(); } catch (_) {}
+      }
+    };
     try {
       if (this.isLiveActive && this.liveMuted) {
+        disposePrewarmed();
         setTimeout(notifyComplete, 0);
         return;
       }
       if (!force && !this.voiceEnabled) {
+        disposePrewarmed();
         setTimeout(notifyComplete, 0);
         return;
       }
 
-      this.stopSpeaking();
+      this.stopSpeaking({ preservePrewarmCtrl: prewarmed?.ctrl || null });
       const seq = ++this._speechSeq;
-      const clean = this.prepareSpeechText(text || "");
+      const clean = prewarmed?.clean || this.prepareSpeechText(text || "");
       if (!clean) {
+        disposePrewarmed();
         setTimeout(notifyComplete, 0);
         return;
       }
 
-      const { gender: activeGender, voiceName: activeVoiceName } = this.resolveGeminiVoiceTarget();
+      const targetVoice = prewarmed?.voiceName
+        ? { gender: prewarmed.gender || "male", voiceName: prewarmed.voiceName }
+        : this.resolveGeminiVoiceTarget();
+      const activeGender = targetVoice.gender;
+      const activeVoiceName = targetVoice.voiceName;
       if (typeof window !== "undefined") {
         window.__karamActiveVoiceGender = activeGender;
       }
       const bargeInActive = Boolean(this.isLiveActive && !this.liveMicPaused);
+
+      const chunks =
+        Array.isArray(prewarmed?.chunks) && prewarmed.chunks.length
+          ? prewarmed.chunks
+          : this.splitStudioSpeechChunks(clean);
+      if (!chunks.length) {
+        disposePrewarmed();
+        setTimeout(notifyComplete, 0);
+        return;
+      }
 
       this.isSpeaking = true;
       if (this.isLiveActive) {
         this.updateLiveState("speaking", activeGender === "female" ? "كرم تتحدث..." : "كرم يتحدث...");
       }
 
-      this._speechTimer = setTimeout(async () => {
-        this._speechTimer = null;
-        if (seq !== this._speechSeq || !this.isSpeaking) return;
+      const ctrl = prewarmed?.ctrl || new AbortController();
+      this._studioAudioAbort = ctrl;
+      if (this._prewarmAbort === ctrl) {
+        this._prewarmAbort = null;
+      }
 
-        const chunks = this.splitStudioSpeechChunks(clean, 300);
-        if (!chunks.length) {
-          this.isSpeaking = false;
-          notifyComplete();
-          return;
-        }
-
-        const ctrl = new AbortController();
-        this._studioAudioAbort = ctrl;
+      // تشغيل فوري بدون setTimeout(40ms) لتنطلق أول كلمة لحظة ظهور الرد
+      (async () => {
         let bargeInStarted = false;
 
         const playBlobUrl = (blobUrl) =>
@@ -4426,14 +4778,34 @@ class KaramAiAssistant {
               return;
             }
             try {
-              const audio = new Audio(blobUrl);
+              let audio = this._studioAudioEl;
+              if (!audio) {
+                audio = new Audio();
+                audio.preload = "auto";
+                audio.playsInline = true;
+                this._studioAudioEl = audio;
+              }
+              try {
+                audio.onended = null;
+                audio.onerror = null;
+                audio.pause();
+              } catch (_) {}
+              audio.muted = false;
+              audio.src = blobUrl;
               audio.playbackRate = Math.max(0.75, Math.min(1.4, Number(this.voiceRate) || 1.0));
               this._studioAudio = audio;
+              if (this._studioAudioUrl && this._studioAudioUrl !== blobUrl) {
+                try { URL.revokeObjectURL(this._studioAudioUrl); } catch (_) {}
+              }
               this._studioAudioUrl = blobUrl;
 
               const cleanupThis = () => {
                 if (this._studioAudio === audio) {
-                  try { audio.pause(); } catch (_) {}
+                  try {
+                    audio.onended = null;
+                    audio.onerror = null;
+                    audio.pause();
+                  } catch (_) {}
                   this._studioAudio = null;
                 }
                 if (this._studioAudioUrl === blobUrl) {
@@ -4465,10 +4837,39 @@ class KaramAiAssistant {
             }
           });
 
-        let nextPromise = this.fetchGeminiVoiceAudio(chunks[0], activeGender, activeVoiceName, ctrl.signal);
+        let currentPromise = prewarmed?.chunk0
+          ? Promise.resolve(prewarmed.chunk0)
+          : prewarmed?.chunk0Promise ||
+            this.fetchGeminiVoiceAudio(chunks[0], activeGender, activeVoiceName, ctrl.signal, { race: true });
+
+        let prefetchedChunk1 = prewarmed?.chunk1Promise || null;
+        if (!prefetchedChunk1 && chunks.length > 1) {
+          prefetchedChunk1 = new Promise((resolve) => {
+            const t = setTimeout(() => {
+              if (seq !== this._speechSeq || ctrl.signal.aborted) {
+                resolve(null);
+                return;
+              }
+              this.fetchGeminiVoiceAudio(chunks[1], activeGender, activeVoiceName, ctrl.signal, { race: false })
+                .then(resolve)
+                .catch(() => resolve(null));
+            }, 120);
+            ctrl.signal.addEventListener("abort", () => {
+              clearTimeout(t);
+              resolve(null);
+            }, { once: true });
+          });
+        }
+        if (prefetchedChunk1) {
+          prefetchedChunk1.then((res) => {
+            if (res?.blobUrl && seq !== this._speechSeq) {
+              try { URL.revokeObjectURL(res.blobUrl); } catch (_) {}
+            }
+          }).catch(() => {});
+        }
 
         for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
-          const studioRes = await nextPromise;
+          const studioRes = await currentPromise;
           if (seq !== this._speechSeq || !this.isSpeaking) {
             if (studioRes?.blobUrl) {
               try { URL.revokeObjectURL(studioRes.blobUrl); } catch (_) {}
@@ -4489,15 +4890,24 @@ class KaramAiAssistant {
             break;
           }
 
-          if (cIdx + 1 < chunks.length) {
-            nextPromise = this.fetchGeminiVoiceAudio(chunks[cIdx + 1], activeGender, activeVoiceName, ctrl.signal);
-            nextPromise.then((prefetched) => {
+          if (cIdx === 0 && prefetchedChunk1) {
+            currentPromise = prefetchedChunk1;
+            prefetchedChunk1 = null;
+          } else if (cIdx + 1 < chunks.length) {
+            currentPromise = this.fetchGeminiVoiceAudio(
+              chunks[cIdx + 1],
+              activeGender,
+              activeVoiceName,
+              ctrl.signal,
+              { race: false }
+            );
+            currentPromise.then((prefetched) => {
               if (prefetched?.blobUrl && seq !== this._speechSeq) {
                 try { URL.revokeObjectURL(prefetched.blobUrl); } catch (_) {}
               }
             }).catch(() => {});
           } else {
-            nextPromise = null;
+            currentPromise = null;
           }
 
           try {
@@ -4521,14 +4931,14 @@ class KaramAiAssistant {
           this.isSpeaking = false;
           notifyComplete();
         }
-      }, 40);
+      })();
     } catch (_) {
       this.isSpeaking = false;
       setTimeout(notifyComplete, 0);
     }
   }
 
-  stopSpeaking() {
+  stopSpeaking(opts = null) {
     this._speechSeq++;
     this.isSpeaking = false;
     if (this._speechTimer) {
@@ -4539,7 +4949,12 @@ class KaramAiAssistant {
       clearTimeout(this._speechWatchdog);
       this._speechWatchdog = null;
     }
-    if (this._studioAudioAbort) {
+    const keepCtrl = opts?.preservePrewarmCtrl || null;
+    if (this._prewarmAbort && this._prewarmAbort !== keepCtrl) {
+      try { this._prewarmAbort.abort(); } catch (_) {}
+      this._prewarmAbort = null;
+    }
+    if (this._studioAudioAbort && this._studioAudioAbort !== keepCtrl) {
       try { this._studioAudioAbort.abort(); } catch (_) {}
       this._studioAudioAbort = null;
     }

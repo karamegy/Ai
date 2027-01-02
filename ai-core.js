@@ -2548,7 +2548,8 @@
           systemInstruction,
           apiContents,
           signalOrTimeout,
-          generationConfig = null
+          generationConfig = null,
+          extraOptions = null
         ) {
           let enrichedSystemInstruction = systemInstruction || "";
 
@@ -2578,7 +2579,8 @@
               enrichedSystemInstruction,
               apiContents,
               signalOrTimeout,
-              generationConfig
+              generationConfig,
+              extraOptions
             );
           } catch (err) {
             if (err?.name === "AbortError" || !core.hasApiKey()) {
@@ -2598,11 +2600,11 @@
       // 11) تنظيف أي وسوم إحداثيات مخفية قبل النطق الصوتي في ai-engine.js
       if (typeof assistant.speakArabic === "function") {
         const origSpeakArabic = assistant.speakArabic.bind(assistant);
-        assistant.speakArabic = function (text, force = false, onComplete = null) {
+        assistant.speakArabic = function (text, force = false, onComplete = null, prewarmed = null) {
           const cleaned = String(text || "")
             .replace(/<<<PLACES_JSON>>>[\s\S]*?(?:<<<END_PLACES_JSON>>>|$)/g, "")
             .trim();
-          return origSpeakArabic(cleaned, force, onComplete);
+          return origSpeakArabic(cleaned, force, onComplete, prewarmed);
         };
       }
 
