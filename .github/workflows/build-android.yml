@@ -1,4 +1,4 @@
-name: Build Android Native APK & AAB (Karam AI v1.0.3)
+name: Build Android Native APK & AAB (Karam AI v1.0.5)
 
 on:
   workflow_dispatch:
@@ -633,8 +633,8 @@ jobs:
               .replace(/compileSdk(?:Version)?\s+[^\r\n]+/, "compileSdkVersion 36")
               .replace(/minSdk(?:Version)?\s+[^\r\n]+/, "minSdkVersion 24")
               .replace(/targetSdk(?:Version)?\s+[^\r\n]+/, "targetSdkVersion 36")
-              .replace(/versionCode\s+\d+/, "versionCode 5")
-              .replace(/versionName\s+"[^"]*"/, "versionName \"1.0.4\"");
+              .replace(/versionCode\s+\d+/, "versionCode 6")
+              .replace(/versionName\s+"[^"]*"/, "versionName \"1.0.5\"");
             fs.writeFileSync("android/app/build.gradle", appGradle);
           '
 
@@ -807,13 +807,24 @@ jobs:
                                   sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
                               if (minBuf <= 0) return;
                               int bufBytes = Math.max(minBuf * 2, 4096);
+                              // نستخدم VOICE_RECOGNITION بدل VOICE_COMMUNICATION حتى لا يحوّل أندرويد السماعة إلى وضع مكالمة ضيّق النطاق يسبب صدى أو تقطيعاً في صوت الرجل
                               recorder = new AudioRecord(
-                                  MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                                  MediaRecorder.AudioSource.VOICE_RECOGNITION,
                                   sampleRate,
                                   AudioFormat.CHANNEL_IN_MONO,
                                   AudioFormat.ENCODING_PCM_16BIT,
                                   bufBytes
                               );
+                              if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
+                                  try { recorder.release(); } catch (Exception ignored) {}
+                                  recorder = new AudioRecord(
+                                      MediaRecorder.AudioSource.MIC,
+                                      sampleRate,
+                                      AudioFormat.CHANNEL_IN_MONO,
+                                      AudioFormat.ENCODING_PCM_16BIT,
+                                      bufBytes
+                                  );
+                              }
                               if (recorder.getState() != AudioRecord.STATE_INITIALIZED) return;
                               activeBargeRecord = recorder;
                               int sessionId = recorder.getAudioSessionId();
@@ -1350,17 +1361,30 @@ jobs:
                               if (v == null || v.getLocale() == null) continue;
                               String langCode = v.getLocale().getLanguage();
                               if (langCode == null || !langCode.equalsIgnoreCase("ar")) continue;
+
+                              // استبعاد أي صوت غير مثبّت فعلياً على الجهاز لتجنّب الفشل الصامت أو الأصوات الرديئة
+                              Set<String> features = v.getFeatures();
+                              if (features != null && (features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) || features.contains("notInstalled"))) {
+                                  continue;
+                              }
+
                               String vName = (v.getName() != null ? v.getName() : "").toLowerCase(Locale.ROOT);
+                              boolean isNet = v.isNetworkConnectionRequired() || vName.contains("-network");
+                              // استبعاد الأصوات الشبكية المتقطعة (-network) التي تسبب تقطيعاً وصدى أثناء البث
+                              if (isNet) continue;
+
                               boolean exactMatch = matchesVoiceGenderTag(vName, wantFemale);
                               boolean oppositeMatch = matchesVoiceGenderTag(vName, !wantFemale);
 
                               int score = 0;
-                              if (exactMatch) score += 200;
-                              if (oppositeMatch) score -= 180;
-                              if (!v.isNetworkConnectionRequired()) score += 25;
-                              if (v.getQuality() >= Voice.QUALITY_HIGH) score += 20;
-                              if ("EG".equalsIgnoreCase(v.getLocale().getCountry())) score += 12;
-                              if (vName.contains("local")) score += 8;
+                              if (exactMatch) score += 220;
+                              if (oppositeMatch) score -= 200;
+                              int quality = v.getQuality();
+                              if (quality >= Voice.QUALITY_VERY_HIGH) score += 45;
+                              else if (quality >= Voice.QUALITY_HIGH) score += 30;
+                              else if (quality <= Voice.QUALITY_LOW) score -= 120;
+                              if ("EG".equalsIgnoreCase(v.getLocale().getCountry())) score += 24;
+                              if (vName.contains("local")) score += 12;
 
                               if (score > bestScore) {
                                   bestScore = score;
@@ -1394,11 +1418,12 @@ jobs:
                       boolean matchedExactGender = selectArabicVoiceByGender(gender);
                       tts.setSpeechRate(rate);
                       if (matchedExactGender) {
-                          tts.setPitch(pitch);
+                          // صوت أصلي نقي 100% بدون أي تشويه أو تغيير صناعي في الطبقة
+                          tts.setPitch(1.0f);
                       } else {
-                          // ضبط احتياطي خفيف للنبرة فقط إن كان الجهاز يملك صوتاً عربياً واحداً فقط
+                          // عند عدم وجود حزمة صوت محلية مطابقة، نحافظ على نقاء الصوت بدون خفض قاسٍ يسبب صدى أو تقطيعاً
                           boolean wantFemale = "female".equalsIgnoreCase(gender);
-                          tts.setPitch(wantFemale ? Math.max(pitch, 1.12f) : Math.min(pitch, 0.84f));
+                          tts.setPitch(wantFemale ? 1.04f : 0.95f);
                       }
 
                       String cleanText = rawText.replaceAll("[*#`_~]", " ").trim();
@@ -1952,7 +1977,7 @@ jobs:
           ==================================================
           Firebase Project: karam-b32b3
           Package ID: io.github.karamegy.ai
-          Version: 1.0.4 (versionCode 5)
+          Version: 1.0.5 (versionCode 6)
           SHA1 Fingerprint: $SHA1_FINGERPRINT
           SHA256 Fingerprint: $SHA256_FINGERPRINT
           ==================================================

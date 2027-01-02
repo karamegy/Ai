@@ -1998,7 +1998,7 @@ class KaramAiAssistant {
         ? "تنبيه: المستخدم لصق كوداً برمجياً للمراجعة أو الإصلاح. أجب بالتحليل والكود المصحح فقط دون إطلاق أي وسم [[WORKSPACE_ACTION:...]]."
         : "";
       const liveInstruction = isFromLive
-        ? "أنت الآن في وضع محادثة صوتية حية (Karam Live). اسمك هو \"Karam AI\" (كرم إيه آي) فقط. أجب باللغة العربية بأسلوب طبيعي ومباشر ومختصر يناسب الاستماع الصوتي، وتجنب الرموز المعقدة أو الأكواد الطويلة إلا إذا طُلبت."
+        ? "أنت الآن في وضع محادثة صوتية حية (Karam Live). اسمك هو \"Karam AI\" (كرم إيه آي) فقط. تحدث بلهجة مصرية طبيعية صافية ومهذبة وقريبة جداً من الإنسان تماماً مثل Gemini Live (إلا إذا خاطبك المستخدم بالإنجليزية أو طلب الفصحى). اجعل ردودك سلسة ومختصرة وواضحة ومناسبة للاستماع المباشر بدون رموز أو قوائم معقدة."
         : "";
       const activeUserFirstName = this.getUserFirstName();
       const genderRoutingHint =
@@ -3585,10 +3585,10 @@ class KaramAiAssistant {
     if (!clean) return "";
 
     // 1) طلب صريح لتغيير صوت النموذج (بنت / رجل)
-    if (/(?:بصوت\s+(?:بنت|انثي|أنثى|انثى|فتاة|ست|امرأة|امراة|واحدة|حريمي|أيودي|ايودي|أويدي|اويدي|اويد|أويد|كوري|aoede|kore)|صوت\s+(?:بنت|أنثى|انثى|فتاة|أيودي|ايودي|أويدي|اويدي|اويد|أويد|كوري|aoede|kore)|female\s+voice|girl\s+voice|woman\s+voice|aoede\s+voice)/i.test(clean)) {
+    if (/(?:بصوت\s+(?:بنت|انثي|أنثى|انثى|فتاة|ست|امرأة|امراة|واحدة|حريمي|أيودي|ايودي|أويدي|اويدي|اويد|أويد|كوري|aoede|kore|sulafat|despina)|صوت\s+(?:بنت|أنثى|انثى|فتاة|أيودي|ايودي|أويدي|اويدي|اويد|أويد|كوري|aoede|kore)|female\s+voice|girl\s+voice|woman\s+voice|aoede\s+voice)/i.test(clean)) {
       return "female";
     }
-    if (/(?:بصوت\s+(?:راجل|رجل|شاب|ولد|ذكر|شارون|charon|fenrir)|صوت\s+(?:راجل|رجل|شاب|ولد|ذكر|شارون|رجالي|charon|fenrir)|male\s+voice|man\s+voice|charon\s+voice)/i.test(clean)) {
+    if (/(?:بصوت\s+(?:راجل|رجل|شاب|ولد|ذكر|الجيبا|ألجيبا|أشيرد|اشيرد|باك|أوروس|اوروس|شارون|algieba|achird|puck|orus|charon|fenrir)|صوت\s+(?:راجل|رجل|شاب|ولد|ذكر|رجالي|الجيبا|أشيرد|باك|شارون|algieba|achird|puck|charon|fenrir)|male\s+voice|man\s+voice|algieba\s+voice|charon\s+voice)/i.test(clean)) {
       return "male";
     }
 
@@ -3635,7 +3635,39 @@ class KaramAiAssistant {
   }
 
   getActiveStudioVoiceName(gender) {
-    return gender === "female" ? "Aoede" : "Charon";
+    // Algieba: صوت رجالي ناعم ونقي بدون صدى أو خشونة مثل Gemini Live، و Aoede للبنت
+    return gender === "female" ? "Aoede" : "Algieba";
+  }
+
+  splitStudioSpeechChunks(cleanText, maxLen = 320) {
+    const raw = String(cleanText || "").trim();
+    if (!raw) return [];
+    if (raw.length <= maxLen) return [raw];
+
+    const sentences = (raw.match(/[^.؟!\n]+(?:[.؟!\n]+|$)/g) || [raw])
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const chunks = [];
+    for (const sent of sentences) {
+      if (sent.length > maxLen) {
+        const words = sent.split(/\s+/);
+        let cur = "";
+        for (const w of words) {
+          if (cur && cur.length + 1 + w.length > maxLen) {
+            chunks.push(cur.trim());
+            cur = w;
+          } else {
+            cur = cur ? `${cur} ${w}` : w;
+          }
+        }
+        if (cur.trim()) chunks.push(cur.trim());
+      } else if (chunks.length > 0 && chunks[chunks.length - 1].length + 1 + sent.length <= maxLen) {
+        chunks[chunks.length - 1] = `${chunks[chunks.length - 1]} ${sent}`;
+      } else {
+        chunks.push(sent);
+      }
+    }
+    return chunks.length ? chunks : [raw.slice(0, maxLen)];
   }
 
   pcmBase64ToWavBlob(base64Str, mimeType = "audio/wav") {
@@ -3646,8 +3678,15 @@ class KaramAiAssistant {
       bytes[i] = binary.charCodeAt(i);
     }
 
-    if (!/audio\/(?:l16|pcm)/i.test(mimeType)) {
-      return new Blob([bytes], { type: mimeType || "audio/wav" });
+    const isAlreadyRiffWav =
+      bytes.length >= 12 &&
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46;
+
+    if (isAlreadyRiffWav || !/audio\/(?:l16|pcm)/i.test(mimeType)) {
+      return new Blob([bytes], { type: isAlreadyRiffWav ? "audio/wav" : (mimeType || "audio/wav") });
     }
 
     const srMatch = String(mimeType).match(/rate=(\d+)/i);
@@ -3676,7 +3715,7 @@ class KaramAiAssistant {
   }
 
   async fetchGeminiStudioTtsAudio(cleanText, gender, signal) {
-    if (!cleanText || cleanText.length > 750) return null;
+    if (!cleanText) return null;
     if (Date.now() < this._remoteTtsBackoffUntil) return null;
 
     const voiceName = this.getActiveStudioVoiceName(gender);
@@ -3689,11 +3728,13 @@ class KaramAiAssistant {
 
     const endpoints = [];
     if (this.gasUrl && this.gasUrl.includes("/exec")) {
-      endpoints.push({ url: this.gasUrl, contentType: "text/plain;charset=utf-8", timeoutMs: 8500 });
+      endpoints.push({ url: this.gasUrl, contentType: "text/plain;charset=utf-8", timeoutMs: 13000 });
     }
     if (this.mediaWorkerUrl) {
-      endpoints.push({ url: this.mediaWorkerUrl, contentType: "application/json", timeoutMs: 8500 });
+      endpoints.push({ url: this.mediaWorkerUrl, contentType: "application/json", timeoutMs: 13000 });
     }
+
+    let explicitUnsupportedCount = 0;
 
     for (const ep of endpoints) {
       if (signal?.aborted) return null;
@@ -3721,14 +3762,18 @@ class KaramAiAssistant {
           const blobUrl = URL.createObjectURL(blob);
           return { blobUrl, voiceName: data.voiceName || voiceName, gender };
         }
+        if (data && (data.fallbackToLocal || data.reason === "no_gemini_key" || !data.audioBase64)) {
+          explicitUnsupportedCount++;
+        }
       } catch (_) {
         clearTimeout(timer);
         signal?.removeEventListener("abort", onParentAbort);
       }
     }
 
-    // تهدئة مؤقتة 90 ثانية إذا لم يُنشر مسار TTS بعد على GAS أو Cloudflare لمنع أي تأخير
-    this._remoteTtsBackoffUntil = Date.now() + 90000;
+    // تهدئة 60 ثانية فقط إذا أكدت كل الخوادم عدم توفر TTS حالياً، وإلا تهدئة خفيفة 12 ثانية عند بطء الشبكة فقط
+    const backoffMs = explicitUnsupportedCount >= endpoints.length && endpoints.length > 0 ? 60000 : 12000;
+    this._remoteTtsBackoffUntil = Date.now() + backoffMs;
     return null;
   }
 
@@ -3846,8 +3891,15 @@ class KaramAiAssistant {
         this.updateLiveState("speaking", activeGender === "female" ? "كرم تتحدث..." : "كرم يتحدث...");
       }
 
-      const fallbackToLocalSpeech = () => {
-        if (seq !== this._speechSeq || !this.isSpeaking) return;
+      const fallbackToLocalSpeech = (overrideText = "") => {
+        const localSource = String(overrideText || clean || "").trim();
+        if (seq !== this._speechSeq || !this.isSpeaking || !localSource) {
+          if (seq === this._speechSeq) {
+            this.isSpeaking = false;
+            notifyComplete();
+          }
+          return;
+        }
         if (!("speechSynthesis" in window)) {
           this.isSpeaking = false;
           notifyComplete();
@@ -3858,7 +3910,7 @@ class KaramAiAssistant {
           window.Capacitor?.isNativePlatform?.() || window.ShabramantKaramNative
         );
         const maxChunkLen = isNativeTts ? 420 : 220;
-        const rawSentences = (clean.match(/[^.؟!\n]+(?:[.؟!\n]+|$)/g) || [clean])
+        const rawSentences = (localSource.match(/[^.؟!\n]+(?:[.؟!\n]+|$)/g) || [localSource])
           .map((c) => c.trim())
           .filter(Boolean);
         const chunks = [];
@@ -3904,7 +3956,8 @@ class KaramAiAssistant {
           if (picked.voice) u.voice = picked.voice;
           else if (this.arabicVoice) u.voice = this.arabicVoice;
           u.rate = this.voiceRate;
-          u.pitch = isNativeTts || picked.exactGender ? 1.0 : (activeGender === "female" ? 1.12 : 0.84);
+          // نحافظ على طبقة صوت طبيعية نقية بدون خفض قاسٍ يسبب صدى أو تقطيعاً
+          u.pitch = isNativeTts || picked.exactGender ? 1.0 : (activeGender === "female" ? 1.04 : 0.95);
           u.__gender = activeGender;
           u.__bargeIn = bargeInActive;
 
@@ -3953,73 +4006,133 @@ class KaramAiAssistant {
         speakNext();
       };
 
-      // المسار الأول: أصوات Gemini Studio الحقيقية (Charon للرجل / Aoede للبنت) مع انتقال فوري صامت للصوت الأصلي عند عدم التوفر
+      // المسار الأول: أصوات Gemini Studio المصرية النقية (Algieba للرجل / Aoede للبنت) مع تجزئة وتحميل مسبق سلس بدون فجوات أو تقطيع
       this._speechTimer = setTimeout(async () => {
         this._speechTimer = null;
         if (seq !== this._speechSeq || !this.isSpeaking) return;
 
+        const studioChunks = this.splitStudioSpeechChunks(clean, 320);
+        if (!studioChunks.length) {
+          this.isSpeaking = false;
+          notifyComplete();
+          return;
+        }
+
         const ctrl = new AbortController();
         this._studioAudioAbort = ctrl;
-        const studioRes = await this.fetchGeminiStudioTtsAudio(clean, activeGender, ctrl.signal);
-        if (this._studioAudioAbort === ctrl) this._studioAudioAbort = null;
-        if (seq !== this._speechSeq || !this.isSpeaking) {
-          if (studioRes?.blobUrl) {
-            try { URL.revokeObjectURL(studioRes.blobUrl); } catch (_) {}
-          }
-          return;
-        }
+        let bargeInStarted = false;
 
-        if (!studioRes?.blobUrl) {
-          fallbackToLocalSpeech();
-          return;
-        }
-
-        try {
-          const audio = new Audio(studioRes.blobUrl);
-          audio.playbackRate = Math.max(0.7, Math.min(1.5, Number(this.voiceRate) || 1.0));
-          this._studioAudio = audio;
-          this._studioAudioUrl = studioRes.blobUrl;
-
-          const cleanupStudioAudio = () => {
-            try { window.KaramNativeVoiceBridge?.stopBargeInWatch?.(); } catch (_) {}
-            if (this._studioAudio === audio) {
-              try { audio.pause(); } catch (_) {}
-              this._studioAudio = null;
+        const playBlobUrl = (blobUrl) =>
+          new Promise((resolve, reject) => {
+            if (seq !== this._speechSeq || !this.isSpeaking) {
+              try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+              resolve(false);
+              return;
             }
-            if (this._studioAudioUrl === studioRes.blobUrl) {
+            try {
+              const audio = new Audio(blobUrl);
+              audio.playbackRate = Math.max(0.75, Math.min(1.4, Number(this.voiceRate) || 1.0));
+              this._studioAudio = audio;
+              this._studioAudioUrl = blobUrl;
+
+              const cleanupThis = () => {
+                if (this._studioAudio === audio) {
+                  try { audio.pause(); } catch (_) {}
+                  this._studioAudio = null;
+                }
+                if (this._studioAudioUrl === blobUrl) {
+                  try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+                  this._studioAudioUrl = "";
+                }
+              };
+
+              audio.onended = () => {
+                cleanupThis();
+                resolve(true);
+              };
+              audio.onerror = () => {
+                cleanupThis();
+                reject(new Error("studio_audio_playback_error"));
+              };
+
+              if (bargeInActive && !bargeInStarted) {
+                bargeInStarted = true;
+                try { window.KaramNativeVoiceBridge?.startBargeInWatch?.(); } catch (_) {}
+              }
+              Promise.resolve(audio.play()).catch((err) => {
+                cleanupThis();
+                reject(err);
+              });
+            } catch (err) {
+              try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+              reject(err);
+            }
+          });
+
+        let nextPromise = this.fetchGeminiStudioTtsAudio(studioChunks[0], activeGender, ctrl.signal);
+
+        for (let cIdx = 0; cIdx < studioChunks.length; cIdx++) {
+          const studioRes = await nextPromise;
+          if (seq !== this._speechSeq || !this.isSpeaking) {
+            if (studioRes?.blobUrl) {
               try { URL.revokeObjectURL(studioRes.blobUrl); } catch (_) {}
-              this._studioAudioUrl = "";
             }
-          };
-
-          audio.onended = () => {
-            cleanupStudioAudio();
-            if (seq === this._speechSeq) {
-              this.isSpeaking = false;
-              notifyComplete();
+            if (bargeInStarted) {
+              try { window.KaramNativeVoiceBridge?.stopBargeInWatch?.(); } catch (_) {}
             }
-          };
-          audio.onerror = () => {
-            cleanupStudioAudio();
-            if (seq === this._speechSeq && this.isSpeaking) {
-              fallbackToLocalSpeech();
-            }
-          };
-
-          if (bargeInActive) {
-            try { window.KaramNativeVoiceBridge?.startBargeInWatch?.(); } catch (_) {}
+            return;
           }
-          await audio.play();
-        } catch (_) {
-          try { window.KaramNativeVoiceBridge?.stopBargeInWatch?.(); } catch (_) {}
-          try { URL.revokeObjectURL(studioRes.blobUrl); } catch (_) {}
-          this._studioAudio = null;
-          this._studioAudioUrl = "";
-          if (seq === this._speechSeq && this.isSpeaking) {
-            fallbackToLocalSpeech();
+
+          if (!studioRes?.blobUrl) {
+            if (bargeInStarted) {
+              try { window.KaramNativeVoiceBridge?.stopBargeInWatch?.(); } catch (_) {}
+            }
+            if (this._studioAudioAbort === ctrl) this._studioAudioAbort = null;
+            fallbackToLocalSpeech(studioChunks.slice(cIdx).join(" "));
+            return;
+          }
+
+          // تحميل المقطع التالي مسبقاً أثناء تشغيل المقطع الحالي لمنع أي توقف أو تقطيع بين الجمل
+          if (cIdx + 1 < studioChunks.length) {
+            nextPromise = this.fetchGeminiStudioTtsAudio(studioChunks[cIdx + 1], activeGender, ctrl.signal);
+            nextPromise.then((prefetched) => {
+              if (prefetched?.blobUrl && seq !== this._speechSeq) {
+                try { URL.revokeObjectURL(prefetched.blobUrl); } catch (_) {}
+              }
+            }).catch(() => {});
+          } else {
+            nextPromise = null;
+          }
+
+          try {
+            const played = await playBlobUrl(studioRes.blobUrl);
+            if (!played || seq !== this._speechSeq || !this.isSpeaking) {
+              if (bargeInStarted) {
+                try { window.KaramNativeVoiceBridge?.stopBargeInWatch?.(); } catch (_) {}
+              }
+              return;
+            }
+          } catch (_) {
+            if (bargeInStarted) {
+              try { window.KaramNativeVoiceBridge?.stopBargeInWatch?.(); } catch (_) {}
+            }
+            if (this._studioAudioAbort === ctrl) this._studioAudioAbort = null;
+            if (seq === this._speechSeq && this.isSpeaking) {
+              fallbackToLocalSpeech(studioChunks.slice(cIdx).join(" "));
+            }
+            return;
           }
         }
-      }, 90);
+
+        if (this._studioAudioAbort === ctrl) this._studioAudioAbort = null;
+        if (bargeInStarted) {
+          try { window.KaramNativeVoiceBridge?.stopBargeInWatch?.(); } catch (_) {}
+        }
+        if (seq === this._speechSeq) {
+          this.isSpeaking = false;
+          notifyComplete();
+        }
+      }, 60);
     } catch (_) {
       this.isSpeaking = false;
       setTimeout(notifyComplete, 0);
