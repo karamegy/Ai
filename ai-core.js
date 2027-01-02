@@ -138,7 +138,7 @@
       `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(cleanModel)}` +
       `:generateContent?key=${encodeURIComponent(cleanKey)}`;
 
-    const urls = isVertexExpressKey(cleanKey) ? [vertexUrl, glUrl] : [glUrl, vertexUrl];
+    const urls = [glUrl, vertexUrl];
     const reqOptions = {
       method: "POST",
       cache: "no-store",
@@ -165,11 +165,12 @@
         return lastResult;
       }
 
-      // التبديل التلقائي للمسار الآخر إذا كان المفتاح مرفوضاً في المسار الأول (مثل Code.gs)
+      // التبديل التلقائي للمسار الآخر إذا كان المفتاح أو المسار مرفوضاً (400/403/404)
       if (
         i === 0 &&
-        response.status === 400 &&
-        rawText.indexOf("API_KEY_INVALID") !== -1
+        (response.status === 403 ||
+          response.status === 404 ||
+          (response.status === 400 && rawText.indexOf("API_KEY_INVALID") !== -1))
       ) {
         continue;
       }
@@ -2198,11 +2199,20 @@
     }
 
     // ================= الاتصال المباشر بنموذج Gemini عند تعطل GAS (متوافق مع AIza و AQ.) =================
-    async requestDirectGeminiApi(primaryModel, systemInstruction, apiContents, signal) {
+    async requestDirectGeminiApi(primaryModel, systemInstruction, apiContents, signalOrTimeout, generationConfig = null) {
       const apiKey = this.getApiKey();
       if (!apiKey) {
         throw new Error("مفتاح GOOGLE_API_KEY غير مضبوط.");
       }
+
+      const abortSignal =
+        signalOrTimeout && typeof signalOrTimeout === "object" && "aborted" in signalOrTimeout
+          ? signalOrTimeout
+          : undefined;
+      const effectiveTimeoutMs =
+        typeof signalOrTimeout === "number" && Number.isFinite(signalOrTimeout) && signalOrTimeout > 0
+          ? Math.max(18000, signalOrTimeout)
+          : 18000;
 
       const alreadySearchedThisTurn = Date.now() - this._turnSearchExecutedAt < 12000;
       const modelsToTry = Array.from(
@@ -2231,6 +2241,9 @@
                 parts: [{ text: systemInstruction }]
               };
             }
+            if (generationConfig && typeof generationConfig === "object") {
+              bodyPayload.generationConfig = generationConfig;
+            }
             if (toolsList.length > 0) {
               bodyPayload.tools = toolsList;
             }
@@ -2239,8 +2252,8 @@
               activeModel,
               bodyPayload,
               apiKey,
-              signal,
-              18000
+              abortSignal,
+              effectiveTimeoutMs
             );
 
             const data = apiRes?.data || {};
@@ -2534,7 +2547,8 @@
           primaryModel,
           systemInstruction,
           apiContents,
-          signal
+          signalOrTimeout,
+          generationConfig = null
         ) {
           let enrichedSystemInstruction = systemInstruction || "";
 
@@ -2563,7 +2577,8 @@
               primaryModel,
               enrichedSystemInstruction,
               apiContents,
-              signal
+              signalOrTimeout,
+              generationConfig
             );
           } catch (err) {
             if (err?.name === "AbortError" || !core.hasApiKey()) {
@@ -2573,7 +2588,8 @@
               primaryModel,
               enrichedSystemInstruction,
               apiContents,
-              signal
+              signalOrTimeout,
+              generationConfig
             );
           }
         };

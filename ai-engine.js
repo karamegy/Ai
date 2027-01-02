@@ -61,6 +61,7 @@ class KaramAiAssistant {
       voiceEnabled: "karam_ai_voice_enabled",
       voiceAutoSend: "karam_ai_voice_auto_send",
       voiceRate: "karam_ai_voice_rate",
+      voiceProfile: "karam_ai_voice_profile",
       localChats: "karam_ai_local_chats"
     };
 
@@ -83,6 +84,7 @@ class KaramAiAssistant {
     this.voiceEnabled = localStorage.getItem(this.keys.voiceEnabled) !== "false";
     this.voiceAutoSend = localStorage.getItem(this.keys.voiceAutoSend) !== "false";
     this.voiceRate = parseFloat(localStorage.getItem(this.keys.voiceRate) || "1.0") || 1.0;
+    this.voiceProfile = localStorage.getItem(this.keys.voiceProfile) || "auto";
 
     this.sessions = this.loadLocalChats();
     this.activeSessionId = null;
@@ -90,23 +92,19 @@ class KaramAiAssistant {
     this.lastImageBase64 = "";
     this.isBusy = false;
 
-    // الصوت العربي (TTS & STT) + التبديل التلقائي بين صوت الرجل (Charon) والبنت (Aoede)
-    this.arabicVoice = null;
+    // أصوات Gemini الحقيقية (شاب: Puck / أنثى: Aoede — بدون صوت الجهاز نهائياً)
     this.isSpeaking = false;
     this._speechSeq = 0;
     this._speechTimer = null;
     this._speechWatchdog = null;
     this._studioAudio = null;
-    this._studioAudioAbort = null;
     this._studioAudioUrl = "";
-    this._remoteTtsBackoffUntil = 0;
+    this._studioAudioAbort = null;
+    this._shownGasVoiceNotice = false;
+    this.detectedSpeakerGender = "male";
+    this._explicitRequestedVoice = "";
     this._lastPitchGender = "";
     this._lastPitchTs = 0;
-    this._sessionGenderLockedBySpeech = false;
-    this.detectedSpeakerGender = this.resolveInitialSpeakerGender();
-    if (typeof window !== "undefined") {
-      window.__karamActiveVoiceGender = this.detectedSpeakerGender;
-    }
     this.recognition = null;
     this.isListening = false;
     this.sttPrefix = "";
@@ -323,7 +321,7 @@ class KaramAiAssistant {
 
   init() {
     this.initMobileViewportFix();
-    this.initSpeechSynthesis();
+    this.initGeminiVoiceSystem();
     this.initSpeechRecognition();
     this.bindEvents();
     this.syncSettingsToInputs();
@@ -401,11 +399,10 @@ class KaramAiAssistant {
     if (attachment?.type === "text" && attachment.data) {
       const attCode = String(attachment.data).replace(/\r\n/g, "\n");
       if (isCodeExt.test(attachment.name || "") || this.looksLikeSourceCode(attCode)) {
-        const lineCount = attCode.split("\n").length;
         return {
           code: attCode,
           lang: this.guessCodeLanguage(attCode, attachment.name || ""),
-          lineCount,
+          lineCount: attCode.split("\n").length,
           source: "attachment",
           fileName: attachment.name || ""
         };
@@ -415,7 +412,6 @@ class KaramAiAssistant {
     const raw = String(text || "").replace(/\r\n/g, "\n");
     if (!raw.trim()) return null;
 
-    // 1) استخراج أكبر كتلة كود محاطة بعلامات ```
     const fenceRe = /```([a-zA-Z0-9_-]*)\s*\n([\s\S]*?)```/g;
     let bestBlock = null;
     let m;
@@ -434,7 +430,6 @@ class KaramAiAssistant {
     }
     if (bestBlock && bestBlock.lineCount >= 4) return bestBlock;
 
-    // 2) استخراج الكود الملصق مباشرةً مع عزل سطر الأمر العربي/الإنجليزي العلوي أو السفلي إن وُجد
     if (!this.looksLikeSourceCode(raw)) return null;
     const lines = raw.split("\n");
     const isLikelyProseDirective = (line) => {
@@ -448,13 +443,9 @@ class KaramAiAssistant {
     };
 
     let start = 0;
-    while (start < lines.length && start < 6 && isLikelyProseDirective(lines[start])) {
-      start++;
-    }
+    while (start < lines.length && start < 6 && isLikelyProseDirective(lines[start])) start++;
     let end = lines.length - 1;
-    while (end > start && lines.length - 1 - end < 6 && isLikelyProseDirective(lines[end])) {
-      end--;
-    }
+    while (end > start && lines.length - 1 - end < 6 && isLikelyProseDirective(lines[end])) end--;
 
     const extracted = lines.slice(start, end + 1).join("\n");
     const finalCode = extracted.split("\n").length >= 4 ? extracted : raw;
@@ -490,7 +481,6 @@ class KaramAiAssistant {
     let next = String(continuation || "").replace(/\r\n/g, "\n");
     if (!next.trim()) return base;
 
-    // إزالة غلاف ``` الافتتاحي المكرر إذا كنا بالفعل داخل كتلة كود مفتوحة
     if (this.hasUnclosedCodeFence(base)) {
       next = next.replace(/^\s*```[a-zA-Z0-9_-]*\s*\n/, "");
     }
@@ -518,7 +508,6 @@ class KaramAiAssistant {
       const remainder = nextLines.slice(overlap).join("\n");
       return remainder ? `${base}\n${remainder}` : base;
     }
-
     return base.endsWith("\n") || next.startsWith("\n") ? `${base}${next}` : `${base}\n${next}`;
   }
 
@@ -528,10 +517,7 @@ class KaramAiAssistant {
     const patches = [];
     let pm;
     while ((pm = patchRe.exec(replyStr)) !== null) {
-      patches.push({
-        search: pm[1],
-        replace: pm[2]
-      });
+      patches.push({ search: pm[1], replace: pm[2] });
     }
     if (!patches.length) return null;
 
@@ -547,7 +533,6 @@ class KaramAiAssistant {
         continue;
       }
 
-      // 1) مطابقة حرفية دقيقة 100%
       const exactPos = working.indexOf(search);
       if (exactPos !== -1) {
         working = working.slice(0, exactPos) + replace + working.slice(exactPos + search.length);
@@ -555,7 +540,6 @@ class KaramAiAssistant {
         continue;
       }
 
-      // 2) مطابقة مرنة آمنة على مستوى الأسطر (فقط إذا وُجد تطابق وحيد غير غامض)
       const srcLines = working.split("\n");
       const searchLines = search.replace(/\n$/, "").split("\n");
       const normSearch = searchLines.map((l) => l.trim());
@@ -572,9 +556,8 @@ class KaramAiAssistant {
       }
 
       if (matches.length === 1) {
-        const startLine = matches[0];
         const replaceLines = replace.replace(/\n$/, "").split("\n");
-        srcLines.splice(startLine, searchLines.length, ...replaceLines);
+        srcLines.splice(matches[0], searchLines.length, ...replaceLines);
         working = srcLines.join("\n");
         appliedCount++;
       } else {
@@ -598,35 +581,20 @@ class KaramAiAssistant {
     }
 
     const afterLines = working.split("\n").length;
-    const proseOnly = replyStr
-      .replace(patchRe, "")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
+    const proseOnly = replyStr.replace(patchRe, "").replace(/\n{3,}/g, "\n\n").trim();
     const lang = fallbackLang || this.guessCodeLanguage(working);
     const badge = `✅ **تم تطبيق ${appliedCount} تعديل بنجاح على الكود الأصلي الكامل (${beforeLines.toLocaleString("en-US")} ← ${afterLines.toLocaleString("en-US")} سطر) بدون قص أو حذف أي سطر.**`;
     const finalReply = `${proseOnly ? `${proseOnly}\n\n` : ""}${badge}\n\n\`\`\`${lang}\n${working}\n\`\`\``;
-
-    return {
-      ok: true,
-      appliedCount,
-      failedPatches: [],
-      patchedCode: working,
-      beforeLines,
-      afterLines,
-      finalReply
-    };
+    return { ok: true, appliedCount, failedPatches: [], patchedCode: working, beforeLines, afterLines, finalReply };
   }
 
   detectLazyCodeTruncation(originalCode, modelReply, userPrompt = "") {
     const src = String(originalCode || "").replace(/\r\n/g, "\n");
     const origLines = src.split("\n").length;
     if (origLines < 60) return { truncated: false };
-
-    // إذا طلب المستخدم صراحةً الحذف أو الاختصار لا نتدخل
     if (/(?:احذف\s+(?:نصف|نص|معظم|باقي)|اختصر\s+الكود|لخّ?ص\s+الكود|قص\s+الكود|shorten\s+code|remove\s+half)/i.test(String(userPrompt || ""))) {
       return { truncated: false };
     }
-
     const replyStr = String(modelReply || "").replace(/\r\n/g, "\n");
     if (/\[\[\s*CODE_PATCH\s*\]\]/.test(replyStr)) return { truncated: false };
 
@@ -639,20 +607,15 @@ class KaramAiAssistant {
     if (!largestCode) return { truncated: false };
 
     const lazyMarkerRe = /(?:\/\/|\/\*|#|<!--)\s*(?:\.\.\.|…)?\s*(?:باقي\s+الكود|بقية\s+الكود|باقي\s+الملف|كما\s+هو\s+بدون\s+تغيير|rest\s+of\s+(?:the\s+)?(?:code|file)|remaining\s+(?:code|lines)|unchanged\s+(?:code|lines)|existing\s+code|same\s+as\s+before|omitted\s+for\s+brevity|other\s+lines\s+remain)/i;
-    if (lazyMarkerRe.test(largestCode)) {
-      return { truncated: true, reason: "lazy_ellipsis_marker" };
-    }
+    if (lazyMarkerRe.test(largestCode)) return { truncated: true, reason: "lazy_ellipsis_marker" };
 
     const returnedLines = largestCode.trim().split("\n").length;
-    // إذا أعاد النموذج كتلة كبيرة تبدو كمحاولة لإعادة كتابة الملف لكنها فقدت أكثر من 35% من الأسطر
     if (returnedLines >= 25 && returnedLines < Math.floor(origLines * 0.65)) {
       const firstOrigLine = src.split("\n").find((l) => l.trim().length >= 8)?.trim() || "";
-      const startsLikeOriginal = firstOrigLine && largestCode.slice(0, 600).includes(firstOrigLine);
-      if (startsLikeOriginal) {
+      if (firstOrigLine && largestCode.slice(0, 600).includes(firstOrigLine)) {
         return { truncated: true, reason: `dropped_lines_${returnedLines}_of_${origLines}` };
       }
     }
-
     return { truncated: false };
   }
 
@@ -1917,7 +1880,6 @@ class KaramAiAssistant {
       } catch (_) {}
     }
 
-    // طبقة أمان أخيرة في حال تضمنت الجلسة أكواداً ضخمة تتجاوز سعة localStorage (5MB)
     try {
       const compactSessions = this.sessions.slice(0, 15).map((s) => ({
         id: s.id,
@@ -2317,29 +2279,27 @@ class KaramAiAssistant {
       const isCodeTask = Boolean(userSentCode || activeSourceCodeInfo);
       const isLargeCodeTask = Boolean(activeSourceCodeInfo && activeSourceCodeInfo.lineCount >= 60);
 
-      // الحفاظ على كامل الكود في السجل (حتى 450 ألف حرف لأحدث رسالة كود بدل قصّها إلى 3000 حرف!)
       let remainingHistoryBudget = 520000;
       const priorMessages = session.messages.slice(-5, -1);
-      const apiContents = priorMessages
-        .map((m, idx) => {
-          const isRecentCode = idx >= priorMessages.length - 2 && this.looksLikeSourceCode(m.text || "");
-          const perMsgCap = isRecentCode
-            ? Math.min(450000, Math.max(16000, remainingHistoryBudget))
-            : Math.min(16000, Math.max(4000, remainingHistoryBudget));
-          const cleanHistoryText = String(m.text || "")
-            .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "[تم إنشاء فيديو بالذكاء الاصطناعي]")
-            .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, "[تم إنشاء أو تعديل الفيديو بالذكاء الاصطناعي]")
-            .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "[تم توليد صورة: $1]")
-            .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "")
-            .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, "[صورة]")
-            .trim()
-            .slice(0, perMsgCap);
-          remainingHistoryBudget = Math.max(0, remainingHistoryBudget - cleanHistoryText.length);
-          return {
-            role: m.role,
-            parts: [{ text: cleanHistoryText || "..." }]
-          };
-        });
+      const apiContents = priorMessages.map((m, idx) => {
+        const isRecentCode = idx >= priorMessages.length - 2 && this.looksLikeSourceCode(m.text || "");
+        const perMsgCap = isRecentCode
+          ? Math.min(450000, Math.max(16000, remainingHistoryBudget))
+          : Math.min(16000, Math.max(4000, remainingHistoryBudget));
+        const cleanHistoryText = String(m.text || "")
+          .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "[تم إنشاء فيديو بالذكاء الاصطناعي]")
+          .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, "[تم إنشاء أو تعديل الفيديو بالذكاء الاصطناعي]")
+          .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "[تم توليد صورة: $1]")
+          .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "")
+          .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, "[صورة]")
+          .trim()
+          .slice(0, perMsgCap);
+        remainingHistoryBudget = Math.max(0, remainingHistoryBudget - cleanHistoryText.length);
+        return {
+          role: m.role,
+          parts: [{ text: cleanHistoryText || "..." }]
+        };
+      });
       apiContents.push({ role: "user", parts: currentParts });
 
       const activeModel = resolveValidModel(this.model, this.isOwnerUser());
@@ -2354,17 +2314,11 @@ class KaramAiAssistant {
           `1. يُمنع منعاً باتاً قص أو حذف أو اختصار أي سطر من الكود الأصلي أو كتابة تعليقات كسولة مثل "// ... باقي الكود ..." أو "/* ... unchanged ... */".\n` +
           `2. أجب بالتحليل والتعديل المطلوب فقط بدون إطلاق أي وسم [[WORKSPACE_ACTION:...]].\n` +
           `3. إذا طلب المستخدم تعديل سطر أو جزء أو إصلاح أخطاء داخل هذا الملف الكبير، استخدم صيغة الباتش الدقيقة التالية بدلاً من إعادة كتابة آلاف الأسطر، وسيقوم التطبيق تلقائياً بتركيب تعديلك على الكود الأصلي الكامل (الـ ${activeSourceCodeInfo.lineCount} سطر بالكامل) وإظهار الملف النهائي كاملاً 100% للمستخدم بدون حذف حرف واحد:\n` +
-          `[[CODE_PATCH]]\n` +
-          `<<<SEARCH>>>\n` +
-          `(الأسطر الأصلية حرفياً كما هي في كود المستخدم مع 2-4 أسطر سياق فريدة قبلها/بعدها)\n` +
-          `<<<REPLACE>>>\n` +
-          `(الأسطر بعد التعديل المطلوب فقط)\n` +
-          `<<<END_PATCH>>>\n` +
-          `يمكنك تكرار كتلة [[CODE_PATCH]] لكل موقع يحتاج تعديلاً في الملف.\n` +
-          `4. أما إذا طلب المستخدم فقط مراجعة أو شرحاً بدون تعديل فأجب بالتحليل مباشرة، وإذا أخرجت الملف كاملاً بنفسك فيجب إخراجه كاملاً 100% من أول سطر حتى آخر سطر دون حذف أي حرف.`;
+          `[[CODE_PATCH]]\n<<<SEARCH>>>\n(الأسطر الأصلية حرفياً كما هي في كود المستخدم مع 2-4 أسطر سياق فريدة)\n<<<REPLACE>>>\n(الأسطر بعد التعديل المطلوب فقط)\n<<<END_PATCH>>>\n` +
+          `4. أما إذا طلب المستخدم مراجعة فقط فأجب بالتحليل مباشرة، وإذا أخرجت الملف كاملاً بنفسك فيجب إخراجه كاملاً 100% دون حذف أي سطر.`;
       } else if (isCodeTask) {
         codeReviewHint =
-          "تنبيه برمجي صارم: المستخدم لصق كوداً برمجياً للمراجعة أو التعديل. أجب بالتحليل والكود الكامل المصحح فقط دون إطلاق أي وسم [[WORKSPACE_ACTION:...]]. يُمنع منعاً باتاً قص أو حذف أو اختصار أي سطر من الكود أو كتابة تعليقات مثل `// ... باقي الكود ...`؛ أخرج الكود كاملاً 100% من أول سطر إلى آخر سطر.";
+          "تنبيه برمجي صارم: المستخدم لصق كوداً برمجياً للمراجعة أو التعديل. أجب بالتحليل والكود الكامل المصحح فقط دون إطلاق أي وسم [[WORKSPACE_ACTION:...]]. يُمنع قص أو حذف أي سطر من الكود.";
       }
 
       const liveInstruction = isFromLive
@@ -2374,7 +2328,7 @@ class KaramAiAssistant {
       const genderRoutingHint =
         "قاعدة مطابقة صوت المتحدث (إلزامية ومخفية): حلّل صيغة كلام المستخدم وسياقه واسمه" +
         (activeUserFirstName ? ` (الاسم المسجل: ${activeUserFirstName})` : "") +
-        ". إذا كان المتحدث امرأة أو فتاة فابدأ ردك بالوسم المخفي [[VOICE:female]] ثم سطر جديد وخاطبها بصيغة المؤنث، وإذا كان المتحدث رجلاً أو شاباً فابدأ ردك بالوسم المخفي [[VOICE:male]] ثم سطر جديد وخاطبه بصيغة المذكر، وإذا كان الكلام محايداً تماماً ولم يتضح الجنس فابدأ بالوسم [[VOICE:keep]] ثم سطر جديد. لا تذكر هذا الوسم أو تشرحه للمستخدم أبداً.";
+        ". إذا كان المتحدث امرأة أو فتاة فابدأ ردك بالوسم المخفي [[VOICE:female]] ثم سطر جديد وخاطبها بصيغة المؤنث، وإذا كان المتحدث رجلاً أو شاباً فابدأ ردك بالوسم المخفي [[VOICE:male]] ثم سطر جديد وخاطبه بصيغة المذكر، وإذا كان الكلام محايداً تماماً ولم يتضح الجنس فابدأ بالوسم [[VOICE:keep]] ثم سطر جديد. لا تذكر هذا الوسم للمستخدم أبداً.";
 
       const finalSystemInstruction =
         [baseProfile, customPrompt, workspacePrompt, codeReviewHint, liveInstruction, genderRoutingHint]
@@ -2407,7 +2361,6 @@ class KaramAiAssistant {
           .trim() || "لم يتم استلام رد من النموذج."
       ).replace(/كرم\s+[إأا]يهاب/g, "Karam AI (كرم إيه آي)");
 
-      // الاستكمال التلقائي الصامت إذا توقف النموذج بسبب حد التوكنات (MAX_TOKENS) أو قبل إغلاق كتلة كود طويلة
       let finishReason = data?.candidates?.[0]?.finishReason || "";
       let continueHops = 0;
       const maxContinueHops = isCodeTask ? 6 : 2;
@@ -2429,7 +2382,7 @@ class KaramAiAssistant {
             parts: [
               {
                 text:
-                  "توقّف ردّك قبل اكتماله بسبب الطول. أكمل مباشرةً من بعد آخر سطر حرفياً بدون أي مقدمات وبدون إعادة الأسطر السابقة وبدون قص أو اختصار حتى نهاية الملف وإغلاق كتلة الكود بـ ```.\n" +
+                  "توقّف ردّك قبل اكتماله بسبب الطول. أكمل مباشرةً من بعد آخر سطر حرفياً بدون أي مقدمات وبدون إعادة الأسطر السابقة وبدون قص حتى نهاية الملف وإغلاق كتلة الكود بـ ```.\n" +
                   `آخر الأسطر التي توقفت عندها:\n${tailLines}`
               }
             ]
@@ -2467,7 +2420,6 @@ class KaramAiAssistant {
         .replace(/\[\[\s*VOICE\s*:\s*(?:male|female|keep)\s*\]\]\s*/gi, "")
         .trim() || "لم يتم استلام رد من النموذج.";
 
-      // تطبيق التعديلات الدقيقة ([[CODE_PATCH]]) على الكود الأصلي الكامل (حتى 5000+ سطر) بدون حذف حرف واحد
       if (activeSourceCodeInfo?.code) {
         const patchResult = this.applyCodePatches(
           activeSourceCodeInfo.code,
@@ -2483,7 +2435,6 @@ class KaramAiAssistant {
             lineCount: patchResult.afterLines
           };
         } else if (patchResult && !patchResult.ok) {
-          // محاولة تصحيح تلقائية واحدة لو كان في SEARCH خطأ حرفي بسيط
           this.setTypingStatus(typingNode, "جاري مطابقة أسطر التعديل بدقة مع الكود الأصلي الكامل...");
           try {
             const failInfo = patchResult.failedPatches
@@ -2498,7 +2449,7 @@ class KaramAiAssistant {
                   {
                     text:
                       `فشلت مطابقة جزء من <<<SEARCH>>> حرفياً مع الكود الأصلي:\n${failInfo}\n` +
-                      "أعد إرسال كتل [[CODE_PATCH]] فقط بنسخ أسطر <<<SEARCH>>> حرفياً 100% من الكود الأصلي (مع نفس المسافات وعلامات الترقيم) ثم <<<REPLACE>>> ثم <<<END_PATCH>>>."
+                      "أعد إرسال كتل [[CODE_PATCH]] فقط بنسخ أسطر <<<SEARCH>>> حرفياً 100% من الكود الأصلي ثم <<<REPLACE>>> ثم <<<END_PATCH>>>."
                   }
                 ]
               }
@@ -2514,14 +2465,8 @@ class KaramAiAssistant {
               repData?.candidates?.[0]?.content?.parts
                 ?.map((p) => p.text || "")
                 .join("") || ""
-            )
-              .replace(/\[\[\s*VOICE\s*:\s*(?:male|female|keep)\s*\]\]\s*/gi, "")
-              .trim();
-            const repPatch = this.applyCodePatches(
-              activeSourceCodeInfo.code,
-              repText,
-              activeSourceCodeInfo.lang
-            );
+            ).replace(/\[\[\s*VOICE\s*:\s*(?:male|female|keep)\s*\]\]\s*/gi, "").trim();
+            const repPatch = this.applyCodePatches(activeSourceCodeInfo.code, repText, activeSourceCodeInfo.lang);
             if (repPatch?.ok) {
               rawReplyText = repPatch.finalReply;
               session._lastSourceCode = {
@@ -2532,12 +2477,7 @@ class KaramAiAssistant {
             }
           } catch (_) {}
         } else {
-          // حارس منع القص الكسول: إذا حاول النموذج كتابة "// ... باقي الكود ..." أو حذف >35% من ملف طويل، نحوّله تلقائياً لـ [[CODE_PATCH]] ليعود الملف كاملاً 100%
-          const truncCheck = this.detectLazyCodeTruncation(
-            activeSourceCodeInfo.code,
-            rawReplyText,
-            text
-          );
+          const truncCheck = this.detectLazyCodeTruncation(activeSourceCodeInfo.code, rawReplyText, text);
           if (truncCheck.truncated) {
             this.setTypingStatus(
               typingNode,
@@ -2554,8 +2494,7 @@ class KaramAiAssistant {
                       text:
                         `تنبيه مهم: ردك السابق اختصر أو حذف جزءاً من الكود الأصلي (${activeSourceCodeInfo.lineCount} سطر). ممنوع تماماً حذف أو قص أي سطر!\n` +
                         "أرسل التعديلات المطلوبة فقط بصيغة [[CODE_PATCH]] الدقيقة:\n" +
-                        "[[CODE_PATCH]]\n<<<SEARCH>>>\n(الأسطر الأصلية حرفياً من الكود)\n<<<REPLACE>>>\n(الأسطر المعدلة)\n<<<END_PATCH>>>\n" +
-                        "وسيقوم التطبيق تلقائياً بإخراج الملف كاملاً 100% بكل أسطره للمستخدم."
+                        "[[CODE_PATCH]]\n<<<SEARCH>>>\n(الأسطر الأصلية حرفياً من الكود)\n<<<REPLACE>>>\n(الأسطر المعدلة)\n<<<END_PATCH>>>"
                     }
                   ]
                 }
@@ -2571,14 +2510,8 @@ class KaramAiAssistant {
                 fixedData?.candidates?.[0]?.content?.parts
                   ?.map((p) => p.text || "")
                   .join("") || ""
-              )
-                .replace(/\[\[\s*VOICE\s*:\s*(?:male|female|keep)\s*\]\]\s*/gi, "")
-                .trim();
-              const fixedPatch = this.applyCodePatches(
-                activeSourceCodeInfo.code,
-                fixedRaw,
-                activeSourceCodeInfo.lang
-              );
+              ).replace(/\[\[\s*VOICE\s*:\s*(?:male|female|keep)\s*\]\]\s*/gi, "").trim();
+              const fixedPatch = this.applyCodePatches(activeSourceCodeInfo.code, fixedRaw, activeSourceCodeInfo.lang);
               if (fixedPatch?.ok) {
                 rawReplyText = fixedPatch.finalReply;
                 session._lastSourceCode = {
@@ -2589,7 +2522,6 @@ class KaramAiAssistant {
               }
             } catch (_) {}
           } else {
-            // إذا أخرج النموذج ملفاً كاملاً سليماً، نحدّث المرجع لأي تعديلات تالية في نفس الجلسة
             const returnedCode = this.extractPrimarySourceCode(rawReplyText, null);
             if (returnedCode && returnedCode.lineCount >= Math.floor(activeSourceCodeInfo.lineCount * 0.7)) {
               session._lastSourceCode = returnedCode;
@@ -4083,44 +4015,74 @@ class KaramAiAssistant {
     };
   }
 
-  // ================= الصوت العربي الذكي (كشف جنس المتحدث تلقائياً + أصوات Gemini Studio Charon/Aoede + بديل أصلي) =================
-  detectGenderFromName(rawName) {
-    const first = String(rawName || "")
+  // ================= أصوات Gemini الحقيقية (شاب Puck / أنثى Aoede — بدون صوت الجهاز نهائياً) =================
+  initGeminiVoiceSystem() {
+    this.detectedSpeakerGender = this.resolveInitialSpeakerGender();
+    if (typeof window !== "undefined") {
+      window.__karamActiveVoiceGender = this.detectedSpeakerGender;
+      if (!this._speakerGenderListenerBound) {
+        this._speakerGenderListenerBound = true;
+        window.addEventListener("karamSpeakerGender", (ev) => {
+          const g = String(ev?.detail?.gender || "").toLowerCase().trim();
+          if (g === "female" || g === "male") {
+            this._lastPitchGender = g;
+            this._lastPitchTs = Date.now();
+            this.setActiveSpeakerGender(g, "acoustic_pitch");
+          }
+        });
+      }
+    }
+  }
+
+  detectGenderFromName(fullName) {
+    const clean = String(fullName || "")
       .trim()
-      .split(/\s+/)[0]
-      .replace(/[^\u0600-\u06FFa-zA-Z]/g, "")
-      .toLowerCase();
+      .toLowerCase()
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+      .replace(/[أإآ]/g, "ا")
+      .replace(/ة/g, "ه")
+      .replace(/ى/g, "ي");
+    if (!clean) return "";
+    const first = clean.split(/[\s._-]+/)[0] || "";
     if (!first) return "";
 
     const femaleNames = new Set([
-      "سارة", "ساره", "مريم", "فاطمة", "فاطمه", "آية", "اية", "منى", "مني", "ندى", "ندي",
-      "هبة", "هبه", "ياسمين", "سلمى", "سلمي", "رنا", "دينا", "نهى", "نهي", "إيمان", "ايمان",
-      "أسماء", "اسماء", "أميرة", "اميرة", "اميره", "هدير", "رحمة", "رحمه", "نورهان", "نورين",
-      "شيماء", "دعاء", "مروة", "مروه", "ريم", "رانيا", "مي", "علا", "حنان", "هند", "بسمة", "بسمه",
-      "جنة", "جنه", "ملك", "هنا", "حبيبة", "حبيبه", "روضة", "روضه", "إسراء", "اسراء", "زينب",
-      "خديجة", "خديجه", "عائشة", "عائشه", "حفصة", "حفصه", "مها", "سحر", "عبير", "نجلاء", "ولاء",
-      "صفاء", "وفاء", "هالة", "هاله", "غادة", "غاده", "ليلى", "ليلي", "لينا", "تسنيم", "يارا",
-      "نرمين", "شروق", "خلود", "بسنت", "ميادة", "مياده", "أمل", "امل", "سمر", "نادية", "ناديه",
-      "أحلام", "احلام", "نسرين", "سهير", "سميرة", "سميره", "كريمة", "كريمه", "رضوى", "رضوي",
-      "sara", "sarah", "mariam", "maryam", "fatma", "fatima", "aya", "mona", "nada", "heba",
-      "yasmin", "yasmine", "salma", "rana", "dina", "noha", "eman", "iman", "asmaa", "amira",
-      "hadeer", "rahma", "nourhan", "shimaa", "doaa", "marwa", "reem", "rania", "mai", "ola",
-      "hanan", "hend", "basma", "jana", "malak", "hana", "habiba", "esraa", "israa", "zeinab",
-      "khadija", "aisha", "maha", "sahar", "abeer", "walaa", "ghada", "laila", "leila", "lina",
-      "yara", "nermeen", "shorouk", "kholoud", "passant", "basant", "amal", "samar", "nadia",
-      "nesreen", "radwa", "tasneem", "menna", "farah", "roaa", "nour"
+      "ساره", "مريم", "فاطمه", "عايشه", "عائشه", "نورهان", "نورين", "نيره", "ندى", "ندي",
+      "نهي", "نهال", "نيفين", "ناهد", "نجلاء", "نجوي", "نرمين", "نسرين", "نشوي", "نعمه",
+      "هبه", "هند", "هدي", "هدير", "هاجر", "هاله", "هناء", "هويدا", "حبيبه", "حنين",
+      "حنان", "حسناء", "خديجه", "خلود", "دعاء", "داليا", "دينا", "دنيا", "رانيا", "رنا",
+      "رحمه", "رحاب", "رضوي", "رشا", "ريم", "ريهام", "روان", "رقيه", "رغده", "زينب",
+      "زهره", "سلمي", "سمر", "سميه", "سميره", "سماح", "سها", "سهام", "سحر", "سعاد",
+      "سندس", "شروق", "شهد", "شيماء", "شيرين", "شذي", "صفاء", "صابرين", "ضحي", "علا",
+      "عبير", "علياء", "عفاف", "غاده", "فاتن", "فرح", "فريده", "فيروز", "كريمه", "كوثر",
+      "لينا", "ليلي", "لمياء", "لجين", "ملك", "منه", "مني", "منار", "مروه", "مي",
+      "ميار", "مياده", "مها", "ماهيتاب", "ماجده", "مادونا", "مارينا", "مونيكا", "ياسمين",
+      "يارا", "يسرا", "يمني", "اميره", "امنيه", "ايمان", "اسماء", "اسراء", "ايه", "الاء",
+      "اروي", "امل", "امال", "انتصار", "ابتسام", "انجي", "بسنت", "بسمه", "تسنيم", "تقي",
+      "جني", "جهاد", "جميله", "جومانه", "جودي", "سالي", "سوزان", "نانسي", "نوران", "وفاء",
+      "ولاء", "وداد", "سناء", "سوسن", "سهير", "كريستين", "ميري", "ماري", "سيلينا", "نورا",
+      "sara", "sarah", "mariam", "maryam", "fatma", "fatima", "aisha", "aya", "alaa", "asmaa",
+      "esraa", "eman", "iman", "amira", "omnia", "nourhan", "nada", "noha", "nehal", "nesreen",
+      "heba", "hend", "hoda", "hadeer", "hager", "hagar", "hala", "hanaa", "habiba", "haneen",
+      "hanan", "kholoud", "doaa", "dalia", "dina", "donia", "rania", "rana", "rahma", "rehab",
+      "radwa", "rasha", "reem", "reham", "rawan", "zeinab", "salma", "samar", "samira", "samah",
+      "soha", "sahar", "sondos", "shorouk", "shahd", "shimaa", "shaimaa", "shereen", "safaa",
+      "doha", "abeer", "aliaa", "ghada", "farah", "farida", "lina", "laila", "leila", "lamia",
+      "malak", "menna", "mona", "manar", "marwa", "mai", "mayar", "maha", "marina", "yasmin",
+      "yasmine", "yara", "yousra", "yomna", "basant", "basma", "tasneem", "jana", "joudy",
+      "nancy", "noura", "wafaa", "walaa", "mari", "mary", "christine", "sally", "engy"
     ]);
 
     const maleNames = new Set([
-      "كرم", "أحمد", "احمد", "محمد", "محمود", "علي", "عمر", "يوسف", "خالد", "طارق", "مصطفى",
-      "مصطفي", "حسن", "حسين", "إبراهيم", "ابراهيم", "إسلام", "اسلام", "كريم", "عمرو", "تامر",
-      "وليد", "ياسر", "هشام", "أيمن", "ايمن", "سامح", "سامي", "شريف", "هاني", "رامي", "فادي",
-      "مينا", "جرجس", "بيشوي", "مايكل", "رامز", "معتز", "باسم", "أشرف", "اشرف", "علاء", "عماد",
-      "عادل", "جمال", "كمال", "سعيد", "سعد", "ناصر", "منصور", "مجدي", "نبيل", "نادر", "ماجد",
-      "مازن", "مروان", "زياد", "أدهم", "ادهم", "سيف", "معاذ", "بلال", "أنس", "انس", "حمزة",
-      "حمزه", "مالك", "يحيى", "يحيي", "زكريا", "إياد", "اياد", "آسر", "اسر", "عبدالله",
-      "عبدالرحمن", "عبدالعزيز", "عبدالحميد", "عبدالمجيد", "شعبان", "رمضان", "حسام", "حاتم",
-      "وائل", "محسن", "صلاح", "فتحي", "حمدي", "عصام", "صبري", "سيد", "السيد", "رضا",
+      "كرم", "احمد", "محمد", "محمود", "علي", "عمر", "يوسف", "خالد", "طارق", "مصطفي",
+      "حسن", "حسين", "ابراهيم", "اسماعيل", "اسلام", "كريم", "عمرو", "تامر", "وليد", "ياسر",
+      "هشام", "ايمن", "سامح", "سامي", "شريف", "هاني", "رامي", "فادي", "مينا", "بيشوي",
+      "جرجس", "كيرلس", "مايكل", "معتز", "باسم", "بسام", "اشرف", "علاء", "عماد", "عادل",
+      "جمال", "كمال", "سعيد", "سعد", "ناصر", "مجدي", "نبيل", "نادر", "ماجد", "مازن",
+      "مروان", "زياد", "ادهم", "سيف", "معاذ", "بلال", "انس", "حمزه", "مالك", "يحيي",
+      "اياد", "تيم", "زين", "عبدالله", "عبدالرحمن", "عبدالعزيز", "عبدالحميد", "عبدالمجيد",
+      "شعبان", "رمضان", "حسام", "حاتم", "وائل", "محسن", "صلاح", "فتحي", "حمدي", "عصام",
+      "صبري", "سيد", "السيد", "رضا",
       "karam", "ahmed", "ahmad", "mohamed", "mohammed", "muhammad", "mahmoud", "ali", "omar",
       "youssef", "yusuf", "khaled", "khalid", "tarek", "tariq", "mostafa", "mustafa", "hassan",
       "hussein", "ibrahim", "islam", "karim", "kareem", "amr", "tamer", "waleed", "walid",
@@ -4150,9 +4112,6 @@ class KaramAiAssistant {
   setActiveSpeakerGender(gender, source = "auto") {
     const normalized = String(gender || "").toLowerCase().trim() === "female" ? "female" : "male";
     this.detectedSpeakerGender = normalized;
-    if (source === "acoustic_pitch" || source === "explicit_text" || source === "linguistic" || source === "llm_context") {
-      this._sessionGenderLockedBySpeech = true;
-    }
     if (typeof window !== "undefined") {
       window.__karamActiveVoiceGender = normalized;
     }
@@ -4166,25 +4125,37 @@ class KaramAiAssistant {
     const clean = String(text || "").trim();
     if (!clean) return "";
 
-    // 1) طلب صريح لتغيير صوت النموذج (بنت / رجل)
-    if (/(?:بصوت\s+(?:بنت|انثي|أنثى|انثى|فتاة|ست|امرأة|امراة|واحدة|حريمي|أيودي|ايودي|أويدي|اويدي|اويد|أويد|كوري|aoede|kore|sulafat|despina)|صوت\s+(?:بنت|أنثى|انثى|فتاة|أيودي|ايودي|أويدي|اويدي|اويد|أويد|كوري|aoede|kore)|female\s+voice|girl\s+voice|woman\s+voice|aoede\s+voice)/i.test(clean)) {
+    // 1) طلب صريح لتغيير صوت النموذج (شاب / بنت / اسم صوت جميني محدد)
+    if (/(?:بصوت\s+(?:الجيبا|ألجيبا|algieba)|صوت\s+(?:الجيبا|ألجيبا|algieba))/i.test(clean)) {
+      this._explicitRequestedVoice = "Algieba";
+      return "male";
+    }
+    if (/(?:بصوت\s+(?:شارون|charon)|صوت\s+(?:شارون|charon))/i.test(clean)) {
+      this._explicitRequestedVoice = "Charon";
+      return "male";
+    }
+    if (/(?:بصوت\s+(?:أوروس|اوروس|orus)|صوت\s+(?:أوروس|اوروس|orus))/i.test(clean)) {
+      this._explicitRequestedVoice = "Orus";
+      return "male";
+    }
+    if (/(?:بصوت\s+(?:بنت|انثي|أنثى|انثى|فتاة|ست|امرأة|امراة|واحدة|حريمي|أيودي|ايودي|أويدي|اويدي|اويد|أويد|كوري|aoede|kore)|صوت\s+(?:بنت|أنثى|انثى|فتاة|أيودي|ايودي|أويدي|اويدي|اويد|أويد|كوري|aoede|kore)|female\s+voice|girl\s+voice|woman\s+voice)/i.test(clean)) {
+      this._explicitRequestedVoice = "Aoede";
       return "female";
     }
-    if (/(?:بصوت\s+(?:راجل|رجل|شاب|ولد|ذكر|الجيبا|ألجيبا|أشيرد|اشيرد|باك|أوروس|اوروس|شارون|algieba|achird|puck|orus|charon|fenrir)|صوت\s+(?:راجل|رجل|شاب|ولد|ذكر|رجالي|الجيبا|أشيرد|باك|شارون|algieba|achird|puck|charon|fenrir)|male\s+voice|man\s+voice|algieba\s+voice|charon\s+voice)/i.test(clean)) {
+    if (/(?:بصوت\s+(?:راجل|رجل|شاب|ولد|ذكر|باك|puck|أشيرد|اشيرد|achird)|صوت\s+(?:راجل|رجل|شاب|ولد|ذكر|رجالي|شبابي|باك|puck)|male\s+voice|man\s+voice|boy\s+voice|puck\s+voice)/i.test(clean)) {
+      this._explicitRequestedVoice = "Puck";
       return "male";
     }
 
-    // 2) تصريح مباشر بالاسم داخل الجملة (مثال: "انا اسمي سارة" / "أنا سارة" / "انا احمد")
+    // 2) تصريح مباشر بالاسم داخل الجملة
     const introNameMatch = clean.match(/(?:(?:أنا|انا)\s+اسمي|اسمي|my\s+name\s+is|(?:^|[\s،,.!؟])(?:أنا|انا))\s+([\u0600-\u06FFa-zA-Z]{2,20})/i);
     if (introNameMatch) {
       const nameGender = this.detectGenderFromName(introNameMatch[1]);
       if (nameGender) return nameGender;
     }
 
-    // 3) دلائل لغوية عربية ومصرية وإنجليزية واضحة للمتحدثة الأنثى
+    // 3) دلائل لغوية عربية ومصرية وإنجليزية واضحة
     const femaleRe = /(?:^|[\s،,.!؟])و?(?:أنا\s+بنت|انا\s+بنت|أنا\s+فتاة|انا\s+فتاة|أنا\s+ست|انا\s+ست|أنا\s+امرأة|انا\s+امراة|أنا\s+حامل|انا\s+حامل|أنا\s+أم|انا\s+ام|أنا\s+زوجة|انا\s+زوجة|أنا\s+طالبة|انا\s+طالبة|أنا\s+دكتورة|انا\s+دكتورة|أنا\s+مهندسة|انا\s+مهندسة|أنا\s+مدرسة|انا\s+مدرسة|أنا\s+شغالة|انا\s+شغالة|أنا\s+موظفة|انا\s+موظفة|عايزة|عاوزة|محتاجة|تعبانة|متضايقة|مضايقة|زعلانة|فرحانة|مبسوطة|خايفة|حاسة|شايفة|عارفة|فاهمة|متأكدة|متاكدة|مستعدة|رايحة|جاية|قاعدة|نايمة|صاحية|جعانة|عطشانة|مصدعة|مخنوقة|مكسوفة|متوترة|قلقانة|زهقانة|جوزي|خطيبي|حجاب|فستاني|مكياج|i\s+am\s+a\s+(?:girl|woman|female)|i'm\s+a\s+(?:girl|woman|female))(?=$|[\s،,.!؟])/i;
-
-    // 4) دلائل لغوية عربية ومصرية وإنجليزية واضحة للمتحدث الرجل
     const maleRe = /(?:^|[\s،,.!؟])و?(?:أنا\s+راجل|انا\s+راجل|أنا\s+رجل|انا\s+رجل|أنا\s+ولد|انا\s+ولد|أنا\s+شاب|انا\s+شاب|أنا\s+أب|انا\s+اب|أنا\s+زوج|انا\s+زوج|أنا\s+طالب|انا\s+طالب|أنا\s+دكتور|انا\s+دكتور|أنا\s+مهندس|انا\s+مهندس|أنا\s+مدرس|انا\s+مدرس|أنا\s+شغال|انا\s+شغال|أنا\s+موظف|انا\s+موظف|عايز|عاوز|محتاج|تعبان|متضايق|مضايق|زعلان|فرحان|مبسوط|خايف|حاسس|شايف|عارف|فاهم|متأكد|متاكد|مستعد|رايح|جاي|قاعد|نايم|صاحي|جعان|عطشان|مصدع|مخنوق|متوتر|قلقان|زهقان|مراتي|زوجتي|خطيبتي|دقني|لحيتي|i\s+am\s+a\s+(?:man|boy|guy|male)|i'm\s+a\s+(?:man|boy|guy|male))(?=$|[\s،,.!؟])/i;
 
     const hasFemale = femaleRe.test(clean);
@@ -4195,33 +4166,42 @@ class KaramAiAssistant {
   }
 
   updateSpeakerGenderFromUserInput(text) {
-    // الأولوية 1: تحليل النص الصريح أو اللغوي (مثل "أنا بنت" أو "عايزة" أو "عايز")
     const fromText = this.detectGenderFromText(text);
     if (fromText) {
       return this.setActiveSpeakerGender(fromText, "linguistic");
     }
-
-    // الأولوية 2: التردد الصوتي الفعلي للمتحدث (F0) إن تم رصده خلال آخر 18 ثانية
     if (this._lastPitchGender && Date.now() - this._lastPitchTs <= 18000) {
       return this.setActiveSpeakerGender(this._lastPitchGender, "acoustic_pitch");
     }
-
     return "";
   }
 
-  resolveActiveSpeakerGender() {
-    if (this.detectedSpeakerGender === "female" || this.detectedSpeakerGender === "male") {
-      return this.detectedSpeakerGender;
+  resolveGeminiVoiceTarget() {
+    if (this.voiceProfile === "male_puck") {
+      return { gender: "male", voiceName: "Puck" };
     }
-    return this.resolveInitialSpeakerGender();
+    if (this.voiceProfile === "male_algieba") {
+      return { gender: "male", voiceName: "Algieba" };
+    }
+    if (this.voiceProfile === "female_aoede") {
+      return { gender: "female", voiceName: "Aoede" };
+    }
+
+    const gender =
+      this.detectedSpeakerGender === "female" || this.detectedSpeakerGender === "male"
+        ? this.detectedSpeakerGender
+        : this.resolveInitialSpeakerGender();
+
+    if (this._explicitRequestedVoice) {
+      return { gender, voiceName: this._explicitRequestedVoice };
+    }
+    return {
+      gender,
+      voiceName: gender === "female" ? "Aoede" : "Puck"
+    };
   }
 
-  getActiveStudioVoiceName(gender) {
-    // Algieba: صوت رجالي ناعم ونقي بدون صدى أو خشونة مثل Gemini Live، و Aoede للبنت
-    return gender === "female" ? "Aoede" : "Algieba";
-  }
-
-  splitStudioSpeechChunks(cleanText, maxLen = 320) {
+  splitStudioSpeechChunks(cleanText, maxLen = 300) {
     const raw = String(cleanText || "").trim();
     if (!raw) return [];
     if (raw.length <= maxLen) return [raw];
@@ -4296,11 +4276,9 @@ class KaramAiAssistant {
     return new Blob([wav], { type: "audio/wav" });
   }
 
-  async fetchGeminiStudioTtsAudio(cleanText, gender, signal) {
+  async fetchGeminiVoiceAudio(cleanText, gender, voiceName, signal) {
     if (!cleanText) return null;
-    if (Date.now() < this._remoteTtsBackoffUntil) return null;
 
-    const voiceName = this.getActiveStudioVoiceName(gender);
     const payload = JSON.stringify({
       action: "tts",
       text: cleanText,
@@ -4310,98 +4288,52 @@ class KaramAiAssistant {
 
     const endpoints = [];
     if (this.gasUrl && this.gasUrl.includes("/exec")) {
-      endpoints.push({ url: this.gasUrl, contentType: "text/plain;charset=utf-8", timeoutMs: 13000 });
+      endpoints.push({ url: this.gasUrl, contentType: "text/plain;charset=utf-8", timeoutMs: 16000 });
     }
     if (this.mediaWorkerUrl) {
-      endpoints.push({ url: this.mediaWorkerUrl, contentType: "application/json", timeoutMs: 13000 });
+      endpoints.push({ url: this.mediaWorkerUrl, contentType: "application/json", timeoutMs: 14000 });
     }
 
-    let explicitUnsupportedCount = 0;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      for (const ep of endpoints) {
+        if (signal?.aborted) return null;
+        const ctrl = new AbortController();
+        const onParentAbort = () => ctrl.abort();
+        signal?.addEventListener("abort", onParentAbort, { once: true });
+        const timer = setTimeout(() => ctrl.abort(), ep.timeoutMs);
+        try {
+          const res = await fetch(ep.url, {
+            method: "POST",
+            redirect: "follow",
+            cache: "no-store",
+            signal: ctrl.signal,
+            headers: { "Content-Type": ep.contentType },
+            body: payload
+          });
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", onParentAbort);
 
-    for (const ep of endpoints) {
-      if (signal?.aborted) return null;
-      const ctrl = new AbortController();
-      const onParentAbort = () => ctrl.abort();
-      signal?.addEventListener("abort", onParentAbort, { once: true });
-      const timer = setTimeout(() => ctrl.abort(), ep.timeoutMs);
-      try {
-        const res = await fetch(ep.url, {
-          method: "POST",
-          redirect: "follow",
-          cache: "no-store",
-          signal: ctrl.signal,
-          headers: { "Content-Type": ep.contentType },
-          body: payload
-        });
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", onParentAbort);
-
-        const raw = await res.text();
-        let data = null;
-        try { data = JSON.parse(raw); } catch (_) { continue; }
-        if (data && data.ok && data.audioBase64) {
-          const blob = this.pcmBase64ToWavBlob(data.audioBase64, data.mimeType || "audio/wav");
-          const blobUrl = URL.createObjectURL(blob);
-          return { blobUrl, voiceName: data.voiceName || voiceName, gender };
+          const raw = await res.text();
+          let data = null;
+          try { data = JSON.parse(raw); } catch (_) { continue; }
+          if (data && data.ok && data.audioBase64) {
+            const blob = this.pcmBase64ToWavBlob(data.audioBase64, data.mimeType || "audio/wav");
+            const blobUrl = URL.createObjectURL(blob);
+            return { blobUrl, voiceName: data.voiceName || voiceName, gender };
+          }
+          // إذا كان السكريبت القديم يعمل على GAS ولم يُحدَّث بعد، نُنهي بدون تكرار غير مفيد
+          if (ep.url === this.gasUrl && data && data.candidates && !data.audioBase64) {
+            return { needsGasUpdate: true };
+          }
+        } catch (_) {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", onParentAbort);
         }
-        if (data && (data.fallbackToLocal || data.reason === "no_gemini_key" || !data.audioBase64)) {
-          explicitUnsupportedCount++;
-        }
-      } catch (_) {
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", onParentAbort);
       }
+      if (signal?.aborted) return null;
     }
 
-    // تهدئة 60 ثانية فقط إذا أكدت كل الخوادم عدم توفر TTS حالياً، وإلا تهدئة خفيفة 12 ثانية عند بطء الشبكة فقط
-    const backoffMs = explicitUnsupportedCount >= endpoints.length && endpoints.length > 0 ? 60000 : 12000;
-    this._remoteTtsBackoffUntil = Date.now() + backoffMs;
     return null;
-  }
-
-  pickArabicVoiceByGender(gender) {
-    const voices = (window.speechSynthesis?.getVoices?.() || []).filter((v) =>
-      /^ar\b/i.test(v.lang || "")
-    );
-    if (!voices.length) return { voice: this.arabicVoice || null, exactGender: false };
-
-    const maleRe = /(shaker|hamed|majed|maged|tarik|naayf|bassel|jamal|omar|male|man|-ard-|-are-|-arm-|رجل|ذكر)/i;
-    const femaleRe = /(salma|hoda|laila|mariam|zariyah|amina|fatima|rana|female|woman|-arc-|-arz-|-ari-|أنثى|انثى|بنت)/i;
-    const primaryRe = gender === "female" ? femaleRe : maleRe;
-    const oppositeRe = gender === "female" ? maleRe : femaleRe;
-
-    const score = (v) => {
-      const label = `${v.name || ""} ${v.voiceURI || ""}`;
-      let s = 0;
-      if (primaryRe.test(label)) s += 120;
-      if (oppositeRe.test(label)) s -= 100;
-      if (/natural|neural|wavenet|online|google|microsoft/i.test(label)) s += 25;
-      if (/ar[-_]eg/i.test(v.lang || "")) s += 15;
-      else if (/ar[-_]xa|^ar$/i.test(v.lang || "")) s += 10;
-      return s;
-    };
-
-    const best = [...voices].sort((a, b) => score(b) - score(a))[0];
-    const bestLabel = `${best.name || ""} ${best.voiceURI || ""}`;
-    return { voice: best, exactGender: primaryRe.test(bestLabel) };
-  }
-
-  initSpeechSynthesis() {
-    if (!("speechSynthesis" in window)) return;
-    const loadVoice = () => {
-      const voices = window.speechSynthesis.getVoices() || [];
-      if (!voices.length) return;
-      const picked = this.pickArabicVoiceByGender(this.resolveActiveSpeakerGender());
-      this.arabicVoice =
-        picked.voice ||
-        voices.find((v) => /ar[-_]EG/i.test(v.lang)) ||
-        voices.find((v) => /^ar/i.test(v.lang) && /natural|neural|online|google/i.test(v.name || "")) ||
-        voices.find((v) => /ar[-_]SA/i.test(v.lang)) ||
-        voices.find((v) => /^ar/i.test(v.lang)) ||
-        null;
-    };
-    loadVoice();
-    window.speechSynthesis.onvoiceschanged = loadVoice;
   }
 
   prepareSpeechText(text) {
@@ -4418,18 +4350,14 @@ class KaramAiAssistant {
       .replace(/https?:\/\/\S+/g, " ")
       .replace(/[*#_`~>|[\]()]/g, " ");
 
-    // إزالة كل الإيموجي والرموز المصورة لمنع نطقها مثل "دموع الفرح"
     try {
       clean = clean.replace(/\p{Extended_Pictographic}/gu, " ");
     } catch (_) {}
     clean = clean
       .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, " ")
       .replace(/[\u2600-\u27BF\uFE0E\uFE0F\u200D]/g, " ")
-      // إزالة التشكيل والتنوين والمد الزائد
       .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
-      // إزالة الضحك المكرر (ههههههه / خخخخ) لمنع نطق "هَهَ"
       .replace(/(?:^|\s)(?:ه{3,}|خ{3,}|ها\s*ها(?:\s*ها)*)(?=\s|[.،؟!,]|$)/g, " ")
-      // ضبط نطق الاسم الرسمي بسلاسة في القراءة الصوتية العربية
       .replace(/\bKaram\s*AI\b/gi, "كرم إيه آي")
       .replace(/\bKaram\s*Live\b/gi, "كرم لايف")
       .replace(/\s+/g, " ")
@@ -4438,6 +4366,7 @@ class KaramAiAssistant {
     return clean;
   }
 
+  // نطق حصري 100% بأصوات Gemini الحقيقية (شاب: Puck / أنثى: Aoede) — ممنوع استخدام صوت الجهاز (Device TTS) نهائياً
   speakArabic(text, force = false, onComplete = null) {
     let doneNotified = false;
     const notifyComplete = () => {
@@ -4463,7 +4392,7 @@ class KaramAiAssistant {
         return;
       }
 
-      const activeGender = this.resolveActiveSpeakerGender();
+      const { gender: activeGender, voiceName: activeVoiceName } = this.resolveGeminiVoiceTarget();
       if (typeof window !== "undefined") {
         window.__karamActiveVoiceGender = activeGender;
       }
@@ -4474,128 +4403,12 @@ class KaramAiAssistant {
         this.updateLiveState("speaking", activeGender === "female" ? "كرم تتحدث..." : "كرم يتحدث...");
       }
 
-      const fallbackToLocalSpeech = (overrideText = "") => {
-        const localSource = String(overrideText || clean || "").trim();
-        if (seq !== this._speechSeq || !this.isSpeaking || !localSource) {
-          if (seq === this._speechSeq) {
-            this.isSpeaking = false;
-            notifyComplete();
-          }
-          return;
-        }
-        if (!("speechSynthesis" in window)) {
-          this.isSpeaking = false;
-          notifyComplete();
-          return;
-        }
-
-        const isNativeTts = Boolean(
-          window.Capacitor?.isNativePlatform?.() || window.ShabramantKaramNative
-        );
-        const maxChunkLen = isNativeTts ? 420 : 220;
-        const rawSentences = (localSource.match(/[^.؟!\n]+(?:[.؟!\n]+|$)/g) || [localSource])
-          .map((c) => c.trim())
-          .filter(Boolean);
-        const chunks = [];
-        for (const sent of rawSentences) {
-          if (sent.length > maxChunkLen) {
-            for (let p = 0; p < sent.length; p += maxChunkLen) {
-              const slice = sent.slice(p, p + maxChunkLen).trim();
-              if (slice) chunks.push(slice);
-            }
-          } else if (
-            chunks.length > 0 &&
-            chunks[chunks.length - 1].length + 1 + sent.length <= maxChunkLen
-          ) {
-            chunks[chunks.length - 1] = `${chunks[chunks.length - 1]} ${sent}`;
-          } else {
-            chunks.push(sent);
-          }
-        }
-        if (!chunks.length) {
-          this.isSpeaking = false;
-          notifyComplete();
-          return;
-        }
-
-        const picked = this.pickArabicVoiceByGender(activeGender);
-        let idx = 0;
-        const speakNext = () => {
-          if (this._speechWatchdog) {
-            clearTimeout(this._speechWatchdog);
-            this._speechWatchdog = null;
-          }
-          if (seq !== this._speechSeq || !this.isSpeaking || idx >= chunks.length) {
-            if (seq === this._speechSeq) {
-              this.isSpeaking = false;
-              notifyComplete();
-            }
-            return;
-          }
-
-          const chunkText = chunks[idx];
-          const u = new SpeechSynthesisUtterance(chunkText);
-          u.lang = picked.voice?.lang || this.arabicVoice?.lang || "ar-EG";
-          if (picked.voice) u.voice = picked.voice;
-          else if (this.arabicVoice) u.voice = this.arabicVoice;
-          u.rate = this.voiceRate;
-          // نحافظ على طبقة صوت طبيعية نقية بدون خفض قاسٍ يسبب صدى أو تقطيعاً
-          u.pitch = isNativeTts || picked.exactGender ? 1.0 : (activeGender === "female" ? 1.04 : 0.95);
-          u.__gender = activeGender;
-          u.__bargeIn = bargeInActive;
-
-          let utteranceSettled = false;
-          const finishUtterance = (advance) => {
-            if (utteranceSettled) return;
-            utteranceSettled = true;
-            if (this._speechWatchdog) {
-              clearTimeout(this._speechWatchdog);
-              this._speechWatchdog = null;
-            }
-            if (seq !== this._speechSeq) return;
-            if (advance) {
-              idx++;
-              speakNext();
-            } else {
-              this.isSpeaking = false;
-              notifyComplete();
-            }
-          };
-
-          u.onend = () => finishUtterance(true);
-          u.onerror = () => finishUtterance(false);
-
-          const safeRate = Math.max(0.6, Number(this.voiceRate) || 1.0);
-          const watchdogMs = Math.max(
-            8000,
-            Math.min(115000, Math.ceil((chunkText.length / 4.5) * 1000 / safeRate) + 6000)
-          );
-          this._speechWatchdog = setTimeout(() => {
-            if (utteranceSettled || seq !== this._speechSeq) return;
-            utteranceSettled = true;
-            this._speechWatchdog = null;
-            try { window.speechSynthesis?.cancel(); } catch (_) {}
-            if (seq !== this._speechSeq) return;
-            idx++;
-            speakNext();
-          }, watchdogMs);
-
-          try {
-            window.speechSynthesis.speak(u);
-          } catch (_) {
-            finishUtterance(false);
-          }
-        };
-        speakNext();
-      };
-
-      // المسار الأول: أصوات Gemini Studio المصرية النقية (Algieba للرجل / Aoede للبنت) مع تجزئة وتحميل مسبق سلس بدون فجوات أو تقطيع
       this._speechTimer = setTimeout(async () => {
         this._speechTimer = null;
         if (seq !== this._speechSeq || !this.isSpeaking) return;
 
-        const studioChunks = this.splitStudioSpeechChunks(clean, 320);
-        if (!studioChunks.length) {
+        const chunks = this.splitStudioSpeechChunks(clean, 300);
+        if (!chunks.length) {
           this.isSpeaking = false;
           notifyComplete();
           return;
@@ -4635,7 +4448,7 @@ class KaramAiAssistant {
               };
               audio.onerror = () => {
                 cleanupThis();
-                reject(new Error("studio_audio_playback_error"));
+                reject(new Error("gemini_audio_playback_error"));
               };
 
               if (bargeInActive && !bargeInStarted) {
@@ -4652,9 +4465,9 @@ class KaramAiAssistant {
             }
           });
 
-        let nextPromise = this.fetchGeminiStudioTtsAudio(studioChunks[0], activeGender, ctrl.signal);
+        let nextPromise = this.fetchGeminiVoiceAudio(chunks[0], activeGender, activeVoiceName, ctrl.signal);
 
-        for (let cIdx = 0; cIdx < studioChunks.length; cIdx++) {
+        for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
           const studioRes = await nextPromise;
           if (seq !== this._speechSeq || !this.isSpeaking) {
             if (studioRes?.blobUrl) {
@@ -4667,17 +4480,17 @@ class KaramAiAssistant {
           }
 
           if (!studioRes?.blobUrl) {
-            if (bargeInStarted) {
-              try { window.KaramNativeVoiceBridge?.stopBargeInWatch?.(); } catch (_) {}
+            if (studioRes?.needsGasUpdate && !this._shownGasVoiceNotice) {
+              this._shownGasVoiceNotice = true;
+              if (this.isLiveActive) {
+                this.updateLiveState("paused", "يرجى نشر تحديث Google Apps Script لتفعيل صوت Gemini");
+              }
             }
-            if (this._studioAudioAbort === ctrl) this._studioAudioAbort = null;
-            fallbackToLocalSpeech(studioChunks.slice(cIdx).join(" "));
-            return;
+            break;
           }
 
-          // تحميل المقطع التالي مسبقاً أثناء تشغيل المقطع الحالي لمنع أي توقف أو تقطيع بين الجمل
-          if (cIdx + 1 < studioChunks.length) {
-            nextPromise = this.fetchGeminiStudioTtsAudio(studioChunks[cIdx + 1], activeGender, ctrl.signal);
+          if (cIdx + 1 < chunks.length) {
+            nextPromise = this.fetchGeminiVoiceAudio(chunks[cIdx + 1], activeGender, activeVoiceName, ctrl.signal);
             nextPromise.then((prefetched) => {
               if (prefetched?.blobUrl && seq !== this._speechSeq) {
                 try { URL.revokeObjectURL(prefetched.blobUrl); } catch (_) {}
@@ -4696,14 +4509,7 @@ class KaramAiAssistant {
               return;
             }
           } catch (_) {
-            if (bargeInStarted) {
-              try { window.KaramNativeVoiceBridge?.stopBargeInWatch?.(); } catch (_) {}
-            }
-            if (this._studioAudioAbort === ctrl) this._studioAudioAbort = null;
-            if (seq === this._speechSeq && this.isSpeaking) {
-              fallbackToLocalSpeech(studioChunks.slice(cIdx).join(" "));
-            }
-            return;
+            break;
           }
         }
 
@@ -4715,7 +4521,7 @@ class KaramAiAssistant {
           this.isSpeaking = false;
           notifyComplete();
         }
-      }, 60);
+      }, 40);
     } catch (_) {
       this.isSpeaking = false;
       setTimeout(notifyComplete, 0);
@@ -4751,7 +4557,6 @@ class KaramAiAssistant {
       this._studioAudioUrl = "";
     }
     try { window.KaramNativeVoiceBridge?.stopBargeInWatch?.(); } catch (_) {}
-    try { window.speechSynthesis?.cancel(); } catch (_) {}
   }
 
   initSpeechRecognition() {
@@ -4917,6 +4722,10 @@ class KaramAiAssistant {
       this.voiceRate = Number(s.voiceRate) || 1.0;
       localStorage.setItem(this.keys.voiceRate, String(this.voiceRate));
     }
+    if (typeof s.voiceProfile === "string" && s.voiceProfile) {
+      this.voiceProfile = s.voiceProfile;
+      localStorage.setItem(this.keys.voiceProfile, this.voiceProfile);
+    }
     this.syncSettingsToInputs();
   }
 
@@ -4928,6 +4737,7 @@ class KaramAiAssistant {
     const voiceChk = document.getElementById("voice-enabled-chk");
     const autoSendChk = document.getElementById("voice-autosend-chk");
     const rateSel = document.getElementById("voice-rate-select");
+    const profileSel = document.getElementById("voice-profile-select");
 
     if (gasEl) gasEl.value = this.gasUrl;
 
@@ -4960,6 +4770,7 @@ class KaramAiAssistant {
     if (voiceChk) voiceChk.checked = this.voiceEnabled;
     if (autoSendChk) autoSendChk.checked = this.voiceAutoSend;
     if (rateSel) rateSel.value = String(this.voiceRate);
+    if (profileSel) profileSel.value = this.voiceProfile || "auto";
 
     this.updateVoiceButtonIcon();
   }
@@ -5009,7 +4820,8 @@ class KaramAiAssistant {
           systemPrompt: this.systemPrompt,
           voiceEnabled: this.voiceEnabled,
           voiceAutoSend: this.voiceAutoSend,
-          voiceRate: this.voiceRate
+          voiceRate: this.voiceRate,
+          voiceProfile: this.voiceProfile
         });
       }
     });
@@ -5030,6 +4842,8 @@ class KaramAiAssistant {
       this.voiceEnabled = Boolean(document.getElementById("voice-enabled-chk")?.checked);
       this.voiceAutoSend = Boolean(document.getElementById("voice-autosend-chk")?.checked);
       this.voiceRate = parseFloat(document.getElementById("voice-rate-select")?.value || "1.0") || 1.0;
+      this.voiceProfile = document.getElementById("voice-profile-select")?.value || "auto";
+      this._explicitRequestedVoice = "";
 
       localStorage.setItem(this.keys.gasUrl, this.gasUrl);
       localStorage.setItem(this.keys.model, this.model);
@@ -5037,6 +4851,7 @@ class KaramAiAssistant {
       localStorage.setItem(this.keys.voiceEnabled, String(this.voiceEnabled));
       localStorage.setItem(this.keys.voiceAutoSend, String(this.voiceAutoSend));
       localStorage.setItem(this.keys.voiceRate, String(this.voiceRate));
+      localStorage.setItem(this.keys.voiceProfile, this.voiceProfile);
 
       this.syncSettingsToInputs();
 
@@ -5049,7 +4864,8 @@ class KaramAiAssistant {
           systemPrompt: this.systemPrompt,
           voiceEnabled: this.voiceEnabled,
           voiceAutoSend: this.voiceAutoSend,
-          voiceRate: this.voiceRate
+          voiceRate: this.voiceRate,
+          voiceProfile: this.voiceProfile
         });
         btn.disabled = false;
         btn.innerText = "حفظ الإعدادات";
@@ -5210,15 +5026,6 @@ class KaramAiAssistant {
       this.handleLiveBargeIn();
     });
 
-    window.addEventListener("karamSpeakerGender", (e) => {
-      const g = String(e.detail?.gender || "").toLowerCase().trim();
-      if (g === "female" || g === "male") {
-        this._lastPitchGender = g;
-        this._lastPitchTs = Date.now();
-        this.setActiveSpeakerGender(g, "acoustic_pitch");
-      }
-    });
-
     document.getElementById("mic-btn")?.addEventListener("click", () => this.toggleMic());
 
     input?.addEventListener("input", () => this.autoResizeTextarea(input));
@@ -5251,12 +5058,6 @@ class KaramAiAssistant {
       localStorage.setItem(this.keys.model, this.model);
       this.syncSettingsToInputs();
       this.syncWelcomeGreeting();
-      if (!this._sessionGenderLockedBySpeech) {
-        const nameGender = this.detectGenderFromName(this.getUserFirstName());
-        if (nameGender) {
-          this.setActiveSpeakerGender(nameGender, "profile_name");
-        }
-      }
       this.syncCloudMediaQuota(e.detail?.mediaQuota || null);
 
       const cloudChats = e.detail?.chats || [];

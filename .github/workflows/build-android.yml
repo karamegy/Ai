@@ -1,4 +1,4 @@
-name: Build Android Native APK & AAB (Karam AI v1.0.6)
+name: Build Android Native APK & AAB (Karam AI v1.0.7)
 
 on:
   workflow_dispatch:
@@ -97,11 +97,6 @@ jobs:
                   (utt && utt.__bargeIn) ||
                   (window.KaramAI && window.KaramAI.isLiveActive && !window.KaramAI.liveMicPaused)
                 );
-                var voiceGender = String(
-                  (utt && utt.__gender) ||
-                  window.__karamActiveVoiceGender ||
-                  "male"
-                ).toLowerCase() === "female" ? "female" : "male";
 
                 function tryInvoke(attempt) {
                   if (activeUtteranceId !== myId) return;
@@ -116,8 +111,7 @@ jobs:
                       rate: rate || 1.0,
                       pitch: pitch || 1.0,
                       jsId: myId,
-                      bargeIn: bargeIn,
-                      gender: voiceGender
+                      bargeIn: bargeIn
                     }).catch(function() {
                       if (activeUtteranceId !== myId) return;
                       synthState.speaking = false;
@@ -158,44 +152,19 @@ jobs:
                 }
               }
 
-              // جسر مراقبة المقاطعة الصوتية لأصوات Gemini Studio (Charon / Aoede) عبر hardware AEC
-              window.KaramNativeVoiceBridge = {
-                startBargeInWatch: function() {
-                  var nativeTTS = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeTTS;
-                  if (nativeTTS && typeof nativeTTS.startBargeInWatch === "function") {
-                    nativeTTS.startBargeInWatch().catch(function() {});
-                  }
-                },
-                stopBargeInWatch: function() {
-                  var nativeTTS = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeTTS;
-                  if (nativeTTS && typeof nativeTTS.stopBargeInWatch === "function") {
-                    nativeTTS.stopBargeInWatch().catch(function() {});
-                  }
-                }
-              };
-
               var synthState = {
                 speaking: false,
                 paused: false,
                 pending: false,
                 onvoiceschanged: null,
                 getVoices: function() {
-                  return [
-                    {
-                      name: "Arabic Male (Google Native)",
-                      lang: "ar-EG",
-                      default: true,
-                      localService: true,
-                      voiceURI: "ar-xa-x-ard-local"
-                    },
-                    {
-                      name: "Arabic Female (Google Native)",
-                      lang: "ar-EG",
-                      default: false,
-                      localService: true,
-                      voiceURI: "ar-xa-x-arc-local"
-                    }
-                  ];
+                  return [{
+                    name: "Arabic Egypt (Google)",
+                    lang: "ar-EG",
+                    default: true,
+                    localService: true,
+                    voiceURI: "ar-EG"
+                  }];
                 },
                 speak: function(utterance) {
                   var text = (typeof utterance === "string") ? utterance : (utterance && utterance.text ? utterance.text : "");
@@ -252,13 +221,25 @@ jobs:
                       activeUtteranceId = "";
                       if (data && data.gender) {
                         try {
-                          window.dispatchEvent(new CustomEvent("karamSpeakerGender", { detail: { gender: data.gender, f0: data.f0 || 0, source: "barge_in" } }));
+                          window.dispatchEvent(new CustomEvent("karamSpeakerGender", { detail: { gender: data.gender, f0: data.f0 || 0, source: "bargeIn" } }));
                         } catch (e) {}
                       }
                       try {
                         window.dispatchEvent(new CustomEvent("karamLiveBargeIn"));
                       } catch (e) {}
                     });
+                    window.KaramNativeVoiceBridge = {
+                      startBargeInWatch: function() {
+                        try {
+                          if (typeof nativeTTS.startBargeInWatch === "function") nativeTTS.startBargeInWatch();
+                        } catch (e) {}
+                      },
+                      stopBargeInWatch: function() {
+                        try {
+                          if (typeof nativeTTS.stopBargeInWatch === "function") nativeTTS.stopBargeInWatch();
+                        } catch (e) {}
+                      }
+                    };
                   }
                 } else if (!nativeTTS) {
                   setTimeout(wrapDirectPlugin, 300);
@@ -288,6 +269,14 @@ jobs:
                 }
                 sttListenersBound = true;
 
+                nativeSTT.addListener("sttSpeakerGender", function(data) {
+                  if (data && data.gender) {
+                    try {
+                      window.dispatchEvent(new CustomEvent("karamSpeakerGender", { detail: { gender: data.gender, f0: data.f0 || 0, source: "stt" } }));
+                    } catch (e) {}
+                  }
+                });
+
                 nativeSTT.addListener("sttStart", function(data) {
                   if (!isCurrentSession(data)) return;
                   if (activeRecognizer && typeof activeRecognizer.onstart === "function") {
@@ -300,13 +289,6 @@ jobs:
                   var level = (data && typeof data.level === "number") ? data.level : 0;
                   try {
                     window.dispatchEvent(new CustomEvent("karamLiveRms", { detail: { level: level } }));
-                  } catch (e) {}
-                });
-
-                nativeSTT.addListener("sttSpeakerGender", function(data) {
-                  if (!data || !data.gender) return;
-                  try {
-                    window.dispatchEvent(new CustomEvent("karamSpeakerGender", { detail: { gender: data.gender, f0: data.f0 || 0, source: "stt_pitch" } }));
                   } catch (e) {}
                 });
 
@@ -406,70 +388,7 @@ jobs:
               window.SpeechRecognition = NativeSpeechRecognition;
               window.webkitSpeechRecognition = NativeSpeechRecognition;
 
-              function extractMessageText(listenBtn) {
-                var container = listenBtn.parentElement;
-                for (var i = 0; i < 4 && container; i++) {
-                  var clone = container.cloneNode(true);
-                  var btns = clone.querySelectorAll("button");
-                  for (var j = 0; j < btns.length; j++) { btns[j].remove(); }
-                  var txt = (clone.innerText || clone.textContent || "").trim();
-                  if (txt.length > 2) return txt;
-                  container = container.parentElement;
-                }
-                return "";
-              }
-
-              document.addEventListener("click", function(e) {
-                var btn = e.target && e.target.closest ? e.target.closest("button") : null;
-                if (!btn) return;
-                var label = (btn.innerText || btn.textContent || "").trim();
-                if (label.indexOf("استماع") !== -1) {
-                  var before = lastSpeakTime;
-                  setTimeout(function() {
-                    if (lastSpeakTime === before) {
-                      var msgText = extractMessageText(btn);
-                      if (msgText) callNativeSpeak(msgText, "ar-EG", 1.0, 1.0, null);
-                    }
-                  }, 300);
-                } else if (btn.closest("header") || btn.getBoundingClientRect().top < 80) {
-                  var wasAuto = autoReadActive;
-                  var prevSpeak = lastSpeakTime;
-                  setTimeout(function() {
-                    if (wasAuto && lastSpeakTime === prevSpeak) {
-                      autoReadActive = false;
-                      callNativeStop();
-                    }
-                  }, 250);
-                }
-              }, true);
-
-              window.addEventListener("DOMContentLoaded", function() {
-                document.querySelectorAll("button").forEach(function(b) {
-                  if ((b.innerText || "").indexOf("استماع") !== -1) spokenNodes.add(b);
-                });
-
-                var observer = new MutationObserver(function() {
-                  var buttons = document.querySelectorAll("button");
-                  for (var i = 0; i < buttons.length; i++) {
-                    var b = buttons[i];
-                    if (!spokenNodes.has(b) && (b.innerText || "").indexOf("استماع") !== -1) {
-                      spokenNodes.add(b);
-                      if (autoReadActive) {
-                        (function(targetBtn) {
-                          var snap = lastSpeakTime;
-                          setTimeout(function() {
-                            if (autoReadActive && lastSpeakTime === snap) {
-                              var replyText = extractMessageText(targetBtn);
-                              if (replyText) callNativeSpeak(replyText, "ar-EG", 1.0, 1.0, null);
-                            }
-                          }, 650);
-                        })(b);
-                      }
-                    }
-                  }
-                });
-                observer.observe(document.body, { childList: true, subtree: true });
-              });
+              // تم إزالة أي قراءة تلقائية بصوت الجهاز (Device TTS) — الصوت يعمل حصرياً بنماذج Gemini النقية فقط.
 
               // جسر المشاركة الأصلي عبر مكتبة @capacitor/share
               window.KaramNativeShare = function(opts) {
@@ -633,8 +552,8 @@ jobs:
               .replace(/compileSdk(?:Version)?\s+[^\r\n]+/, "compileSdkVersion 36")
               .replace(/minSdk(?:Version)?\s+[^\r\n]+/, "minSdkVersion 24")
               .replace(/targetSdk(?:Version)?\s+[^\r\n]+/, "targetSdkVersion 36")
-              .replace(/versionCode\s+\d+/, "versionCode 7")
-              .replace(/versionName\s+"[^"]*"/, "versionName \"1.0.6\"");
+              .replace(/versionCode\s+\d+/, "versionCode 8")
+              .replace(/versionName\s+"[^"]*"/, "versionName \"1.0.7\"");
             fs.writeFileSync("android/app/build.gradle", appGradle);
           '
 
@@ -645,7 +564,7 @@ jobs:
           }
           EOF
 
-          # كتابة MainActivity.java مع دعم Edge-to-Edge لـ SDK 36 ومحرك النطق الصوتي والتعرف الصوتي وكشف نبرة المتحدث والمقاطعة الصوتية الحية
+          # كتابة MainActivity.java مع دعم Edge-to-Edge لـ SDK 36 ومحرك النطق الصوتي والتعرف الصوتي والمقاطعة الصوتية الحية
           rm -rf android/app/src/main/java/io/github/karamegy/Karam
           JAVA_DIR="android/app/src/main/java/io/github/karamegy/ai"
           mkdir -p "$JAVA_DIR"
@@ -675,7 +594,6 @@ jobs:
           import android.speech.SpeechRecognizer;
           import android.speech.tts.TextToSpeech;
           import android.speech.tts.UtteranceProgressListener;
-          import android.speech.tts.Voice;
           import android.view.View;
           import android.webkit.PermissionRequest;
           import android.webkit.WebResourceRequest;
@@ -704,7 +622,6 @@ jobs:
           import java.util.Collections;
           import java.util.List;
           import java.util.Locale;
-          import java.util.Set;
           import java.util.concurrent.atomic.AtomicBoolean;
 
           public class MainActivity extends BridgeActivity {
@@ -716,72 +633,72 @@ jobs:
               private static boolean sttMutedSystem = false;
 
               interface BargeInCallback {
-                  void onUserSpeech(String detectedGender, float medianF0);
+                  void onUserSpeech(String detectedGender, float medianPitchHz);
               }
 
-              // تقدير التردد الأساسي لصوت المتحدث (F0) عبر الارتباط الذاتي لتمييز صوت الرجل (85-155Hz) عن البنت (175-320Hz)
-              static float estimateVoicePitchHz(short[] pcm, int len, int sampleRate) {
-                  if (pcm == null || len < 320 || sampleRate <= 0) return -1f;
+              // تقدير التردد الأساسي للصوت (F0) بالارتباط الذاتي لتحديد نبرة المتحدث (شاب/أنثى)
+              static float estimateVoicePitchHz(short[] samples, int count, int sampleRate) {
+                  if (samples == null || count < 320 || sampleRate <= 0) return -1f;
                   double mean = 0.0;
-                  for (int i = 0; i < len; i++) mean += pcm[i];
-                  mean /= len;
+                  for (int i = 0; i < count; i++) mean += samples[i];
+                  mean /= count;
 
                   double energy = 0.0;
-                  for (int i = 0; i < len; i++) {
-                      double v = pcm[i] - mean;
+                  double[] centered = new double[count];
+                  for (int i = 0; i < count; i++) {
+                      double v = samples[i] - mean;
+                      centered[i] = v;
                       energy += v * v;
                   }
-                  double rms = Math.sqrt(energy / len);
-                  if (rms < 450.0) return -1f;
+                  if (energy < count * 18000.0) return -1f;
 
-                  int minLag = Math.max(20, sampleRate / 340); // ~47 @ 16kHz (340Hz)
-                  int maxLag = Math.min(len / 2, sampleRate / 80); // ~200 @ 16kHz (80Hz)
+                  int minLag = Math.max(20, sampleRate / 340);
+                  int maxLag = Math.min(count / 2, sampleRate / 80);
                   if (maxLag <= minLag) return -1f;
 
                   double bestCorr = 0.0;
                   int bestLag = -1;
                   for (int lag = minLag; lag <= maxLag; lag++) {
-                      double num = 0.0;
-                      double d1 = 0.0;
-                      double d2 = 0.0;
-                      int limit = len - lag;
-                      for (int i = 0; i < limit; i += 2) {
-                          double a = pcm[i] - mean;
-                          double b = pcm[i + lag] - mean;
-                          num += a * b;
-                          d1 += a * a;
-                          d2 += b * b;
+                      double sum = 0.0;
+                      double normA = 0.0;
+                      double normB = 0.0;
+                      int limit = count - lag;
+                      for (int i = 0; i < limit; i++) {
+                          double a = centered[i];
+                          double b = centered[i + lag];
+                          sum += a * b;
+                          normA += a * a;
+                          normB += b * b;
                       }
-                      if (d1 > 1.0 && d2 > 1.0) {
-                          double norm = num / Math.sqrt(d1 * d2);
-                          if (norm > bestCorr) {
-                              bestCorr = norm;
+                      double denom = Math.sqrt(normA * normB);
+                      if (denom > 1e-6) {
+                          double corr = sum / denom;
+                          if (corr > bestCorr) {
+                              bestCorr = corr;
                               bestLag = lag;
                           }
                       }
                   }
-                  if (bestLag > 0 && bestCorr >= 0.48) {
-                      return (float) sampleRate / (float) bestLag;
-                  }
-                  return -1f;
+                  if (bestLag <= 0 || bestCorr < 0.42) return -1f;
+                  return (float) sampleRate / (float) bestLag;
               }
 
               static float medianFloat(List<Float> vals) {
-                  if (vals == null || vals.isEmpty()) return 0f;
+                  if (vals == null || vals.isEmpty()) return -1f;
                   List<Float> copy = new ArrayList<>(vals);
                   Collections.sort(copy);
                   return copy.get(copy.size() / 2);
               }
 
-              static String classifyPitchGender(List<Float> f0Samples) {
-                  if (f0Samples == null || f0Samples.size() < 2) return "";
-                  float med = medianFloat(f0Samples);
-                  if (med >= 175f) return "female";
+              static String classifyPitchGender(List<Float> samples) {
+                  if (samples == null || samples.size() < 2) return "";
+                  float med = medianFloat(samples);
+                  if (med >= 175f && med <= 340f) return "female";
                   if (med > 75f && med <= 155f) return "male";
                   return "";
               }
 
-              // مراقب المقاطعة الصوتية الحية (Voice Barge-In) باستخدام hardware AEC + معايرة صدى تكيفية + تحليل نبرة المتحدث
+              // مراقب المقاطعة الصوتية الحية (Voice Barge-In) مع الحفاظ على نقاء سماعة الوسائط (VOICE_RECOGNITION)
               private static final Object BARGE_LOCK = new Object();
               private static final AtomicBoolean bargeInRunning = new AtomicBoolean(false);
               private static volatile AudioRecord activeBargeRecord = null;
@@ -807,7 +724,6 @@ jobs:
                                   sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
                               if (minBuf <= 0) return;
                               int bufBytes = Math.max(minBuf * 2, 4096);
-                              // نستخدم VOICE_RECOGNITION بدل VOICE_COMMUNICATION حتى لا يحوّل أندرويد السماعة إلى وضع مكالمة ضيّق النطاق يسبب صدى أو تقطيعاً في صوت الرجل
                               recorder = new AudioRecord(
                                   MediaRecorder.AudioSource.VOICE_RECOGNITION,
                                   sampleRate,
@@ -842,7 +758,7 @@ jobs:
                               }
                               recorder.startRecording();
 
-                              short[] pcm = new short[960]; // 60ms frame @ 16kHz
+                              short[] pcm = new short[960];
                               long startedAt = SystemClock.uptimeMillis();
                               double echoFloor = 1200.0;
                               int speechHits = 0;
@@ -858,7 +774,6 @@ jobs:
                                   double rms = Math.sqrt(sumSq / read);
                                   long elapsed = SystemClock.uptimeMillis() - startedAt;
 
-                                  // أول 550ms لمعايرة مستوى صدى السماعة تلقائياً وتثبيت AEC
                                   if (elapsed < 550L) {
                                       if (rms > echoFloor) {
                                           echoFloor = echoFloor * 0.45 + rms * 0.55;
@@ -872,7 +787,7 @@ jobs:
                                       speechHits++;
                                       float f0 = estimateVoicePitchHz(pcm, read, sampleRate);
                                       if (f0 > 0f) pitchSamples.add(f0);
-                                      if (speechHits >= 4) { // ~240ms صوت بشري واضح ومستمر
+                                      if (speechHits >= 4) {
                                           triggered = true;
                                           bargeInRunning.set(false);
                                           break;
@@ -1180,7 +1095,6 @@ jobs:
                   private String pendingLang = "ar-EG";
                   private String pendingJsId = "";
                   private boolean pendingBargeIn = false;
-                  private String pendingGender = "male";
                   private long ttsSeq = 0L;
                   private volatile String activePrefix = "";
                   private volatile String activeFinalChunkId = "";
@@ -1233,7 +1147,7 @@ jobs:
                                   String prefix = activePrefix;
                                   if (activeBargeIn && utteranceId != null && !prefix.isEmpty() && utteranceId.equals(prefix + "0")) {
                                       final String trackedJsId = activeJsId;
-                                      MainActivity.startBargeIn(getContext(), (detectedGender, medF0) -> {
+                                       MainActivity.startBargeIn(getContext(), (detectedGender, medF0) -> {
                                           if (!trackedJsId.equals(activeJsId)) return;
                                           activeJsId = "";
                                           activePrefix = "";
@@ -1297,11 +1211,10 @@ jobs:
                               String textToSpeak = pendingText;
                               String jsIdToSpeak = pendingJsId;
                               boolean bargeInToUse = pendingBargeIn;
-                              String genderToUse = pendingGender;
                               pendingText = null;
                               pendingJsId = "";
                               pendingBargeIn = false;
-                              speakInternal(textToSpeak, pendingRate, pendingPitch, pendingLang, jsIdToSpeak, bargeInToUse, genderToUse);
+                              speakInternal(textToSpeak, pendingRate, pendingPitch, pendingLang, jsIdToSpeak, bargeInToUse);
                           }
                       } else if (initAttempts < 2) {
                           initTTS(false);
@@ -1330,77 +1243,7 @@ jobs:
                       return res;
                   }
 
-                  private boolean matchesVoiceGenderTag(String voiceNameLower, boolean wantFemale) {
-                      if (voiceNameLower == null) return false;
-                      String[] femaleTokens = {
-                          "-arc-", "-arz-", "-ari-", "salma", "hoda", "laila", "mariam",
-                          "zariyah", "amina", "fatima", "rana", "female", "woman", "_f_", "-f-"
-                      };
-                      String[] maleTokens = {
-                          "-ard-", "-arm-", "-are-", "shaker", "maged", "majed", "tarik",
-                          "hamed", "naayf", "bassel", "jamal", "omar", "male", "man", "_m_", "-m-"
-                      };
-                      String[] target = wantFemale ? femaleTokens : maleTokens;
-                      for (String tok : target) {
-                          if (voiceNameLower.contains(tok)) return true;
-                      }
-                      return false;
-                  }
-
-                  private boolean selectArabicVoiceByGender(String gender) {
-                      if (tts == null) return false;
-                      boolean wantFemale = "female".equalsIgnoreCase(gender);
-                      try {
-                          Set<Voice> voices = tts.getVoices();
-                          if (voices == null || voices.isEmpty()) return false;
-                          Voice bestVoice = null;
-                          int bestScore = Integer.MIN_VALUE;
-                          boolean bestExact = false;
-
-                          for (Voice v : voices) {
-                              if (v == null || v.getLocale() == null) continue;
-                              String langCode = v.getLocale().getLanguage();
-                              if (langCode == null || !langCode.equalsIgnoreCase("ar")) continue;
-
-                              // استبعاد أي صوت غير مثبّت فعلياً على الجهاز لتجنّب الفشل الصامت أو الأصوات الرديئة
-                              Set<String> features = v.getFeatures();
-                              if (features != null && (features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) || features.contains("notInstalled"))) {
-                                  continue;
-                              }
-
-                              String vName = (v.getName() != null ? v.getName() : "").toLowerCase(Locale.ROOT);
-                              boolean isNet = v.isNetworkConnectionRequired() || vName.contains("-network");
-                              // استبعاد الأصوات الشبكية المتقطعة (-network) التي تسبب تقطيعاً وصدى أثناء البث
-                              if (isNet) continue;
-
-                              boolean exactMatch = matchesVoiceGenderTag(vName, wantFemale);
-                              boolean oppositeMatch = matchesVoiceGenderTag(vName, !wantFemale);
-
-                              int score = 0;
-                              if (exactMatch) score += 220;
-                              if (oppositeMatch) score -= 200;
-                              int quality = v.getQuality();
-                              if (quality >= Voice.QUALITY_VERY_HIGH) score += 45;
-                              else if (quality >= Voice.QUALITY_HIGH) score += 30;
-                              else if (quality <= Voice.QUALITY_LOW) score -= 120;
-                              if ("EG".equalsIgnoreCase(v.getLocale().getCountry())) score += 24;
-                              if (vName.contains("local")) score += 12;
-
-                              if (score > bestScore) {
-                                  bestScore = score;
-                                  bestVoice = v;
-                                  bestExact = exactMatch;
-                              }
-                          }
-                          if (bestVoice != null && bestExact) {
-                              tts.setVoice(bestVoice);
-                              return true;
-                          }
-                      } catch (Throwable ignored) {}
-                      return false;
-                  }
-
-                  private void speakInternal(String rawText, float rate, float pitch, String lang, String jsId, boolean enableBargeIn, String gender) {
+                  private void speakInternal(String rawText, float rate, float pitch, String lang, String jsId, boolean enableBargeIn) {
                       if (tts == null) {
                           emitTtsDone(jsId);
                           return;
@@ -1415,16 +1258,8 @@ jobs:
                       } catch (Exception ignored) {}
 
                       applyLanguage(lang);
-                      boolean matchedExactGender = selectArabicVoiceByGender(gender);
                       tts.setSpeechRate(rate);
-                      if (matchedExactGender) {
-                          // صوت أصلي نقي 100% بدون أي تشويه أو تغيير صناعي في الطبقة
-                          tts.setPitch(1.0f);
-                      } else {
-                          // عند عدم وجود حزمة صوت محلية مطابقة، نحافظ على نقاء الصوت بدون خفض قاسٍ يسبب صدى أو تقطيعاً
-                          boolean wantFemale = "female".equalsIgnoreCase(gender);
-                          tts.setPitch(wantFemale ? 1.04f : 0.95f);
-                      }
+                      tts.setPitch(pitch);
 
                       String cleanText = rawText.replaceAll("[*#`_~]", " ").trim();
                       if (cleanText.isEmpty()) {
@@ -1482,12 +1317,10 @@ jobs:
                       String lang = call.getString("lang", "ar-EG");
                       String jsId = call.getString("jsId", "");
                       Boolean bargeInObj = call.getBoolean("bargeIn", false);
-                      String gender = call.getString("gender", "male");
 
                       float rate = rateObj != null ? rateObj : 1.0f;
                       float pitch = pitchObj != null ? pitchObj : 1.0f;
                       boolean enableBargeIn = bargeInObj != null && bargeInObj;
-                      String safeGender = "female".equalsIgnoreCase(gender) ? "female" : "male";
 
                       if (text == null || text.trim().isEmpty()) {
                           emitTtsDone(jsId);
@@ -1502,7 +1335,6 @@ jobs:
                           pendingLang = lang;
                           pendingJsId = jsId != null ? jsId : "";
                           pendingBargeIn = enableBargeIn;
-                          pendingGender = safeGender;
                           if (tts == null) {
                               initAttempts = 0;
                               initTTS(true);
@@ -1511,7 +1343,23 @@ jobs:
                           return;
                       }
 
-                      speakInternal(text, rate, pitch, lang, jsId != null ? jsId : "", enableBargeIn, safeGender);
+                      speakInternal(text, rate, pitch, lang, jsId != null ? jsId : "", enableBargeIn);
+                      call.resolve();
+                  }
+
+                  @PluginMethod
+                  public void stop(PluginCall call) {
+                      pendingText = null;
+                      pendingJsId = "";
+                      pendingBargeIn = false;
+                      activeJsId = "";
+                      activePrefix = "";
+                      activeFinalChunkId = "";
+                      activeBargeIn = false;
+                      MainActivity.stopBargeIn();
+                      if (tts != null) {
+                          try { tts.stop(); } catch (Exception ignored) {}
+                      }
                       call.resolve();
                   }
 
@@ -1531,22 +1379,6 @@ jobs:
                   @PluginMethod
                   public void stopBargeInWatch(PluginCall call) {
                       MainActivity.stopBargeIn();
-                      call.resolve();
-                  }
-
-                  @PluginMethod
-                  public void stop(PluginCall call) {
-                      pendingText = null;
-                      pendingJsId = "";
-                      pendingBargeIn = false;
-                      activeJsId = "";
-                      activePrefix = "";
-                      activeFinalChunkId = "";
-                      activeBargeIn = false;
-                      MainActivity.stopBargeIn();
-                      if (tts != null) {
-                          try { tts.stop(); } catch (Exception ignored) {}
-                      }
                       call.resolve();
                   }
 
@@ -1616,7 +1448,6 @@ jobs:
                           MainActivity.stopBargeIn();
                           final int nativeSession = ++activeNativeSession;
                           final int clientSessionId = (reqSession != null && reqSession > 0) ? reqSession : nativeSession;
-                          final List<Float> sttPitchSamples = new ArrayList<>();
                           try {
                               if (speechRecognizer != null && (needsRecreate || isListeningActive)) {
                                   try { speechRecognizer.cancel(); } catch (Exception ignored) {}
@@ -1662,35 +1493,37 @@ jobs:
                                       notifyListeners("sttRms", rmsObj);
                                   }
 
+                                  private final List<Float> sttPitchBuffer = new ArrayList<>();
+                                  private boolean sttGenderEmitted = false;
+
                                   @Override
                                   public void onBufferReceived(byte[] buffer) {
-                                      if (nativeSession != activeNativeSession || buffer == null || buffer.length < 640) return;
-                                      if (sttPitchSamples.size() >= 24) return;
-                                      int sampleCount = Math.min(buffer.length / 2, 1024);
+                                      if (nativeSession != activeNativeSession || sttGenderEmitted || buffer == null || buffer.length < 640) return;
+                                      int sampleCount = buffer.length / 2;
                                       short[] pcm = new short[sampleCount];
                                       for (int i = 0; i < sampleCount; i++) {
-                                          int lo = buffer[i * 2] & 0xFF;
+                                          int lo = buffer[i * 2] & 0xff;
                                           int hi = buffer[i * 2 + 1];
                                           pcm[i] = (short) ((hi << 8) | lo);
                                       }
                                       float f0 = MainActivity.estimateVoicePitchHz(pcm, sampleCount, 16000);
                                       if (f0 > 0f) {
-                                          sttPitchSamples.add(f0);
+                                          sttPitchBuffer.add(f0);
+                                          if (sttPitchBuffer.size() >= 3) {
+                                              String g = MainActivity.classifyPitchGender(sttPitchBuffer);
+                                              if (!g.isEmpty()) {
+                                                  sttGenderEmitted = true;
+                                                  JSObject gObj = new JSObject();
+                                                  gObj.put("gender", g);
+                                                  gObj.put("f0", Math.round(MainActivity.medianFloat(sttPitchBuffer)));
+                                                  notifyListeners("sttSpeakerGender", gObj);
+                                              }
+                                          }
                                       }
                                   }
 
                                   @Override
-                                  public void onEndOfSpeech() {
-                                      if (nativeSession != activeNativeSession) return;
-                                      String g = MainActivity.classifyPitchGender(sttPitchSamples);
-                                      if (!g.isEmpty()) {
-                                          JSObject gObj = new JSObject();
-                                          gObj.put("gender", g);
-                                          gObj.put("f0", Math.round(MainActivity.medianFloat(sttPitchSamples)));
-                                          gObj.put("sessionId", clientSessionId);
-                                          notifyListeners("sttSpeakerGender", gObj);
-                                      }
-                                  }
+                                  public void onEndOfSpeech() {}
 
                                   @Override
                                   public void onError(int error) {
@@ -1726,15 +1559,6 @@ jobs:
                                       if (nativeSession != activeNativeSession) return;
                                       isListeningActive = false;
                                       MainActivity.restoreSttMutedStreams(getContext());
-
-                                      String g = MainActivity.classifyPitchGender(sttPitchSamples);
-                                      if (!g.isEmpty()) {
-                                          JSObject gObj = new JSObject();
-                                          gObj.put("gender", g);
-                                          gObj.put("f0", Math.round(MainActivity.medianFloat(sttPitchSamples)));
-                                          gObj.put("sessionId", clientSessionId);
-                                          notifyListeners("sttSpeakerGender", gObj);
-                                      }
 
                                       ArrayList<String> matches = results != null
                                           ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -1977,7 +1801,7 @@ jobs:
           ==================================================
           Firebase Project: karam-b32b3
           Package ID: io.github.karamegy.ai
-          Version: 1.0.6 (versionCode 7)
+          Version: 1.0.7 (versionCode 8)
           SHA1 Fingerprint: $SHA1_FINGERPRINT
           SHA256 Fingerprint: $SHA256_FINGERPRINT
           ==================================================
