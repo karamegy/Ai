@@ -3538,6 +3538,10 @@ class KaramAiAssistant {
         setTimeout(notifyComplete, 0);
         return;
       }
+      if (!("speechSynthesis" in window)) {
+        setTimeout(notifyComplete, 0);
+        return;
+      }
 
       this.stopSpeaking();
       const seq = ++this._speechSeq;
@@ -3549,14 +3553,6 @@ class KaramAiAssistant {
       }
 
       // دمج الجمل المتتالية في مقطع واحد سلس على Android Native TTS لمنع التقطيع والتأخير بين الجمل
-      // KARAM_GEMINI_STUDIO_TTS_V1
-      const runLocalFallbackTts = () => {
-        if (seq !== this._speechSeq) return;
-        if (!("speechSynthesis" in window)) {
-          this.isSpeaking = false;
-          setTimeout(notifyComplete, 0);
-          return;
-        }
       const isNativeTts = Boolean(
         window.Capacitor?.isNativePlatform?.() || window.ShabramantKaramNative
       );
@@ -3617,7 +3613,6 @@ class KaramAiAssistant {
           u.lang = this.arabicVoice?.lang || "ar-EG";
           if (this.arabicVoice) u.voice = this.arabicVoice;
           u.rate = this.voiceRate;
-        if (typeof this._applyGenderVoiceToUtterance === "function") this._applyGenderVoiceToUtterance(u);
           // تفعيل المقاطعة الصوتية الطبيعية (Voice Barge-In) تلقائياً أثناء محادثة Karam Live فقط
           u.__bargeIn = Boolean(this.isLiveActive && !this.liveMicPaused);
 
@@ -3666,12 +3661,6 @@ class KaramAiAssistant {
         };
         speakNext();
       }, 120);
-      };
-      if (this._isGeminiStudioTtsEnabled()) {
-        this._speakWithGeminiStudio(clean, seq, notifyComplete, runLocalFallbackTts);
-        return;
-      }
-      runLocalFallbackTts();
     } catch (_) {
       this.isSpeaking = false;
       setTimeout(notifyComplete, 0);
@@ -3689,249 +3678,7 @@ class KaramAiAssistant {
       clearTimeout(this._speechWatchdog);
       this._speechWatchdog = null;
     }
-    if (this._ttsAbortController) {
-      try { this._ttsAbortController.abort(); } catch (_) {}
-      this._ttsAbortController = null;
-    }
-    if (this._geminiAudio) {
-      try {
-        this._geminiAudio.onended = null;
-        this._geminiAudio.onerror = null;
-        this._geminiAudio.pause();
-        this._geminiAudio.src = "";
-      } catch (_) {}
-      this._geminiAudio = null;
-    }
-    if (this._geminiAudioUrl) {
-      try { URL.revokeObjectURL(this._geminiAudioUrl); } catch (_) {}
-      this._geminiAudioUrl = null;
-    }
     try { window.speechSynthesis?.cancel(); } catch (_) {}
-  }
-
-  _getGeminiTtsConfig() {
-    return {
-      enabled: localStorage.getItem("karam_gemini_tts_enabled") !== "false",
-      voiceName: localStorage.getItem("karam_gemini_tts_voice") || "Puck",
-      dialect: localStorage.getItem("karam_gemini_tts_dialect") || "مصري جذاب",
-      style: localStorage.getItem("karam_gemini_tts_style") || "ودود وطبيعي"
-    };
-  }
-
-  _isGeminiStudioTtsEnabled() {
-    return false;
-  }
-
-  _getVoiceGender() {
-    const g = localStorage.getItem("karam_voice_gender");
-    if (g === "male" || g === "female") return g;
-    const old = localStorage.getItem("karam_gemini_tts_voice") || "";
-    return ["Aoede", "Kore", "Leda"].includes(old) ? "female" : "male";
-  }
-
-  _pickArabicVoiceByGender(gender) {
-    const voices = (window.speechSynthesis?.getVoices?.() || []).filter((v) =>
-      /^ar\b/i.test(v.lang || "")
-    );
-    if (!voices.length) return { voice: null, exactGender: false };
-
-    const maleRe = /(shaker|hamed|majed|maged|tarik|naayf|bassel|jamal|omar|male|man|ard|are|arm|رجل|ذكر)/i;
-    const femaleRe = /(salma|hoda|laila|mariam|zariyah|amina|fatima|rana|female|woman|arc|arz|أنثى|انثى|بنت)/i;
-    const primaryRe = gender === "female" ? femaleRe : maleRe;
-    const oppositeRe = gender === "female" ? maleRe : femaleRe;
-
-    const scoreVoice = (v) => {
-      const name = `${v.name || ""} ${v.voiceURI || ""}`;
-      let s = 0;
-      if (primaryRe.test(name)) s += 100;
-      if (oppositeRe.test(name)) s -= 80;
-      if (/natural|neural|wavenet|online|google|microsoft/i.test(name)) s += 25;
-      if (/ar-eg/i.test(v.lang || "")) s += 15;
-      else if (/ar-xa|^ar$/i.test(v.lang || "")) s += 10;
-      return s;
-    };
-
-    const sorted = [...voices].sort((a, b) => scoreVoice(b) - scoreVoice(a));
-    const best = sorted[0];
-    const bestName = `${best.name || ""} ${best.voiceURI || ""}`;
-    return { voice: best, exactGender: primaryRe.test(bestName) };
-  }
-
-  _applyGenderVoiceToUtterance(u) {
-    const gender = this._getVoiceGender();
-    const { voice, exactGender } = this._pickArabicVoiceByGender(gender);
-    if (voice) {
-      u.voice = voice;
-      u.lang = voice.lang || "ar";
-    } else {
-      u.lang = "ar";
-    }
-    u.rate = Number(this.voiceRate) || 1.0;
-    // إذا وُجد صوت مخصص للجنس نبقيه على نبرته الطبيعية 1.0، وإلا نضبط النبرة ليميز بوضوح بين الرجل والأنثى
-    u.pitch = exactGender ? 1.0 : (gender === "male" ? 0.80 : 1.15);
-    u._gender = gender;
-  }
-
-
-  _getGeminiTtsUrls() {
-    const inputEl = typeof document !== "undefined" ? document.getElementById("gas-url-input") : null;
-    const raw = [
-      inputEl?.value?.trim(),
-      this.gasUrl,
-      localStorage.getItem("karam_gas_url"),
-      localStorage.getItem("gasUrl"),
-      typeof DEFAULT_GAS_URL !== "undefined" ? DEFAULT_GAS_URL : ""
-    ];
-    if (Array.isArray(this.gasUrls)) raw.push(...this.gasUrls);
-    return [...new Set(raw.filter((u) => typeof u === "string" && /^https:\/\/script\.google\.com\/macros\/s\//.test(u.trim())).map((u) => u.trim()))];
-  }
-
-  _splitGeminiTtsChunks(text, maxLen = 420) {
-    const sentences = (String(text || "").match(/[^.!؟\n]+[.!؟\n]+|[^.!؟\n]+$/g) || [String(text || "")])
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const chunks = [];
-    for (const s of sentences) {
-      if (s.length > maxLen) {
-        for (let p = 0; p < s.length; p += maxLen) {
-          const part = s.slice(p, p + maxLen).trim();
-          if (part) chunks.push(part);
-        }
-      } else if (chunks.length && chunks[chunks.length - 1].length + 1 + s.length <= maxLen) {
-        chunks[chunks.length - 1] += " " + s;
-      } else {
-        chunks.push(s);
-      }
-    }
-    return chunks.slice(0, 6);
-  }
-
-  async _fetchGeminiTtsBlob(chunkText, cfg, signal) {
-    const urls = this._getGeminiTtsUrls();
-    let lastErr = "لم يتم العثور على رابط Google Apps Script صالح.";
-    for (const url of urls) {
-      try {
-        const res = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({
-            action: "tts",
-            text: chunkText,
-            voiceName: cfg.voiceName,
-            dialect: cfg.dialect,
-            style: cfg.style
-          }),
-          redirect: "follow",
-          signal
-        });
-        if (!res.ok) {
-          lastErr = `HTTP ${res.status}`;
-          continue;
-        }
-        const data = await res.json();
-        if (data && data.ok && (data.audioBase64 || data.dataUrl)) {
-          const b64 = String(data.audioBase64 || data.dataUrl).replace(/^data:[^;]+;base64,/, "");
-          const bin = atob(b64);
-          const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-          return new Blob([bytes], { type: data.mimeType || "audio/wav" });
-        }
-        lastErr = data?.error?.details || data?.error?.message || "السكربت لا يدعم action=tts بعد";
-      } catch (err) {
-        if (err?.name === "AbortError") throw err;
-        lastErr = err?.message || String(err);
-      }
-    }
-    throw new Error(lastErr);
-  }
-
-  _playGeminiAudioBlob(blob, seq) {
-    return new Promise((resolve, reject) => {
-      if (seq !== this._speechSeq || !this.isSpeaking) return resolve(false);
-      if (this._geminiAudioUrl) {
-        try { URL.revokeObjectURL(this._geminiAudioUrl); } catch (_) {}
-      }
-      const blobUrl = URL.createObjectURL(blob);
-      this._geminiAudioUrl = blobUrl;
-      const audio = new Audio(blobUrl);
-      this._geminiAudio = audio;
-      try {
-        const rate = Number(this.voiceRate);
-        if (rate >= 0.7 && rate <= 1.6) audio.playbackRate = rate;
-      } catch (_) {}
-
-      let settled = false;
-      const done = (ok, err) => {
-        if (settled) return;
-        settled = true;
-        audio.onended = null;
-        audio.onerror = null;
-        if (this._geminiAudio === audio) this._geminiAudio = null;
-        if (this._geminiAudioUrl === blobUrl) {
-          try { URL.revokeObjectURL(blobUrl); } catch (_) {}
-          this._geminiAudioUrl = null;
-        }
-        if (ok) resolve(true);
-        else reject(err || new Error("Audio playback failed"));
-      };
-
-      audio.onended = () => done(true);
-      audio.onerror = () => done(false, new Error("تعذر تشغيل ملف الصوت"));
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === "function") {
-        playPromise.catch((e) => done(false, e));
-      }
-    });
-  }
-
-  async _speakWithGeminiStudio(cleanText, seq, notifyComplete, onFallback) {
-    const cfg = this._getGeminiTtsConfig();
-    const chunks = this._splitGeminiTtsChunks(cleanText, 420);
-    if (!chunks.length) {
-      setTimeout(notifyComplete, 0);
-      return;
-    }
-
-    this.isSpeaking = true;
-    if (this.isLiveActive && typeof this.updateLiveState === "function") {
-      this.updateLiveState("speaking", "يتحدث...");
-    }
-
-    const controller = new AbortController();
-    this._ttsAbortController = controller;
-
-    try {
-      let nextBlobPromise = this._fetchGeminiTtsBlob(chunks[0], cfg, controller.signal);
-
-      for (let i = 0; i < chunks.length; i++) {
-        if (seq !== this._speechSeq || !this.isSpeaking) return;
-        const blob = await nextBlobPromise;
-        if (seq !== this._speechSeq || !this.isSpeaking) return;
-
-        if (i + 1 < chunks.length) {
-          nextBlobPromise = this._fetchGeminiTtsBlob(chunks[i + 1], cfg, controller.signal).catch(() => null);
-        }
-        await this._playGeminiAudioBlob(blob, seq);
-      }
-
-      if (seq === this._speechSeq) {
-        this.isSpeaking = false;
-        notifyComplete();
-      }
-    } catch (err) {
-      if (err?.name === "AbortError" || seq !== this._speechSeq) return;
-      console.warn("[Gemini Studio TTS] التحويل للصوت الاحتياطي:", err?.message || err);
-      if (typeof onFallback === "function") {
-        onFallback();
-      } else if (seq === this._speechSeq) {
-        this.isSpeaking = false;
-        notifyComplete();
-      }
-    } finally {
-      if (this._ttsAbortController === controller) {
-        this._ttsAbortController = null;
-      }
-    }
   }
 
   initSpeechRecognition() {
@@ -4443,133 +4190,3 @@ class KaramAiAssistant {
 document.addEventListener("DOMContentLoaded", () => {
   window.KaramAI = new KaramAiAssistant();
 });
-
-
-/* KARAM_GEMINI_STUDIO_TTS_UI_BOOT */
-(function () {
-  if (typeof window === "undefined" || window.__karamGenderVoiceUiV3) return;
-  window.__karamGenderVoiceUiV3 = true;
-
-  function pickLocalVoice(gender) {
-    const voices = (window.speechSynthesis?.getVoices?.() || []).filter((v) =>
-      /^ar\b/i.test(v.lang || "")
-    );
-    if (!voices.length) return { voice: null, exactGender: false };
-
-    const maleRe = /(shaker|hamed|majed|maged|tarik|naayf|bassel|jamal|omar|male|man|ard|are|arm|رجل|ذكر)/i;
-    const femaleRe = /(salma|hoda|laila|mariam|zariyah|amina|fatima|rana|female|woman|arc|arz|أنثى|انثى|بنت)/i;
-    const primaryRe = gender === "female" ? femaleRe : maleRe;
-    const oppositeRe = gender === "female" ? maleRe : femaleRe;
-
-    const score = (v) => {
-      const name = `${v.name || ""} ${v.voiceURI || ""}`;
-      let s = 0;
-      if (primaryRe.test(name)) s += 100;
-      if (oppositeRe.test(name)) s -= 80;
-      if (/natural|neural|wavenet|online|google|microsoft/i.test(name)) s += 25;
-      if (/ar-eg/i.test(v.lang || "")) s += 15;
-      else if (/ar-xa|^ar$/i.test(v.lang || "")) s += 10;
-      return s;
-    };
-
-    const sorted = [...voices].sort((a, b) => score(b) - score(a));
-    const best = sorted[0];
-    return { voice: best, exactGender: primaryRe.test(`${best.name || ""} ${best.voiceURI || ""}`) };
-  }
-
-  function speakTestSample(gender, statusEl) {
-    if (!("speechSynthesis" in window)) {
-      if (statusEl) {
-        statusEl.style.display = "block";
-        statusEl.textContent = "النطق الصوتي غير مدعوم في هذا المتصفح";
-      }
-      return;
-    }
-    try { window.speechSynthesis.cancel(); } catch (_) {}
-
-    const sample = gender === "female"
-      ? "أهلاً بك يا صديقي، أنا المساعد الصوتي لكرم إيه آي، تحت أمرك في أي وقت."
-      : "أهلاً بيك يا صاحبي، أنا كرم إيه آي، تحت أمرك في أي وقت.";
-
-    const u = new SpeechSynthesisUtterance(sample);
-    const { voice, exactGender } = pickLocalVoice(gender);
-    if (voice) {
-      u.voice = voice;
-      u.lang = voice.lang || "ar";
-    } else {
-      u.lang = "ar";
-    }
-    u.rate = 1.0;
-    u.pitch = exactGender ? 1.0 : (gender === "male" ? 0.80 : 1.15);
-    u._gender = gender;
-
-    if (statusEl) {
-      statusEl.style.display = "block";
-      statusEl.textContent = gender === "female" ? "يعمل الآن: صوت أنثى" : "يعمل الآن: صوت رجل";
-    }
-    u.onend = () => { if (statusEl) statusEl.style.display = "none"; };
-    u.onerror = () => { if (statusEl) statusEl.style.display = "none"; };
-    window.speechSynthesis.speak(u);
-  }
-
-  function mountSidebarVoiceSwitch() {
-    if (document.getElementById("karam-voice-gender-box")) return;
-    const privacyBtn = Array.from(document.querySelectorAll("button, a")).find((el) =>
-      (el.textContent || "").includes("سياسة الخصوصية")
-    );
-    if (!privacyBtn || !privacyBtn.parentElement) return;
-
-    const box = document.createElement("div");
-    box.id = "karam-voice-gender-box";
-    box.style.cssText =
-      "width:100%;margin:8px 0;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,0.10);background:rgba(255,255,255,0.03);direction:rtl;box-sizing:border-box;";
-    box.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-        <span style="font-size:12.5px;color:#cbd5e1;font-weight:600;">صوت المساعد</span>
-        <button type="button" id="karam-voice-test-mini" style="border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#cbd5e1;border-radius:8px;padding:3px 9px;font-size:11.5px;font-family:inherit;cursor:pointer;">تجربة</button>
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-        <button type="button" class="kvg-btn" data-gender="male" style="padding:8px;border-radius:10px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.04);color:#e2e8f0;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;">رجل</button>
-        <button type="button" class="kvg-btn" data-gender="female" style="padding:8px;border-radius:10px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.04);color:#e2e8f0;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;">أنثى</button>
-      </div>
-      <div id="karam-voice-mini-status" style="margin-top:6px;font-size:11px;color:#93c5fd;text-align:center;display:none;"></div>
-    `;
-
-    privacyBtn.parentElement.insertBefore(box, privacyBtn);
-
-    const btns = box.querySelectorAll(".kvg-btn");
-    const testBtn = box.querySelector("#karam-voice-test-mini");
-    const statusEl = box.querySelector("#karam-voice-mini-status");
-
-    const getGender = () => localStorage.getItem("karam_voice_gender") || "male";
-
-    const sync = () => {
-      const current = getGender();
-      btns.forEach((b) => {
-        const active = b.dataset.gender === current;
-        b.style.borderColor = active ? "#3b82f6" : "rgba(255,255,255,0.12)";
-        b.style.background = active ? "rgba(59,130,246,0.22)" : "rgba(255,255,255,0.04)";
-        b.style.color = active ? "#ffffff" : "#cbd5e1";
-      });
-    };
-
-    btns.forEach((b) => {
-      b.addEventListener("click", () => {
-        const g = b.dataset.gender;
-        localStorage.setItem("karam_voice_gender", g);
-        sync();
-        speakTestSample(g, statusEl);
-      });
-    });
-
-    testBtn.addEventListener("click", () => speakTestSample(getGender(), statusEl));
-    sync();
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", mountSidebarVoiceSwitch);
-  } else {
-    mountSidebarVoiceSwitch();
-  }
-  setTimeout(mountSidebarVoiceSwitch, 700);
-})();

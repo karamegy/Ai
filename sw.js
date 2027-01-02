@@ -1,4 +1,4 @@
-const CACHE_NAME = "karam-ai-v58";
+const CACHE_NAME = "karam-ai-v54";
 const ASSETS = [
   "./",
   "./index.html",
@@ -72,3 +72,4 @@ self.addEventListener("fetch", (event) => {
       )
   );
 });
+// restore-1798879203
