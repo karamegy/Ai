@@ -1,4 +1,4 @@
-name: Build Android Native APK & AAB (Karam AI v1.0.5)
+name: Build Android Native APK & AAB (Karam AI v1.0.6)
 
 on:
   workflow_dispatch:
@@ -633,8 +633,8 @@ jobs:
               .replace(/compileSdk(?:Version)?\s+[^\r\n]+/, "compileSdkVersion 36")
               .replace(/minSdk(?:Version)?\s+[^\r\n]+/, "minSdkVersion 24")
               .replace(/targetSdk(?:Version)?\s+[^\r\n]+/, "targetSdkVersion 36")
-              .replace(/versionCode\s+\d+/, "versionCode 6")
-              .replace(/versionName\s+"[^"]*"/, "versionName \"1.0.5\"");
+              .replace(/versionCode\s+\d+/, "versionCode 7")
+              .replace(/versionName\s+"[^"]*"/, "versionName \"1.0.6\"");
             fs.writeFileSync("android/app/build.gradle", appGradle);
           '
 
@@ -1977,7 +1977,7 @@ jobs:
           ==================================================
           Firebase Project: karam-b32b3
           Package ID: io.github.karamegy.ai
-          Version: 1.0.5 (versionCode 6)
+          Version: 1.0.6 (versionCode 7)
           SHA1 Fingerprint: $SHA1_FINGERPRINT
           SHA256 Fingerprint: $SHA256_FINGERPRINT
           ==================================================

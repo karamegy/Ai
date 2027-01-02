@@ -348,23 +348,329 @@ class KaramAiAssistant {
     window.visualViewport?.addEventListener("resize", updateHeight);
   }
 
-  // ================= اكتشاف النصوص البرمجية الملصقة =================
+  // ================= اكتشاف النصوص البرمجية الملصقة وحماية الأكواد الطويلة (حتى 5000+ سطر بدون قص) =================
   looksLikeSourceCode(text) {
     const src = String(text || "");
-    if (src.length < 80) return false;
+    if (src.length < 60) return false;
+    if (/```[\s\S]{25,}/.test(src)) return true;
     const lines = src.split(/\r?\n/);
     if (lines.length < 4) return false;
     const codeIndicators = [
-      /(?:function|const|let|var|class|import|export|return)\s+/,
+      /(?:^|\s)(?:function|const|let|var|class|import|export|return|async|await|def|elif|public|private|protected|void|fun|val|package|override|namespace|using|struct|enum|interface)\s+/m,
       /(?::root|--[a-z0-9-]+\s*:|\.[a-z0-9_-]+\s*\{)/i,
-      /(?:document\.getElementById|addEventListener|querySelector|fetch\()/,
-      /<\/?(?:div|script|style|html|body|head)\b/i
+      /(?:document\.getElementById|addEventListener|querySelector|fetch\(|console\.log|System\.out|print\(|SELECT\s+.+\s+FROM)/i,
+      /<\/?(?:div|script|style|html|body|head|manifest|application|activity|LinearLayout|RelativeLayout|ConstraintLayout|androidx\.)\b/i,
+      /(?:<\?php|#include\s*<|@Override|@Composable|Widget\s+build\()/i
     ];
     let hits = 0;
     for (const rx of codeIndicators) {
       if (rx.test(src)) hits++;
     }
-    return hits >= 2 || (lines.length >= 12 && /[{};]/.test(src));
+    return hits >= 2 || (lines.length >= 10 && /[{};=<>()]/.test(src) && /[a-zA-Z_]{2,}/.test(src));
+  }
+
+  guessCodeLanguage(code, fileName = "") {
+    const ext = String(fileName || "").toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] || "";
+    const extMap = {
+      js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "jsx",
+      ts: "typescript", tsx: "tsx", html: "html", htm: "html", css: "css",
+      scss: "scss", py: "python", java: "java", kt: "kotlin", kts: "kotlin",
+      dart: "dart", php: "php", sql: "sql", xml: "xml", json: "json",
+      yml: "yaml", yaml: "yaml", gs: "javascript", sh: "bash", c: "c",
+      cpp: "cpp", cs: "csharp", go: "go", rs: "rust", gradle: "groovy"
+    };
+    if (ext && extMap[ext]) return extMap[ext];
+
+    const sample = String(code || "").slice(0, 4000);
+    if (/<!doctype\s+html|<html\b|<head\b|<body\b/i.test(sample)) return "html";
+    if (/<\?xml\b|<manifest\b|<LinearLayout\b|<ConstraintLayout\b/i.test(sample)) return "xml";
+    if (/<\?php\b/i.test(sample)) return "php";
+    if (/\b(?:package\s+[\w.]+;|public\s+class\s+|@Override|System\.out\.)/.test(sample)) return "java";
+    if (/\b(?:fun\s+\w+\(|@Composable|val\s+\w+\s*=|lateinit\s+var)/.test(sample)) return "kotlin";
+    if (/\b(?:Widget\s+build\(|extends\s+(?:StatelessWidget|StatefulWidget)|import\s+'package:flutter)/.test(sample)) return "dart";
+    if (/^\s*(?:def\s+\w+\(|from\s+\w+\s+import|if\s+__name__\s*==)/m.test(sample)) return "python";
+    if (/(?::root\s*\{|@media\s*\(|\.[a-z0-9_-]+\s*\{[^}]*:\s*[^}]*;)/i.test(sample) && !/\b(?:function|const|let|var)\s+/.test(sample)) return "css";
+    if (/^\s*[\[{][\s\S]*"[^"]+"\s*:/m.test(sample) && !/\b(?:function|const|let|var)\b/.test(sample)) return "json";
+    if (/\b(?:SELECT|INSERT\s+INTO|CREATE\s+TABLE|ALTER\s+TABLE)\b/i.test(sample)) return "sql";
+    if (/\b(?:function|const|let|var|export\s+default|document\.getElementById|addEventListener)\b/.test(sample)) return "javascript";
+    return "code";
+  }
+
+  extractPrimarySourceCode(text, attachment = null) {
+    const isCodeExt = /\.(?:js|mjs|cjs|jsx|ts|tsx|html|htm|css|scss|py|java|kt|kts|dart|php|sql|xml|json|yml|yaml|gs|sh|c|h|cpp|hpp|cs|go|rs|rb|swift|gradle|txt)$/i;
+    if (attachment?.type === "text" && attachment.data) {
+      const attCode = String(attachment.data).replace(/\r\n/g, "\n");
+      if (isCodeExt.test(attachment.name || "") || this.looksLikeSourceCode(attCode)) {
+        const lineCount = attCode.split("\n").length;
+        return {
+          code: attCode,
+          lang: this.guessCodeLanguage(attCode, attachment.name || ""),
+          lineCount,
+          source: "attachment",
+          fileName: attachment.name || ""
+        };
+      }
+    }
+
+    const raw = String(text || "").replace(/\r\n/g, "\n");
+    if (!raw.trim()) return null;
+
+    // 1) استخراج أكبر كتلة كود محاطة بعلامات ```
+    const fenceRe = /```([a-zA-Z0-9_-]*)\s*\n([\s\S]*?)```/g;
+    let bestBlock = null;
+    let m;
+    while ((m = fenceRe.exec(raw)) !== null) {
+      const body = m[2];
+      if (!bestBlock || body.length > bestBlock.code.length) {
+        const cleanBody = body.replace(/\n$/, "");
+        bestBlock = {
+          code: cleanBody,
+          lang: (m[1] || "").trim() || this.guessCodeLanguage(cleanBody),
+          lineCount: cleanBody.split("\n").length,
+          source: "fenced",
+          fileName: ""
+        };
+      }
+    }
+    if (bestBlock && bestBlock.lineCount >= 4) return bestBlock;
+
+    // 2) استخراج الكود الملصق مباشرةً مع عزل سطر الأمر العربي/الإنجليزي العلوي أو السفلي إن وُجد
+    if (!this.looksLikeSourceCode(raw)) return null;
+    const lines = raw.split("\n");
+    const isLikelyProseDirective = (line) => {
+      const t = line.trim();
+      if (!t) return true;
+      if (t.length > 260) return false;
+      if (/[{}();=<>]|^\s*(?:\/\/|\/\*|\*|#|<!--|<!DOCTYPE|import\s|export\s|const\s|let\s|var\s|function\s|class\s|def\s|public\s|private\s|package\s|fun\s|@)/i.test(t)) {
+        return false;
+      }
+      return /[\u0600-\u06FF]/.test(t) || /^(?:please|fix|edit|review|update|change|modify|check)\b/i.test(t);
+    };
+
+    let start = 0;
+    while (start < lines.length && start < 6 && isLikelyProseDirective(lines[start])) {
+      start++;
+    }
+    let end = lines.length - 1;
+    while (end > start && lines.length - 1 - end < 6 && isLikelyProseDirective(lines[end])) {
+      end--;
+    }
+
+    const extracted = lines.slice(start, end + 1).join("\n");
+    const finalCode = extracted.split("\n").length >= 4 ? extracted : raw;
+    return {
+      code: finalCode,
+      lang: this.guessCodeLanguage(finalCode),
+      lineCount: finalCode.split("\n").length,
+      source: "raw",
+      fileName: ""
+    };
+  }
+
+  getSessionSourceCode(session) {
+    if (session?._lastSourceCode?.code) return session._lastSourceCode;
+    const msgs = Array.isArray(session?.messages) ? session.messages : [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const info = this.extractPrimarySourceCode(msgs[i]?.text || "", null);
+      if (info && info.lineCount >= 12) {
+        if (session) session._lastSourceCode = info;
+        return info;
+      }
+    }
+    return null;
+  }
+
+  hasUnclosedCodeFence(text) {
+    const matches = String(text || "").match(/^\s*```/gm);
+    return Boolean(matches && matches.length % 2 === 1);
+  }
+
+  stitchContinuationText(accumulated, continuation) {
+    const base = String(accumulated || "").replace(/\r\n/g, "\n");
+    let next = String(continuation || "").replace(/\r\n/g, "\n");
+    if (!next.trim()) return base;
+
+    // إزالة غلاف ``` الافتتاحي المكرر إذا كنا بالفعل داخل كتلة كود مفتوحة
+    if (this.hasUnclosedCodeFence(base)) {
+      next = next.replace(/^\s*```[a-zA-Z0-9_-]*\s*\n/, "");
+    }
+
+    const baseLines = base.split("\n");
+    const nextLines = next.split("\n");
+    const maxCheck = Math.min(14, baseLines.length, nextLines.length);
+
+    let overlap = 0;
+    for (let k = maxCheck; k >= 1; k--) {
+      let matched = true;
+      for (let i = 0; i < k; i++) {
+        if (baseLines[baseLines.length - k + i].trimEnd() !== nextLines[i].trimEnd()) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) {
+        overlap = k;
+        break;
+      }
+    }
+
+    if (overlap > 0) {
+      const remainder = nextLines.slice(overlap).join("\n");
+      return remainder ? `${base}\n${remainder}` : base;
+    }
+
+    return base.endsWith("\n") || next.startsWith("\n") ? `${base}${next}` : `${base}\n${next}`;
+  }
+
+  applyCodePatches(originalCode, modelReply, fallbackLang = "code") {
+    const replyStr = String(modelReply || "").replace(/\r\n/g, "\n");
+    const patchRe = /\[\[\s*CODE_PATCH\s*\]\]\s*<<<SEARCH>>>\n?([\s\S]*?)\n?<<<REPLACE>>>\n?([\s\S]*?)\n?<<<END_PATCH>>>/g;
+    const patches = [];
+    let pm;
+    while ((pm = patchRe.exec(replyStr)) !== null) {
+      patches.push({
+        search: pm[1],
+        replace: pm[2]
+      });
+    }
+    if (!patches.length) return null;
+
+    let working = String(originalCode || "").replace(/\r\n/g, "\n");
+    const beforeLines = working.split("\n").length;
+    let appliedCount = 0;
+    const failedPatches = [];
+
+    for (let idx = 0; idx < patches.length; idx++) {
+      const { search, replace } = patches[idx];
+      if (!search) {
+        failedPatches.push({ index: idx + 1, reason: "empty_search" });
+        continue;
+      }
+
+      // 1) مطابقة حرفية دقيقة 100%
+      const exactPos = working.indexOf(search);
+      if (exactPos !== -1) {
+        working = working.slice(0, exactPos) + replace + working.slice(exactPos + search.length);
+        appliedCount++;
+        continue;
+      }
+
+      // 2) مطابقة مرنة آمنة على مستوى الأسطر (فقط إذا وُجد تطابق وحيد غير غامض)
+      const srcLines = working.split("\n");
+      const searchLines = search.replace(/\n$/, "").split("\n");
+      const normSearch = searchLines.map((l) => l.trim());
+      const matches = [];
+      for (let i = 0; i <= srcLines.length - searchLines.length; i++) {
+        let allEq = true;
+        for (let j = 0; j < searchLines.length; j++) {
+          if (srcLines[i + j].trim() !== normSearch[j]) {
+            allEq = false;
+            break;
+          }
+        }
+        if (allEq) matches.push(i);
+      }
+
+      if (matches.length === 1) {
+        const startLine = matches[0];
+        const replaceLines = replace.replace(/\n$/, "").split("\n");
+        srcLines.splice(startLine, searchLines.length, ...replaceLines);
+        working = srcLines.join("\n");
+        appliedCount++;
+      } else {
+        failedPatches.push({
+          index: idx + 1,
+          reason: matches.length === 0 ? "not_found" : "ambiguous",
+          preview: search.slice(0, 140)
+        });
+      }
+    }
+
+    if (failedPatches.length > 0 || appliedCount === 0) {
+      return {
+        ok: false,
+        appliedCount,
+        failedPatches,
+        patchedCode: working,
+        beforeLines,
+        afterLines: working.split("\n").length
+      };
+    }
+
+    const afterLines = working.split("\n").length;
+    const proseOnly = replyStr
+      .replace(patchRe, "")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    const lang = fallbackLang || this.guessCodeLanguage(working);
+    const badge = `✅ **تم تطبيق ${appliedCount} تعديل بنجاح على الكود الأصلي الكامل (${beforeLines.toLocaleString("en-US")} ← ${afterLines.toLocaleString("en-US")} سطر) بدون قص أو حذف أي سطر.**`;
+    const finalReply = `${proseOnly ? `${proseOnly}\n\n` : ""}${badge}\n\n\`\`\`${lang}\n${working}\n\`\`\``;
+
+    return {
+      ok: true,
+      appliedCount,
+      failedPatches: [],
+      patchedCode: working,
+      beforeLines,
+      afterLines,
+      finalReply
+    };
+  }
+
+  detectLazyCodeTruncation(originalCode, modelReply, userPrompt = "") {
+    const src = String(originalCode || "").replace(/\r\n/g, "\n");
+    const origLines = src.split("\n").length;
+    if (origLines < 60) return { truncated: false };
+
+    // إذا طلب المستخدم صراحةً الحذف أو الاختصار لا نتدخل
+    if (/(?:احذف\s+(?:نصف|نص|معظم|باقي)|اختصر\s+الكود|لخّ?ص\s+الكود|قص\s+الكود|shorten\s+code|remove\s+half)/i.test(String(userPrompt || ""))) {
+      return { truncated: false };
+    }
+
+    const replyStr = String(modelReply || "").replace(/\r\n/g, "\n");
+    if (/\[\[\s*CODE_PATCH\s*\]\]/.test(replyStr)) return { truncated: false };
+
+    const fenceRe = /```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)```/g;
+    let largestCode = "";
+    let m;
+    while ((m = fenceRe.exec(replyStr)) !== null) {
+      if (m[1].length > largestCode.length) largestCode = m[1];
+    }
+    if (!largestCode) return { truncated: false };
+
+    const lazyMarkerRe = /(?:\/\/|\/\*|#|<!--)\s*(?:\.\.\.|…)?\s*(?:باقي\s+الكود|بقية\s+الكود|باقي\s+الملف|كما\s+هو\s+بدون\s+تغيير|rest\s+of\s+(?:the\s+)?(?:code|file)|remaining\s+(?:code|lines)|unchanged\s+(?:code|lines)|existing\s+code|same\s+as\s+before|omitted\s+for\s+brevity|other\s+lines\s+remain)/i;
+    if (lazyMarkerRe.test(largestCode)) {
+      return { truncated: true, reason: "lazy_ellipsis_marker" };
+    }
+
+    const returnedLines = largestCode.trim().split("\n").length;
+    // إذا أعاد النموذج كتلة كبيرة تبدو كمحاولة لإعادة كتابة الملف لكنها فقدت أكثر من 35% من الأسطر
+    if (returnedLines >= 25 && returnedLines < Math.floor(origLines * 0.65)) {
+      const firstOrigLine = src.split("\n").find((l) => l.trim().length >= 8)?.trim() || "";
+      const startsLikeOriginal = firstOrigLine && largestCode.slice(0, 600).includes(firstOrigLine);
+      if (startsLikeOriginal) {
+        return { truncated: true, reason: `dropped_lines_${returnedLines}_of_${origLines}` };
+      }
+    }
+
+    return { truncated: false };
+  }
+
+  setTypingStatus(typingNode, statusText = "") {
+    if (!typingNode) return;
+    let label = typingNode.querySelector(".typing-status-label");
+    if (!statusText) {
+      if (label) label.remove();
+      return;
+    }
+    if (!label) {
+      label = document.createElement("span");
+      label.className = "typing-status-label";
+      label.style.cssText = "font-size:0.78rem;color:#94a3b8;margin-inline-start:10px;";
+      const container = typingNode.querySelector(".model-msg-container");
+      if (container) container.appendChild(label);
+    }
+    label.textContent = statusText;
   }
 
   // ================= معالجة التواريخ والتوقيت المحلي =================
@@ -1478,7 +1784,7 @@ class KaramAiAssistant {
   // =========================================================================
   // القسم الرابع: استدعاء نموذج Gemini (مسار مستقل للمحادثة والتحليل والبرمجة)
   // =========================================================================
-  async requestModelWithFallback(primaryModel, systemInstruction, apiContents, timeoutMs = 115000) {
+  async requestModelWithFallback(primaryModel, systemInstruction, apiContents, timeoutMs = 115000, generationConfig = null) {
     const modelsToTry =
       primaryModel !== DEFAULT_MODEL ? [primaryModel, DEFAULT_MODEL] : [DEFAULT_MODEL];
 
@@ -1490,17 +1796,21 @@ class KaramAiAssistant {
       const attemptTimer = setTimeout(() => attemptController.abort(), timeoutMs);
 
       try {
+        const reqBody = {
+          model: modelName,
+          systemInstruction,
+          contents: apiContents
+        };
+        if (generationConfig && typeof generationConfig === "object") {
+          reqBody.generationConfig = generationConfig;
+        }
         const response = await fetch(this.gasUrl, {
           method: "POST",
           redirect: "follow",
           cache: "no-store",
           signal: attemptController.signal,
           headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({
-            model: modelName,
-            systemInstruction,
-            contents: apiContents
-          })
+          body: JSON.stringify(reqBody)
         });
 
         clearTimeout(attemptTimer);
@@ -1606,6 +1916,26 @@ class KaramAiAssistant {
         return;
       } catch (_) {}
     }
+
+    // طبقة أمان أخيرة في حال تضمنت الجلسة أكواداً ضخمة تتجاوز سعة localStorage (5MB)
+    try {
+      const compactSessions = this.sessions.slice(0, 15).map((s) => ({
+        id: s.id,
+        title: s.title,
+        updatedAtLocal: s.updatedAtLocal,
+        messages: (s.messages || []).slice(-12).map((m, idx, arr) => {
+          const isLatest = s.id === this.activeSessionId && idx >= arr.length - 2;
+          const raw = String(m.text || "");
+          const cap = isLatest ? 350000 : 8000;
+          return {
+            role: m.role,
+            text: raw.length > cap ? `${raw.slice(0, cap)}\n\n...[تم حفظ الملخص محلياً لضخامة الحجم]` : raw,
+            attachmentName: m.attachmentName || ""
+          };
+        })
+      }));
+      localStorage.setItem(this.keys.localChats, JSON.stringify(compactSessions));
+    } catch (_) {}
   }
 
   getActiveSession() {
@@ -1782,7 +2112,11 @@ class KaramAiAssistant {
       this.saveLocalChats();
       this.renderSidebarHistory();
 
-      const userSentCode = this.looksLikeSourceCode(text);
+      const pastedCodeInfo = this.extractPrimarySourceCode(text, currentAttachment);
+      if (pastedCodeInfo) {
+        session._lastSourceCode = pastedCodeInfo;
+      }
+      const userSentCode = Boolean(pastedCodeInfo || this.looksLikeSourceCode(text));
 
       // [المسار 1]: أوامر Google Workspace الصوتية المباشرة
       if (!userSentCode && !currentAttachment && text && text.length <= 160 && window.KaramWorkspaceTools?.handleQuickVoiceCommand) {
@@ -1974,29 +2308,65 @@ class KaramAiAssistant {
         currentParts.push({ text: displayUserText });
       }
 
-      const apiContents = session.messages.slice(-5, -1).map((m) => {
-        const cleanHistoryText = String(m.text || "")
-          .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "[تم إنشاء فيديو بالذكاء الاصطناعي]")
-          .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, "[تم إنشاء أو تعديل الفيديو بالذكاء الاصطناعي]")
-          .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "[تم توليد صورة: $1]")
-          .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "")
-          .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, "[صورة]")
-          .trim()
-          .slice(0, 3000);
-        return {
-          role: m.role,
-          parts: [{ text: cleanHistoryText || "..." }]
-        };
-      });
+      const isFollowUpCodeEdit = Boolean(
+        !pastedCodeInfo &&
+        /(?:كود|السطر|سطر|ملف|عدل|عدّل|تعديل|اصلح|أصلح|إصلاح|راجع|دالة|فانكشن|متغير|code|line|fix|edit|update|refactor)/i.test(text || "")
+      );
+      const activeSourceCodeInfo =
+        pastedCodeInfo || (isFollowUpCodeEdit ? this.getSessionSourceCode(session) : null);
+      const isCodeTask = Boolean(userSentCode || activeSourceCodeInfo);
+      const isLargeCodeTask = Boolean(activeSourceCodeInfo && activeSourceCodeInfo.lineCount >= 60);
+
+      // الحفاظ على كامل الكود في السجل (حتى 450 ألف حرف لأحدث رسالة كود بدل قصّها إلى 3000 حرف!)
+      let remainingHistoryBudget = 520000;
+      const priorMessages = session.messages.slice(-5, -1);
+      const apiContents = priorMessages
+        .map((m, idx) => {
+          const isRecentCode = idx >= priorMessages.length - 2 && this.looksLikeSourceCode(m.text || "");
+          const perMsgCap = isRecentCode
+            ? Math.min(450000, Math.max(16000, remainingHistoryBudget))
+            : Math.min(16000, Math.max(4000, remainingHistoryBudget));
+          const cleanHistoryText = String(m.text || "")
+            .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, "[تم إنشاء فيديو بالذكاء الاصطناعي]")
+            .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, "[تم إنشاء أو تعديل الفيديو بالذكاء الاصطناعي]")
+            .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/g, "[تم توليد صورة: $1]")
+            .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, "")
+            .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, "[صورة]")
+            .trim()
+            .slice(0, perMsgCap);
+          remainingHistoryBudget = Math.max(0, remainingHistoryBudget - cleanHistoryText.length);
+          return {
+            role: m.role,
+            parts: [{ text: cleanHistoryText || "..." }]
+          };
+        });
       apiContents.push({ role: "user", parts: currentParts });
 
       const activeModel = resolveValidModel(this.model, this.isOwnerUser());
       const baseProfile = (window.KARAM_AI_PROFILE || "").trim();
       const customPrompt = (this.systemPrompt || "").trim();
       const workspacePrompt = this.getWorkspaceSystemPrompt();
-      const codeReviewHint = userSentCode
-        ? "تنبيه: المستخدم لصق كوداً برمجياً للمراجعة أو الإصلاح. أجب بالتحليل والكود المصحح فقط دون إطلاق أي وسم [[WORKSPACE_ACTION:...]]."
-        : "";
+
+      let codeReviewHint = "";
+      if (isLargeCodeTask && activeSourceCodeInfo) {
+        codeReviewHint =
+          `قاعدة حماية الأكواد الطويلة (صارمة وإلزامية — الملف يحتوي على ${activeSourceCodeInfo.lineCount} سطر):\n` +
+          `1. يُمنع منعاً باتاً قص أو حذف أو اختصار أي سطر من الكود الأصلي أو كتابة تعليقات كسولة مثل "// ... باقي الكود ..." أو "/* ... unchanged ... */".\n` +
+          `2. أجب بالتحليل والتعديل المطلوب فقط بدون إطلاق أي وسم [[WORKSPACE_ACTION:...]].\n` +
+          `3. إذا طلب المستخدم تعديل سطر أو جزء أو إصلاح أخطاء داخل هذا الملف الكبير، استخدم صيغة الباتش الدقيقة التالية بدلاً من إعادة كتابة آلاف الأسطر، وسيقوم التطبيق تلقائياً بتركيب تعديلك على الكود الأصلي الكامل (الـ ${activeSourceCodeInfo.lineCount} سطر بالكامل) وإظهار الملف النهائي كاملاً 100% للمستخدم بدون حذف حرف واحد:\n` +
+          `[[CODE_PATCH]]\n` +
+          `<<<SEARCH>>>\n` +
+          `(الأسطر الأصلية حرفياً كما هي في كود المستخدم مع 2-4 أسطر سياق فريدة قبلها/بعدها)\n` +
+          `<<<REPLACE>>>\n` +
+          `(الأسطر بعد التعديل المطلوب فقط)\n` +
+          `<<<END_PATCH>>>\n` +
+          `يمكنك تكرار كتلة [[CODE_PATCH]] لكل موقع يحتاج تعديلاً في الملف.\n` +
+          `4. أما إذا طلب المستخدم فقط مراجعة أو شرحاً بدون تعديل فأجب بالتحليل مباشرة، وإذا أخرجت الملف كاملاً بنفسك فيجب إخراجه كاملاً 100% من أول سطر حتى آخر سطر دون حذف أي حرف.`;
+      } else if (isCodeTask) {
+        codeReviewHint =
+          "تنبيه برمجي صارم: المستخدم لصق كوداً برمجياً للمراجعة أو التعديل. أجب بالتحليل والكود الكامل المصحح فقط دون إطلاق أي وسم [[WORKSPACE_ACTION:...]]. يُمنع منعاً باتاً قص أو حذف أو اختصار أي سطر من الكود أو كتابة تعليقات مثل `// ... باقي الكود ...`؛ أخرج الكود كاملاً 100% من أول سطر إلى آخر سطر.";
+      }
+
       const liveInstruction = isFromLive
         ? "أنت الآن في وضع محادثة صوتية حية (Karam Live). اسمك هو \"Karam AI\" (كرم إيه آي) فقط. تحدث بلهجة مصرية طبيعية صافية ومهذبة وقريبة جداً من الإنسان تماماً مثل Gemini Live (إلا إذا خاطبك المستخدم بالإنجليزية أو طلب الفصحى). اجعل ردودك سلسة ومختصرة وواضحة ومناسبة للاستماع المباشر بدون رموز أو قوائم معقدة."
         : "";
@@ -2012,22 +2382,79 @@ class KaramAiAssistant {
           .join("\n\n---\n") ||
         "أنت مساعد ذكاء اصطناعي ذكي ومفيد اسمك Karam AI (كرم إيه آي). أجب باللغة العربية بوضوح وتنظيم واحترافية.";
 
+      const generationConfig = isCodeTask ? { maxOutputTokens: 65536 } : null;
+      const reqTimeoutMs = isLargeCodeTask ? 150000 : 115000;
+
+      if (isLargeCodeTask && typingNode) {
+        this.setTypingStatus(
+          typingNode,
+          `جاري مراجعة كامل الكود (${activeSourceCodeInfo.lineCount.toLocaleString("en-US")} سطر) بدون أي قص...`
+        );
+      }
+
       const data = await this.requestModelWithFallback(
         activeModel,
         finalSystemInstruction,
         apiContents,
-        115000
+        reqTimeoutMs,
+        generationConfig
       );
 
-      typingNode?.remove();
-      typingNode = null;
-
-      const modelRawOutput = (
+      let modelRawOutput = (
         data?.candidates?.[0]?.content?.parts
           ?.map((p) => p.text || "")
           .join("")
           .trim() || "لم يتم استلام رد من النموذج."
       ).replace(/كرم\s+[إأا]يهاب/g, "Karam AI (كرم إيه آي)");
+
+      // الاستكمال التلقائي الصامت إذا توقف النموذج بسبب حد التوكنات (MAX_TOKENS) أو قبل إغلاق كتلة كود طويلة
+      let finishReason = data?.candidates?.[0]?.finishReason || "";
+      let continueHops = 0;
+      const maxContinueHops = isCodeTask ? 6 : 2;
+      while (
+        continueHops < maxContinueHops &&
+        (finishReason === "MAX_TOKENS" || (isCodeTask && this.hasUnclosedCodeFence(modelRawOutput)))
+      ) {
+        continueHops++;
+        this.setTypingStatus(
+          typingNode,
+          `جاري استكمال باقي الكود الكامل بدون قص (الجزء ${continueHops + 1})...`
+        );
+        const tailLines = modelRawOutput.split("\n").slice(-12).join("\n");
+        const contContents = [
+          ...apiContents,
+          { role: "model", parts: [{ text: modelRawOutput.slice(-24000) }] },
+          {
+            role: "user",
+            parts: [
+              {
+                text:
+                  "توقّف ردّك قبل اكتماله بسبب الطول. أكمل مباشرةً من بعد آخر سطر حرفياً بدون أي مقدمات وبدون إعادة الأسطر السابقة وبدون قص أو اختصار حتى نهاية الملف وإغلاق كتلة الكود بـ ```.\n" +
+                  `آخر الأسطر التي توقفت عندها:\n${tailLines}`
+              }
+            ]
+          }
+        ];
+        try {
+          const contData = await this.requestModelWithFallback(
+            activeModel,
+            finalSystemInstruction,
+            contContents,
+            reqTimeoutMs,
+            { maxOutputTokens: 65536 }
+          );
+          const nextPiece = (
+            contData?.candidates?.[0]?.content?.parts
+              ?.map((p) => p.text || "")
+              .join("") || ""
+          ).replace(/\[\[\s*VOICE\s*:\s*(?:male|female|keep)\s*\]\]\s*/gi, "");
+          if (!nextPiece.trim()) break;
+          modelRawOutput = this.stitchContinuationText(modelRawOutput, nextPiece);
+          finishReason = contData?.candidates?.[0]?.finishReason || "";
+        } catch (_) {
+          break;
+        }
+      }
 
       const voiceTagMatch = modelRawOutput.match(/\[\[\s*VOICE\s*:\s*(male|female|keep)\s*\]\]/i);
       if (voiceTagMatch) {
@@ -2036,9 +2463,143 @@ class KaramAiAssistant {
           this.setActiveSpeakerGender(tagged, "llm_context");
         }
       }
-      const rawReplyText = modelRawOutput
+      let rawReplyText = modelRawOutput
         .replace(/\[\[\s*VOICE\s*:\s*(?:male|female|keep)\s*\]\]\s*/gi, "")
         .trim() || "لم يتم استلام رد من النموذج.";
+
+      // تطبيق التعديلات الدقيقة ([[CODE_PATCH]]) على الكود الأصلي الكامل (حتى 5000+ سطر) بدون حذف حرف واحد
+      if (activeSourceCodeInfo?.code) {
+        const patchResult = this.applyCodePatches(
+          activeSourceCodeInfo.code,
+          rawReplyText,
+          activeSourceCodeInfo.lang
+        );
+
+        if (patchResult?.ok) {
+          rawReplyText = patchResult.finalReply;
+          session._lastSourceCode = {
+            ...activeSourceCodeInfo,
+            code: patchResult.patchedCode,
+            lineCount: patchResult.afterLines
+          };
+        } else if (patchResult && !patchResult.ok) {
+          // محاولة تصحيح تلقائية واحدة لو كان في SEARCH خطأ حرفي بسيط
+          this.setTypingStatus(typingNode, "جاري مطابقة أسطر التعديل بدقة مع الكود الأصلي الكامل...");
+          try {
+            const failInfo = patchResult.failedPatches
+              .map((f) => `- باتش #${f.index} (${f.reason}): ${f.preview || ""}`)
+              .join("\n");
+            const repairContents = [
+              ...apiContents,
+              { role: "model", parts: [{ text: rawReplyText.slice(0, 12000) }] },
+              {
+                role: "user",
+                parts: [
+                  {
+                    text:
+                      `فشلت مطابقة جزء من <<<SEARCH>>> حرفياً مع الكود الأصلي:\n${failInfo}\n` +
+                      "أعد إرسال كتل [[CODE_PATCH]] فقط بنسخ أسطر <<<SEARCH>>> حرفياً 100% من الكود الأصلي (مع نفس المسافات وعلامات الترقيم) ثم <<<REPLACE>>> ثم <<<END_PATCH>>>."
+                  }
+                ]
+              }
+            ];
+            const repData = await this.requestModelWithFallback(
+              activeModel,
+              finalSystemInstruction,
+              repairContents,
+              reqTimeoutMs,
+              { maxOutputTokens: 65536 }
+            );
+            const repText = (
+              repData?.candidates?.[0]?.content?.parts
+                ?.map((p) => p.text || "")
+                .join("") || ""
+            )
+              .replace(/\[\[\s*VOICE\s*:\s*(?:male|female|keep)\s*\]\]\s*/gi, "")
+              .trim();
+            const repPatch = this.applyCodePatches(
+              activeSourceCodeInfo.code,
+              repText,
+              activeSourceCodeInfo.lang
+            );
+            if (repPatch?.ok) {
+              rawReplyText = repPatch.finalReply;
+              session._lastSourceCode = {
+                ...activeSourceCodeInfo,
+                code: repPatch.patchedCode,
+                lineCount: repPatch.afterLines
+              };
+            }
+          } catch (_) {}
+        } else {
+          // حارس منع القص الكسول: إذا حاول النموذج كتابة "// ... باقي الكود ..." أو حذف >35% من ملف طويل، نحوّله تلقائياً لـ [[CODE_PATCH]] ليعود الملف كاملاً 100%
+          const truncCheck = this.detectLazyCodeTruncation(
+            activeSourceCodeInfo.code,
+            rawReplyText,
+            text
+          );
+          if (truncCheck.truncated) {
+            this.setTypingStatus(
+              typingNode,
+              `تم رصد اختصار في الرد — جاري استرجاع كامل الكود (${activeSourceCodeInfo.lineCount.toLocaleString("en-US")} سطر) بدون أي قص...`
+            );
+            try {
+              const antiTruncContents = [
+                ...apiContents,
+                { role: "model", parts: [{ text: rawReplyText.slice(0, 12000) }] },
+                {
+                  role: "user",
+                  parts: [
+                    {
+                      text:
+                        `تنبيه مهم: ردك السابق اختصر أو حذف جزءاً من الكود الأصلي (${activeSourceCodeInfo.lineCount} سطر). ممنوع تماماً حذف أو قص أي سطر!\n` +
+                        "أرسل التعديلات المطلوبة فقط بصيغة [[CODE_PATCH]] الدقيقة:\n" +
+                        "[[CODE_PATCH]]\n<<<SEARCH>>>\n(الأسطر الأصلية حرفياً من الكود)\n<<<REPLACE>>>\n(الأسطر المعدلة)\n<<<END_PATCH>>>\n" +
+                        "وسيقوم التطبيق تلقائياً بإخراج الملف كاملاً 100% بكل أسطره للمستخدم."
+                    }
+                  ]
+                }
+              ];
+              const fixedData = await this.requestModelWithFallback(
+                activeModel,
+                finalSystemInstruction,
+                antiTruncContents,
+                reqTimeoutMs,
+                { maxOutputTokens: 65536 }
+              );
+              const fixedRaw = (
+                fixedData?.candidates?.[0]?.content?.parts
+                  ?.map((p) => p.text || "")
+                  .join("") || ""
+              )
+                .replace(/\[\[\s*VOICE\s*:\s*(?:male|female|keep)\s*\]\]\s*/gi, "")
+                .trim();
+              const fixedPatch = this.applyCodePatches(
+                activeSourceCodeInfo.code,
+                fixedRaw,
+                activeSourceCodeInfo.lang
+              );
+              if (fixedPatch?.ok) {
+                rawReplyText = fixedPatch.finalReply;
+                session._lastSourceCode = {
+                  ...activeSourceCodeInfo,
+                  code: fixedPatch.patchedCode,
+                  lineCount: fixedPatch.afterLines
+                };
+              }
+            } catch (_) {}
+          } else {
+            // إذا أخرج النموذج ملفاً كاملاً سليماً، نحدّث المرجع لأي تعديلات تالية في نفس الجلسة
+            const returnedCode = this.extractPrimarySourceCode(rawReplyText, null);
+            if (returnedCode && returnedCode.lineCount >= Math.floor(activeSourceCodeInfo.lineCount * 0.7)) {
+              session._lastSourceCode = returnedCode;
+            }
+          }
+        }
+      }
+
+      typingNode?.remove();
+      typingNode = null;
 
       let replyText = await this.processWorkspaceDirectives(rawReplyText, userSentCode);
       if (liveSearchSourcesBlock && !isFromLive) {
@@ -2151,9 +2712,26 @@ class KaramAiAssistant {
       });
 
       body.querySelectorAll(".copy-code-btn").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const codeText = btn.closest(".code-block-wrapper")?.querySelector("code")?.innerText || "";
-          navigator.clipboard?.writeText(codeText);
+        btn.addEventListener("click", async () => {
+          const codeText = btn.closest(".code-block-wrapper")?.querySelector("code")?.textContent || "";
+          let copied = false;
+          try {
+            if (navigator.clipboard?.writeText) {
+              await navigator.clipboard.writeText(codeText);
+              copied = true;
+            }
+          } catch (_) {}
+          if (!copied) {
+            try {
+              const ta = document.createElement("textarea");
+              ta.value = codeText;
+              ta.style.cssText = "position:fixed;opacity:0;pointer-events:none;left:-9999px;";
+              document.body.appendChild(ta);
+              ta.select();
+              document.execCommand("copy");
+              ta.remove();
+            } catch (_) {}
+          }
           btn.innerHTML = `${KARAM_SVG_ICONS.check} تم النسخ`;
           setTimeout(() => {
             btn.innerHTML = `${KARAM_SVG_ICONS.copy} نسخ`;
@@ -2833,13 +3411,15 @@ class KaramAiAssistant {
 
       if (inFence && /^\s*```\s*$/.test(line)) {
         const idx = codeBlocks.length;
+        const lineTotal = fenceBuf.length;
+        const lineTag = lineTotal >= 20 ? ` • ${lineTotal.toLocaleString("en-US")} سطر` : "";
         codeBlocks.push(`
           <div class="code-block-wrapper" dir="ltr" style="direction:ltr;text-align:left;">
             <div class="code-block-header">
-              <span>${fenceLang}</span>
+              <span>${fenceLang}${lineTag}</span>
               <button type="button" class="copy-code-btn"><i class="fa-regular fa-copy"></i> نسخ</button>
             </div>
-            <pre dir="ltr" style="direction:ltr;text-align:left;overflow-x:auto;"><code dir="ltr">${fenceBuf.join("\n")}</code></pre>
+            <pre dir="ltr" style="direction:ltr;text-align:left;overflow:auto;max-height:70vh;"><code dir="ltr">${fenceBuf.join("\n")}</code></pre>
           </div>
         `);
         rebuiltLines.push(`__CODE_BLOCK_${idx}__`);
@@ -2858,13 +3438,15 @@ class KaramAiAssistant {
 
     if (inFence) {
       const idx = codeBlocks.length;
+      const lineTotal = fenceBuf.length;
+      const lineTag = lineTotal >= 20 ? ` • ${lineTotal.toLocaleString("en-US")} سطر` : "";
       codeBlocks.push(`
         <div class="code-block-wrapper" dir="ltr" style="direction:ltr;text-align:left;">
           <div class="code-block-header">
-            <span>${fenceLang || "code"}</span>
+            <span>${fenceLang || "code"}${lineTag}</span>
             <button type="button" class="copy-code-btn"><i class="fa-regular fa-copy"></i> نسخ</button>
           </div>
-          <pre dir="ltr" style="direction:ltr;text-align:left;overflow-x:auto;"><code dir="ltr">${fenceBuf.join("\n")}</code></pre>
+          <pre dir="ltr" style="direction:ltr;text-align:left;overflow:auto;max-height:70vh;"><code dir="ltr">${fenceBuf.join("\n")}</code></pre>
         </div>
       `);
       rebuiltLines.push(`__CODE_BLOCK_${idx}__`);
@@ -2984,7 +3566,7 @@ class KaramAiAssistant {
       this.showAttachmentPreview(this.pendingAttachment.name, "");
     } else {
       reader.onload = () => {
-        const content = String(reader.result || "").slice(0, 18000);
+        const content = String(reader.result || "").slice(0, 600000);
         this.pendingAttachment = {
           type: "text",
           name: file.name,
@@ -3826,6 +4408,7 @@ class KaramAiAssistant {
     const withoutCode = this.stripFencedCodeBlocks(text || "");
     let clean = withoutCode
       .replace(/\[\[\s*VOICE\s*:\s*(?:male|female|keep)\s*\]\]/gi, " ")
+      .replace(/\[\[\s*CODE_PATCH\s*\]\][\s\S]*?<<<END_PATCH>>>/gi, " ")
       .replace(/\[\[STORYBOARD_VIDEO:[^\]]+\]\]/g, " تم إنشاء الفيديو المطلوب. ")
       .replace(/\[\[EDITED_VIDEO:[^\]]+\]\]/g, " تم تجهيز الفيديو المطلوب بنجاح. ")
       .replace(/\[\[AI_IMAGE_DOWNLOAD(?::[^\]]+)?\]\]/g, " ")
